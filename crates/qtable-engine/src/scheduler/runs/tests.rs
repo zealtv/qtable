@@ -299,7 +299,7 @@ fn a_stall_drops_no_run_and_keeps_their_order_and_their_beats() {
     play.pass(0);
     // Nothing for over two seconds. The sends too late to go are skipped, as the worker does.
     let now = play.at(2300);
-    late.skip_stale(&mut play.planner, &play.clock, now);
+    late.skip_stale(&mut play.planner, &play.clock, now, &Default::default());
     play.pass(2300);
     let expected: Vec<_> = (0..10)
         .map(|half| (half * 250, if half % 2 == 0 { 0.1 } else { 0.0 }))
@@ -451,6 +451,7 @@ fn a_stop_ends_the_runs_at_its_beat_and_a_relaunch_begins_them_again() {
             planner::PendingStop {
                 beat: BeatTime(3 * 960),
                 scene: None,
+                left: false,
             },
         );
         play.play(1101..=2500);

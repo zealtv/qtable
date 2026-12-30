@@ -394,8 +394,8 @@ fn the_tree_is_listed_again_when_the_browser_opens_and_when_the_window_comes_for
                 Item::Folder(place) | Item::Preset(place) => place.label(),
                 _ => unreachable!(),
             })
-            // The folder that ships is always there.
-            .filter(|label| label != "AbletonOSC")
+            // The folders that ship are always there.
+            .filter(|label| !["AbletonOSC", "Resolume"].contains(&label.as_str()))
             .collect::<Vec<_>>()
     };
     assert_eq!(names(&app), ["Seat"]);
@@ -680,7 +680,7 @@ fn a_shipped_preset_loads_and_has_no_file_to_show() {
     let a = track(&app, "A");
     drop_on(&mut app, song, DropTarget::Column(a));
     assert_eq!(devices(&app, "A"), ["Song"]);
-    crate::capture::turn_from_live(&mut app);
+    crate::capture::turn_from_receivers(&mut app);
 
     // A file of the user's at the same place stands in for it, in the same folder.
     let own = shelf.put(NewDevice::Surface, "AbletonOSC/Song");

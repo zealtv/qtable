@@ -405,6 +405,8 @@ pub fn spawn_with_diagnostics(
     )
 }
 
+#[cfg(test)]
+mod aside_tests;
 mod control;
 mod dispatch;
 #[cfg(test)]
@@ -433,6 +435,8 @@ struct Worker {
     /// What the beats that wrote read, for the sends still to go.
     carries: carry::Carries,
     held: commands::Hold,
+    /// The Send Alls that let everything else pass.
+    aside: commands::aside::Aside,
     effective_floor: commands::EffectiveFloor,
     oneshots: oneshots::Queue,
     streams: streams::Streams,
@@ -519,6 +523,7 @@ impl Worker {
             backlogs: turns::Backlogs::default(),
             carries: carry::Carries::default(),
             held: commands::Hold::default(),
+            aside: commands::aside::Aside::default(),
             effective_floor: commands::EffectiveFloor::default(),
             oneshots: oneshots::Queue::default(),
             streams,

@@ -363,9 +363,10 @@ pub(crate) fn marks<Key: ControlKey>(state: &dyn Any, id: ControlId<Key>) -> boo
     marked(state).is_some_and(|(marked, _)| marked == id)
 }
 
-/// Whether a text field has the keyboard, told to every control Return presses before a Return goes to
-/// the window (`control::key_gate`): the key is the field's then, though the control still has its outline.
-pub(crate) struct ReturnIsTyped(pub(crate) bool);
+/// Whether a text field has the keyboard, told to every control that Return presses, or whose list Down
+/// opens, before that key goes to the window (`control::key_gate`): it is the field's then, though the
+/// control still has its outline.
+pub(crate) struct KeyIsTyped(pub(crate) bool);
 
 /// Locate the rendered control, after layout, so keyboard-opened popovers can anchor to it.
 pub(crate) fn bounds<Key: ControlKey>(id: ControlId<Key>) -> iced::Task<Option<Rectangle>> {
@@ -502,7 +503,7 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
         tree::Tag::of::<Marker<Key>>()
     }
     fn state(&self) -> tree::State {
-        tree::State::new(ReturnIsTyped(false))
+        tree::State::new(KeyIsTyped(false))
     }
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
@@ -538,7 +539,7 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
             operation.custom(
                 None,
                 layout.bounds(),
-                tree.state.downcast_mut::<ReturnIsTyped>(),
+                tree.state.downcast_mut::<KeyIsTyped>(),
             );
         }
         self.content
@@ -560,7 +561,7 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
         if !was_captured
             && self.enabled
             && self.selected
-            && !tree.state.downcast_ref::<ReturnIsTyped>().0
+            && !tree.state.downcast_ref::<KeyIsTyped>().0
             && let Some(activate) = &self.on_enter
             && let Event::Keyboard(iced::keyboard::Event::KeyPressed {
                 key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Enter),

@@ -32,6 +32,7 @@ impl Engine {
         };
         let label = step.label;
         let mut restored = (*step.before).clone();
+        restored.definitions.skip_issued(&self.project.definitions);
         let mut restored_id = step.before_id;
         let brought_back = step.dropped.clone();
         // An undo or a redo ends the open run: a step it uncovers takes no more commands.
@@ -188,7 +189,9 @@ fn carry_outside_history(
 /// The restored set takes the current mappings, less those whose control the restore removes
 /// (as when an edit deletes the control; they are returned for the step that undoes this
 /// one), plus `brought_back`: the mappings that went with their control when the step's change
-/// was made, now that the control is back.
+/// was made, now that the control is back. A row on a path variable whose values the step changed
+/// takes the Min and Max it had, or moves with the values if they were set since
+/// (`edit::restore_ranges`).
 ///
 /// Only a cheap guard decides a clash (2026-11-12): a row is skipped when the control
 /// already holds a binding of its source kind (the rule `MappingEdit::Add` and
@@ -202,6 +205,7 @@ fn carry_mappings(
     let snapshot = std::mem::replace(&mut restored.mappings, current.mappings.clone());
     let dropped = crate::edit::deleted_mappings(current, restored);
     crate::edit::remove_deleted_controls(current, restored, &mut EditReport::default());
+    crate::edit::restore_ranges(current, restored, &snapshot);
     let mut returned = false;
     for row in brought_back {
         let held = restored.mappings.iter().any(|m| {

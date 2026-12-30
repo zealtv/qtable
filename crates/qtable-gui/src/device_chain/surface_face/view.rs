@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::control::device_layout::labelled;
 use crate::control::path_field::Prefix;
 use crate::control::rule::{Axis, Level, rule};
+use crate::control::widgets::SPLIT_ARROW;
 use crate::control::{Button, Face, PathField, SizeRole, State, Text as TextKind};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId, DraftKey, SurfaceField};
@@ -23,12 +24,13 @@ pub(super) const RAIL_WIDTH: f32 = 126.0;
 /// The panel of what is selected, wide enough for a long message on its display.
 pub(super) const PANEL_WIDTH: f32 = 520.0;
 
-/// The add buttons under the open face, where the closed one has its line.
+/// An add button under the open face, where the closed one has its line, without + Param's arrow.
 const ADD_WIDTH: f32 = 60.0;
 
 /// The open face's width: its cells, and room for the add buttons under them.
 pub(super) fn face_width(surface: SurfaceView<'_>) -> f32 {
-    let adds = 3.0 * ADD_WIDTH + 2.0 * detail::CONTROL_GAP + 2.0 * detail::DEVICE_BODY_INSET;
+    let adds =
+        3.0 * ADD_WIDTH + SPLIT_ARROW + 2.0 * detail::CONTROL_GAP + 2.0 * detail::DEVICE_BODY_INSET;
     super::collapsed::width(surface).max(adds)
 }
 
@@ -176,46 +178,42 @@ fn definition<'a>(app: &'a App, id: DeviceId, location: View) -> Option<Element<
     Some(labelled(controls, header.label(), State::default(), field))
 }
 
-/// + Event, + Param and + Var, under the open face and as high as the closed one's line.
+/// The buttons + Event, + Param and + Var, under the open face and as high as the closed one's line. + Param ends in
+/// an arrow that lists the controls a parameter can have (decided 2026-12-30).
 pub(super) fn adds<'a>(app: &'a App, id: DeviceId, location: View) -> Element<'a, Message> {
-    let button = |label: &'static str, name: &'static str, help: Id, action: Action| {
-        app.controls().button(
-            Control::new(
-                ControlId::action(location, name, ControlOwner::Device(id)),
-                help,
-                Button {
-                    face: Face::Text(label.into()),
-                    latched: false,
-                },
-            )
-            .role(SizeRole::Row {
-                height: super::message::HEIGHT,
-            }),
-            msg(action),
+    let button = |label: &'static str, name: &'static str, help: Id| {
+        Control::new(
+            ControlId::action(location, name, ControlOwner::Device(id)),
+            help,
+            Button {
+                face: Face::Text(label.into()),
+                latched: false,
+            },
         )
+        .role(SizeRole::Row {
+            height: super::message::HEIGHT,
+        })
     };
-    let adds = [
-        button(
-            "+ Event",
-            "target-add-event",
-            Id::SurfaceAddEvent,
-            Action::Add(id, false),
-        ),
-        button(
-            "+ Param",
-            "target-add-parameter",
-            Id::SurfaceAddParameter,
-            Action::Add(id, true),
-        ),
-        button(
-            "+ Var",
-            "target-add-variable",
-            Id::SurfaceAddVariable,
-            Action::AddVariable(id),
-        ),
-    ];
-    let adds = adds.map(|add| container(add).width(ADD_WIDTH).into());
-    row(adds).spacing(detail::CONTROL_GAP).into()
+    let event = app.controls().button(
+        button("+ Event", "target-add-event", Id::SurfaceAddEvent),
+        msg(Action::Add(id, false)),
+    );
+    let parameter = app.controls().split_button(
+        button("+ Param", "target-add-parameter", Id::SurfaceAddParameter),
+        msg(Action::Add(id, true)),
+        super::definitions::new_parameter(id, ADD_WIDTH + SPLIT_ARROW),
+    );
+    let variable = app.controls().button(
+        button("+ Var", "target-add-variable", Id::SurfaceAddVariable),
+        msg(Action::AddVariable(id)),
+    );
+    row![
+        container(event).width(ADD_WIDTH),
+        parameter,
+        container(variable).width(ADD_WIDTH),
+    ]
+    .spacing(detail::CONTROL_GAP)
+    .into()
 }
 
 /// The selected entry's own path, with Absolute: its parents stand before it on the display.

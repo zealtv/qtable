@@ -19,9 +19,10 @@ use crate::overlay::Overlay;
 use iced::widget::{Column, Space, column, container};
 use iced::{Element, Rectangle, Size, Task};
 use qtable_engine::model::{
-    ArgumentRef, Breakpoint, JointControl, LaneNumbers, MAX_LANE_NUMBERS, PickedColour, Project,
-    TrackId, colour_of, point_colour,
+    ArgumentRef, BeatTime, Breakpoint, JointControl, LaneNumbers, MAX_LANE_NUMBERS, PickedColour,
+    Project, TrackId, colour_of, point_colour,
 };
+use std::ops::Range;
 use std::rc::Rc;
 
 /// The least height the picker stands in; under it its bar and chips do.
@@ -57,6 +58,15 @@ pub(crate) const BAR: &str = "lane-swatch";
 pub(crate) enum Ask {
     Pick(Picked),
     Chip(Chipped),
+}
+
+/// What a hand on the picker makes of a lane's points, until it lets go.
+#[derive(Clone, Debug)]
+pub(crate) struct Picking {
+    pub(crate) lane: PointTarget,
+    pub(crate) points: Vec<Breakpoint>,
+    /// How many places later the chosen ones stand in `points`.
+    pub(crate) later: usize,
 }
 
 /// What the lane doesn't know that its picker needs.
@@ -237,6 +247,31 @@ fn changed(points: &[Breakpoint], chosen: &[usize], to: PickedColour) -> Option<
     Some(points)
 }
 
+/// `changed`, with a point that stands alone on an end of the time selection `range` split in two, as a drag
+/// splits it: what is outside fades from and to the colour there was. Beside them, how many places later
+/// the chosen ones stand.
+fn split(
+    old: &[Breakpoint],
+    mut changed: Vec<Breakpoint>,
+    chosen: &[usize],
+    range: &Range<BeatTime>,
+) -> (Vec<Breakpoint>, usize) {
+    let alone = |time| {
+        let at = chosen.iter().copied().find(|&i| old[i].time == time)?;
+        let there = old.iter().filter(|point| point.time == time).count();
+        (there == 1 && !old[at].numbers().eq(changed[at].numbers())).then_some(at)
+    };
+    // Nothing fades to the start of a clip.
+    let start = alone(range.start).filter(|_| range.start > BeatTime(0));
+    if let Some(end) = alone(range.end) {
+        changed.insert(end + 1, old[end].clone());
+    }
+    if let Some(start) = start {
+        changed.insert(start, old[start].clone().curved(0.0));
+    }
+    (changed, usize::from(start.is_some()))
+}
+
 /// What a hand asks of the picker on the lane `target`.
 pub(in crate::inspector) fn ask(app: &mut App, target: PointTarget, ask: Ask) {
     let points = event_editor::points_of(app, target.key, &target.target);
@@ -265,14 +300,24 @@ pub(in crate::inspector) fn ask(app: &mut App, target: PointTarget, ask: Ask) {
         // A point has no default. The palette is the control's, and is kept there.
         Ask::Pick(Picked::Home) | Ask::Chip(Chipped::Fill(_) | Chipped::Menu(_)) => return,
     };
-    let Some(points) = changed(&points, &chosen, colour) else {
+    let Some(changed) = changed(&points, &chosen, colour) else {
         return;
+    };
+    let lane = event_editor::lanes::Identity::Envelope(target.target.clone());
+    let content = app.clip_view.editor.content.as_ref();
+    let (points, later) = match content.filter(|s| s.key == target.key && s.whole_ends(&lane)) {
+        Some(selection) => split(&points, changed, &chosen, &selection.range),
+        None => (changed, 0),
     };
     if release {
         app.clip_view.editor.picking = None;
         event_editor::reshape(app, target, points);
     } else {
-        app.clip_view.editor.picking = Some((target, points));
+        app.clip_view.editor.picking = Some(Picking {
+            lane: target,
+            points,
+            later,
+        });
     }
 }
 
@@ -378,8 +423,11 @@ pub(crate) fn popup<'a>(
 fn of(app: &App, target: &PointTarget) -> Option<Picker> {
     let (project, editor) = (app.project(), &app.clip_view.editor);
     let ClipKey { track, slot, .. } = target.key;
-    let points = editor.picked(target);
-    let points = points.or_else(|| event_editor::points_of(app, target.key, &target.target))?;
+    let picked = editor.picked(target);
+    let later = editor.picking.as_ref().filter(|_| picked.is_some());
+    let later = later.map_or(0, |picking| picking.later);
+    let chosen = event_editor::chosen_points(app, target).into_iter();
+    let points = picked.or_else(|| event_editor::points_of(app, target.key, &target.target))?;
     let owner = project.track(track)?;
     let clip = owner.slots.get(slot)?.clip.as_ref()?;
     let lane = owner
@@ -395,12 +443,12 @@ fn of(app: &App, target: &PointTarget) -> Option<Picker> {
             shift: app.selection.shift_down,
         },
         target: target.clone(),
-        chosen: event_editor::chosen_points(app, target),
+        chosen: chosen.map(|index| index + later).collect(),
         held: Vec::new(),
         course: Rc::new(Course {
             lane,
             points: points.to_vec(),
-            over: qtable_engine::model::BeatTime(0)..extent,
+            over: BeatTime(0)..extent,
         }),
     })
 }

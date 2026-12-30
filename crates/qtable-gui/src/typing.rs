@@ -83,6 +83,21 @@ pub(crate) fn naming(app: &App) -> bool {
         .any(|kind| kind.is_open(app))
 }
 
+/// After a click: whether the name open on the grid still has the keyboard. Where a click lands on nothing
+/// that ends it (the grid's empty space, the Detail View), this is what does. A refused message stays open.
+pub(crate) fn check_name(app: &App) -> iced::Task<crate::messages::Message> {
+    let id = if app.clip_actions.renaming.is_some() && !app.clip_actions.refused {
+        crate::clip_actions::rename_editor_id()
+    } else if app.header_actions.renaming.is_some() {
+        crate::header_actions::rename_editor_id()
+    } else {
+        return iced::Task::none();
+    };
+    let generation = app.project_generation;
+    crate::field_focus::check_widget_focus(id)
+        .map(move |focused| crate::messages::Message::NameFocusChecked(generation, focused))
+}
+
 /// How a `commit` went.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Outcome {
@@ -112,15 +127,18 @@ impl Outcome {
 }
 
 /// Commits the open drafts among `kinds`, in the order of `Draft::ALL`, each as a history step
-/// of its own: typing and the click or save that follows it stay two steps.
+/// of its own: typing and the click or save that follows it stay two steps. The keys stay where that
+/// click or save has them: a field's edit would give them to its own region, as Return in it does.
 pub(crate) fn commit(app: &mut App, kinds: &[Draft]) -> Outcome {
     let reported = app.status.errors_reported();
     let field = app.pending_field;
+    let focus = app.focus;
     for kind in Draft::ALL {
         if kinds.contains(kind) && kind.is_open(app) {
             crate::gesture_steps::isolated(app, |app| kind.commit(app));
         }
     }
+    app.focus = focus;
     let rejected = app.status.errors_reported() != reported;
     let mut rejected_field = None;
     let mut rejected_message = None;

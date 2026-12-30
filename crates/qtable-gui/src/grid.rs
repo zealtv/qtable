@@ -136,6 +136,8 @@ pub enum Action {
     OpenDetail(Box<Action>),
     /// Right-click on a slot: select it and open the clip context menu.
     ContextMenu(TrackId, usize),
+    /// Right-click on a group's slot: select it and open the menu for its tracks' slots there.
+    GroupSlotMenu(TrackId, usize),
     /// Right-click on a track title or group header: open its menu.
     HeaderMenu(TrackId),
     /// Right-click on a scene in Main: select it and open its menu.

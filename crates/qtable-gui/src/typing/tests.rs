@@ -68,7 +68,7 @@ fn fixture() -> Fixture {
             },
         ),
     );
-    device_action(&mut app, Face::Fold(device));
+    crate::device_chain::press_fold(&mut app, device);
     let parameter = &app.project().definition_of(device).unwrap().parameters[0];
     let face = FaceField {
         device,

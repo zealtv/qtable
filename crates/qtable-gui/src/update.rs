@@ -148,9 +148,9 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
             Message::Browser(crate::browser::Action::Release | crate::browser::Action::Cancel)
                 | Message::PointerLeft
                 | Message::Device(crate::device_chain::Action::RenameFocusChecked(..))
+                | Message::Device(crate::device_chain::Action::Hover(..))
                 | Message::Device(crate::device_chain::Action::Surface(
                     crate::device_chain::surface_face::Action::ExactFocusChecked(..)
-                        | crate::device_chain::surface_face::Action::Hover(..)
                         | crate::device_chain::surface_face::Action::PickerAt(..)
                 ))
                 | Message::Inspector(
@@ -195,6 +195,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 | Message::ModifiersChanged(_)
                 | Message::CheckFieldFocus
                 | Message::FieldFocusChecked(..)
+                | Message::NameFocusChecked(..)
                 | Message::CommitField
                 | Message::CommitNumber
                 | Message::FieldEntered
@@ -317,6 +318,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 return Task::batch([
                     dropped,
                     crate::field_focus::check(app),
+                    crate::typing::check_name(app),
                     renaming,
                     crate::device_chain::surface_face::check_exact(app),
                 ]);
@@ -365,9 +367,15 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                     &app.project().scenes,
                 ),
                 crate::field_focus::check(app),
+                crate::typing::check_name(app),
                 crate::device_chain::check_rename(app),
                 crate::device_chain::surface_face::check_exact(app),
             ]);
+        }
+        Message::NameFocusChecked(generation, focused) => {
+            if !focused && app.project_generation == generation {
+                crate::typing::commit(app, &[Draft::ClipRename, Draft::HeaderRename]);
+            }
         }
         Message::FieldFocusChecked(key, value, generation, focused) => {
             if !focused
@@ -899,13 +907,21 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             Err(error) => app.status.show_error(error),
         },
         Message::Edit(message) => {
-            app.focus = crate::focus::Focus::Detail;
+            app.focus = if message.on_grid() {
+                crate::focus::Focus::Grid
+            } else {
+                crate::focus::Focus::Detail
+            };
             app.close_overlay();
             return edit::update(app, message);
         }
         Message::Files(message) => return project_files::update(app, message),
         Message::Outputs(message) => {
-            crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
+            if message.on_grid() {
+                app.focus = crate::focus::Focus::Grid;
+            } else {
+                crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
+            }
             // Like a click in the grid, a click in the output columns keeps a typed name.
             crate::header_actions::commit_draft(app);
             return outputs::update(app, message);

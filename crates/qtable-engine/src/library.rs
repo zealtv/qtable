@@ -202,6 +202,9 @@ const SHIPPED: &[Shipped] = &[
     shipped!("Control Surface/AbletonOSC/Clip"),
     shipped!("Control Surface/AbletonOSC/Song"),
     shipped!("Control Surface/AbletonOSC/Track"),
+    shipped!("Control Surface/Resolume/Clip"),
+    shipped!("Control Surface/Resolume/Composition"),
+    shipped!("Control Surface/Resolume/Layer"),
 ];
 
 /// Where a preset is.

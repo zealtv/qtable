@@ -371,7 +371,7 @@ fn the_rail_holds_the_target_path_the_definition_and_send_at_play_at_its_foot() 
     use crate::style::detail;
     let (mut app, id) = app();
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     let limit =
         detail::DEVICE_TITLE_HEIGHT + detail::DEVICE_BODY_HEIGHT - f32::from(detail::PANEL_INSET);

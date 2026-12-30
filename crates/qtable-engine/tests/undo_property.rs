@@ -243,7 +243,8 @@ fn is_view_state(kind: Kind) -> bool {
     )
 }
 
-/// Mapping edits make no step and no undo or redo restores mappings (2026-11-12).
+/// Mapping edits make no step and no undo or redo restores mappings (2026-11-12), but for Min and Max
+/// on a path variable whose values the step changed: this walk maps none (`undo_mappings.rs` does).
 fn is_mapping(kind: Kind) -> bool {
     kind == Kind::EditMapping
 }

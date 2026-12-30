@@ -18,7 +18,7 @@ fn variables(values: &[&str]) -> (App, DeviceId) {
         };
         run(&mut app, edit(id, add)).unwrap();
     }
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     (app, id)
 }
 
@@ -240,7 +240,7 @@ fn enum_list() -> (App, DeviceId) {
         options: names.iter().map(option).collect(),
     };
     definition(&mut app, id, options);
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     (app, id)
 }
 

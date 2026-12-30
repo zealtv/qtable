@@ -791,7 +791,7 @@ fn folded_controls_keep_entry_selection_and_delete_the_device() {
     let (mut app, id) = app();
     act(&mut app, Action::Add(id, true));
     let entry = selected(&app, id).unwrap();
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     let field = face_field(&app, id, true, 0, 0);
     act(&mut app, Action::Value(field, 0.75, true));
     assert_eq!(held(&app, id, 0, 0), Some(0.75));
@@ -822,7 +822,7 @@ fn reset_returns_a_field_to_its_default_as_one_edit_and_clears_the_hold_and_draf
             mode: qtable_engine::model::SendMode::OnRelease,
         },
     );
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     let field = face_field(&app, id, true, 0, 1);
     let default = surface(&app, id).unwrap().1.parameters()[0].fields[1].default_value();
     act(&mut app, Action::Value(field.clone(), 0.625, true));
@@ -859,7 +859,7 @@ fn face_drag_defers_on_release_and_exact_entry_rejects_then_commits() {
             mode: qtable_engine::model::SendMode::OnRelease,
         },
     );
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     let field = face_field(&app, id, true, 0, 1);
     act(&mut app, Action::Value(field.clone(), 0.625, false));
     assert_eq!(held(&app, id, 0, 1), Some(0.0));
@@ -920,7 +920,7 @@ fn event_face_edits_typed_current_values_and_inactive_parameter_values() {
         );
     }
     act(&mut app, Action::Add(id, true));
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     let int = face_field(&app, id, false, 0, 0);
     let boolean = face_field(&app, id, false, 0, 1);
     let string = face_field(&app, id, false, 0, 2);
@@ -1046,7 +1046,7 @@ fn disclosure_draws_a_centred_triangle_on_the_title_background() {
     for selected in [false, true] {
         app.selection.devices = if selected { vec![id] } else { vec![] };
         for expanded in [false, true] {
-            act(&mut app, Action::Fold(id));
+            crate::device_chain::press_fold(&mut app, id);
             assert_eq!(app.project().device(id).unwrap().1.expanded, expanded);
             for hovered in [false, true] {
                 let mut widget = super::super::frame::device(
@@ -1295,7 +1295,7 @@ fn rendered_dial_drag_previews_on_release_and_blur_commits_then_exact_entry_work
             mode: qtable_engine::model::SendMode::OnRelease,
         },
     );
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     let control = ControlId::field(
         View::Track,
         DraftKey::Surface(id, SurfaceField::Face(true, 0, 0)),
@@ -1399,7 +1399,7 @@ fn dial_int_fields_snap_for_events_and_inactive_parameters() {
                 active: false,
             },
         );
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
         let control = ControlId::field(
             View::Track,
             DraftKey::Surface(id, SurfaceField::Face(parameter, 0, 0)),
@@ -1836,7 +1836,7 @@ fn clicking_a_name_selects_the_entry_only_while_expanded() {
     }
     assert_eq!(selected(&app, id), Some(first.clone()));
     // Collapsed, the name is part of the pad: it selects nothing, and fires.
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     let second = surface_keys(&app, id)[1].clone();
     act(&mut app, Action::Select(id, second));
     let (_, title) = first_title(&app, id);
@@ -1868,7 +1868,7 @@ fn expanding_puts_the_entry_editor_left_of_the_face_and_folding_removes_both_edi
         face.max(196.0) + 1.0 + EDITOR_WIDTH
     );
     let expanded_bang = first_title(&app, id).0;
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     assert!(!device(&app).expanded);
     assert_eq!(
         super::super::face::width(&device(&app), &app.project().definitions),
@@ -1892,7 +1892,7 @@ fn expanding_puts_the_entry_editor_left_of_the_face_and_folding_removes_both_edi
         }));
     }
     assert_eq!(selected(&app, id), Some(key.clone()));
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     assert!(device(&app).expanded);
     assert_eq!(first_title(&app, id).0, expanded_bang);
     assert_eq!(selected(&app, id), Some(key));
@@ -2056,7 +2056,7 @@ fn the_face_outlines_the_control_of_the_edited_field_only() {
     use iced::{Color, Rectangle, Size, mouse};
     let (mut app, id, _) = three_fields();
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     let keys: Vec<_> = fields(&app, id).iter().map(|f| f.key.clone()).collect();
     let outline = app.theme.selection_background.into_rgba8();
@@ -2123,7 +2123,7 @@ fn number_boxes_and_editor_numbers_use_compact_device_widths() {
         },
     );
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     let mut widget =
         super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
@@ -2179,7 +2179,7 @@ fn the_expanded_surface_lays_out_rail_panel_and_face_without_scrolling() {
     let (mut app, id) = app();
     act(&mut app, Action::Add(id, true));
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     let face = surface(&app, id).map(|(_, t)| collapsed::width(t)).unwrap();
     let mut widget =
@@ -2243,7 +2243,7 @@ fn the_panel_groups_type_with_control_and_a_numbers_limits_in_one_row() {
             );
         }
         if !app.project().device(id).unwrap().1.expanded {
-            act(&mut app, Action::Fold(id));
+            crate::device_chain::press_fold(&mut app, id);
         }
         let mut widget =
             super::super::frame::device(&app, app.project().device(id).unwrap().1, View::Track);
@@ -2709,7 +2709,7 @@ fn pressing_a_face_control_while_expanded_selects_its_argument() {
 #[test]
 fn a_face_edit_while_collapsed_selects_no_entry() {
     let (mut app, id) = event_and_two_argument_parameter();
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     app.device_chain.entry.clear();
     app.device_chain.part.clear();
     let field = face_field(&app, id, true, 0, 1);

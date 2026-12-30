@@ -320,3 +320,22 @@ fn point_position_whole_text_accepts_one_two_and_three_parts() {
         );
     }
 }
+
+/// The point that stands on a time selection's end is in it, so a value typed for it leaves the selection.
+#[test]
+fn a_value_typed_for_the_point_on_a_selections_end_keeps_the_selection() {
+    let mut app = app_with(mixed_project());
+    let lane = vec![lanes::Identity::Envelope(argument("level"))];
+    let range = BeatTime(960)..BeatTime(1920);
+    let selection = content::Selection::time(key(&app), range, lane);
+    content::apply(&mut app, selection);
+    let before = app.clip_view.editor.content.clone();
+    assert_eq!(app.clip_view.editor.point.as_ref().unwrap().index, 1);
+    commit_text(&mut app, TrackId(1), 0, ClipField::PointValue(0), "0.4");
+    assert_eq!(
+        points(&app, "level"),
+        [(0, 0.7), (1920, 0.4), (3840, 0.9)],
+        "that point alone"
+    );
+    assert_eq!(app.clip_view.editor.content, before);
+}

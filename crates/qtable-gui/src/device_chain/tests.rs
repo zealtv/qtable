@@ -51,7 +51,7 @@ fn ids(app: &App) -> Vec<DeviceId> {
 
 /// An empty Surface expanded: its face, as wide as the three add buttons under it, a 1 px divider and
 /// the shared editor width.
-const EXPANDED_EMPTY: f32 = 196.0 + 1.0 + surface_face::EDITOR_WIDTH;
+const EXPANDED_EMPTY: f32 = 212.0 + 1.0 + surface_face::EDITOR_WIDTH;
 
 #[test]
 fn device_selection_uses_ranges_and_toggles_and_clears_on_track_change() {

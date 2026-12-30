@@ -575,8 +575,9 @@ fn plan_move(
     Vec<(LaneKey, LaneContent)>,
     content::Selection,
 ) {
-    let dest = shifted(selection.range.start, dt)..shifted(selection.range.end, dt);
-    let mut range = selection.range.start.min(dest.start)..selection.range.end.max(dest.end);
+    let source = &selection.range;
+    let dest = shifted(source.start, dt)..shifted(source.end, dt);
+    let mut range = source.start.min(dest.start)..source.end.max(dest.end);
     // Preserve the established time-range move rule; picked items need no margin.
     if selection.picks.is_none() {
         range.start = BeatTime(range.start.ticks().saturating_sub(1));
@@ -585,6 +586,9 @@ fn plan_move(
     if selection.lanes.iter().any(|lane| selection.figure_on(lane)) {
         range.end = BeatTime(range.end.ticks().saturating_add(1));
     }
+    // A time selection writes its envelopes whole. A write of a range alone keeps what stands at its start,
+    // and would leave a second point at the start of the clip.
+    let written = move_range(clip, selection, &range);
     let data = selection
         .lanes
         .iter()
@@ -598,7 +602,7 @@ fn plan_move(
                         .enumerate()
                         .filter(|(i, e)| {
                             Some(&e.definition) == r.as_ref()
-                                && range.contains(&e.position)
+                                && written.contains(&e.position)
                                 && (copy || !selection.hits.contains(i))
                                 && !dest.contains(&e.position)
                         })
@@ -635,11 +639,22 @@ fn plan_move(
                         _ => 0..1,
                     };
                     let row = row.on(numbers.start);
-                    let chosen: Vec<_> = all
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| selection.points.contains(&(t.clone(), *i)))
-                        .collect();
+                    let reader = row.row.lane.reader(&all);
+                    // The line within a time selection is cut out of the lane at its two ends.
+                    let line = selection.whole_ends(id) && !selection.figure_on(id);
+                    let chosen: Vec<_> = if line {
+                        let mut line = reader.range(&all, source);
+                        for point in &mut line {
+                            point.time = BeatTime(source.start.ticks() + point.time.ticks());
+                        }
+                        line
+                    } else {
+                        let points = all.iter().enumerate();
+                        points
+                            .filter(|(i, _)| selection.points.contains(&(t.clone(), *i)))
+                            .map(|(_, p)| p.clone())
+                            .collect()
+                    };
                     // They move as one figure, so the first to reach the range stops them, or the first of
                     // one end of a span to reach the other end.
                     let room = |point: &Breakpoint, number| match numbers.len() {
@@ -647,7 +662,7 @@ fn plan_move(
                         _ => [row.min, row.max],
                     };
                     let mut delta = dv * (row.max - row.min);
-                    for (_, point) in &chosen {
+                    for point in &chosen {
                         for number in numbers.clone() {
                             let [least, most] = room(point, number);
                             let at = point.number(number);
@@ -664,16 +679,6 @@ fn plan_move(
                         clip.end,
                         1,
                     );
-                    let mut result: Vec<_> = all
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, p)| {
-                            point_policy(selection).contains(&range, p.time)
-                                && (copy || !selection.points.contains(&(t.clone(), *i)))
-                                && !(p.time > dest.start && p.time < dest.end)
-                        })
-                        .map(|(_, p)| p.clone())
-                        .collect();
                     let moved = |p: &Breakpoint| {
                         let mut p = p.clone();
                         p.time = shifted(p.time, dt);
@@ -684,7 +689,35 @@ fn plan_move(
                         }
                         p
                     };
-                    result.extend(chosen.iter().map(|(_, p)| moved(p)));
+                    if line {
+                        let left = if copy {
+                            all.clone()
+                        } else {
+                            let [mut before, after] = outside(&row.row.lane, &all, source);
+                            // With no point within, the gap goes round the wheel as the line there did.
+                            if row.row.lane.colour.is_some()
+                                && let (Some(cut), [first, _]) = (before.last_mut(), &chosen[..])
+                            {
+                                cut.way = first.way;
+                            }
+                            [before, after].concat()
+                        };
+                        let [before, after] = outside(&row.row.lane, &left, &dest);
+                        let whole = before.into_iter().chain(chosen.iter().map(moved));
+                        let whole = joined(whole.chain(after), &written);
+                        return (lane_key(id), LaneContent::Points(whole));
+                    }
+                    let mut result: Vec<_> = all
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, p)| {
+                            point_policy(selection).contains(&range, p.time)
+                                && (copy || !selection.points.contains(&(t.clone(), *i)))
+                                && !(p.time > dest.start && p.time < dest.end)
+                        })
+                        .map(|(_, p)| p.clone())
+                        .collect();
+                    result.extend(chosen.iter().map(moved));
                     // A figure's last point arrives there, so it comes before what the lane leaves with.
                     if selection.figure_on(id)
                         && !chosen.is_empty()
@@ -694,6 +727,15 @@ fn plan_move(
                         result.insert(0, last);
                     }
                     result.sort_by_key(|p| p.time);
+                    if selection.picks.is_none() {
+                        let mut whole = all.clone();
+                        PointReplacement::KeepEdges.replace_points(&mut whole, &range, result);
+                        reader.keep_bends(&all, &mut whole, &range);
+                        if range.start == BeatTime(0) && !row.row.banded() && count == 1 {
+                            only_last_at_the_start(&mut whole);
+                        }
+                        result = whole;
+                    }
                     LaneContent::Points(result)
                 }
             };
@@ -702,6 +744,7 @@ fn plan_move(
         .collect();
     let mut next = content::Selection::time(selection.key, dest.clone(), selection.lanes.clone());
     next.figure = selection.figure.clone();
+    next.short = selection.short.clone();
     if let Some(picks) = &selection.picks {
         next.picks = Some(
             picks
@@ -737,8 +780,66 @@ fn plan_move(
                 .collect(),
         );
     }
-    (range, data, next)
+    (written, data, next)
 }
+
+/// The range that moving `selection` writes: `range`, or for a time selection with envelopes in it all that
+/// those hold too.
+fn move_range(
+    clip: &Clip,
+    selection: &content::Selection,
+    range: &Range<BeatTime>,
+) -> Range<BeatTime> {
+    let targets = selection.lanes.iter().filter_map(|lane| match lane {
+        lanes::Identity::Envelope(target) if selection.picks.is_none() => Some(target),
+        _ => None,
+    });
+    let last = targets.map(|target| points(clip, target).last().map(|point| point.time));
+    // One tick past the last, and past the end of what moves, where the line within has a point.
+    let end = last.max().map(|last| last.max(Some(range.end)));
+    match end.flatten() {
+        Some(end) => BeatTime(0)..BeatTime(end.ticks().saturating_add(1)),
+        None => range.clone(),
+    }
+}
+
+/// What `lane` holds before `range` and after it, each up to a point of its own at that end. Before the start
+/// of the clip there is nothing.
+fn outside(
+    lane: &LaneNumbers,
+    points: &[Breakpoint],
+    range: &Range<BeatTime>,
+) -> [Vec<Breakpoint>; 2] {
+    let reader = lane.reader(points);
+    let edge = |time| reader.edge(points, time);
+    let before = points.iter().filter(|p| p.time < range.start).cloned();
+    let start = edge(range.start).filter(|_| range.start > BeatTime(0));
+    let mut before: Vec<_> = before.chain(start.map(|start| start.arriving)).collect();
+    // Part of the long way round the wheel is often the short way.
+    reader.keep_ways(points, &mut before);
+    let after = points.iter().filter(|p| p.time > range.end).cloned();
+    let end = edge(range.end).map(|end| end.leaving);
+    [before, end.into_iter().chain(after).collect()]
+}
+
+/// `points`, in order, with one alone where two at one time are the same.
+fn joined(
+    points: impl IntoIterator<Item = Breakpoint>,
+    range: &Range<BeatTime>,
+) -> Vec<Breakpoint> {
+    let mut joined = Vec::new();
+    PointReplacement::KeepEdges.replace_points(&mut joined, range, points);
+    joined
+}
+
+/// Nothing arrives at the start of a clip, so of the points there only the last is heard.
+fn only_last_at_the_start(points: &mut Vec<Breakpoint>) {
+    let there = points.partition_point(|point| point.time == BeatTime(0));
+    points.drain(..there.saturating_sub(1));
+}
+
+/// How the write of a move replaces points: with the very ones it holds.
+const MOVED: PointReplacement = PointReplacement::Exact;
 
 pub(super) fn commit_move(app: &mut App, gesture: content::Move) {
     if !active(app, gesture.key) || gesture.revision != app.project_revision() || !gesture.moved {
@@ -775,14 +876,7 @@ pub(super) fn commit_move(app: &mut App, gesture: content::Move) {
         app.clip_view.editor.grid,
         app.clip_view.editor.command_down,
     );
-    submit(
-        app,
-        gesture.key,
-        range,
-        (lanes, vec![]),
-        point_policy(&selection),
-        next,
-    );
+    submit(app, gesture.key, range, (lanes, vec![]), MOVED, next);
 }
 
 /// Single-hit legacy canvas messages join the same transaction path.
@@ -802,14 +896,7 @@ pub(super) fn move_hit(app: &mut App, target: HitTarget, at: BeatTime, copy: boo
         .clamp(i128::from(i64::MIN), i128::from(i64::MAX)) as i64;
     let model = LaneModel::build(app.project(), target.key.track, &clip);
     let (range, lanes, next) = plan_move(&model, &clip, &selection, (dt, 0.0), copy, 0);
-    submit(
-        app,
-        target.key,
-        range,
-        (lanes, vec![]),
-        point_policy(&selection),
-        next,
-    );
+    submit(app, target.key, range, (lanes, vec![]), MOVED, next);
 }
 
 /// Apply the planned transaction to presentation copies only. Stale gestures never preview.
@@ -844,7 +931,7 @@ pub(crate) fn preview(
                     })
                     .find(|e| e.target == t)
                 {
-                    point_policy(selection).replace_points(&mut e.points, &range, points);
+                    MOVED.replace_points(&mut e.points, &range, points);
                 }
             }
             _ => unreachable!(),

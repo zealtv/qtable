@@ -801,6 +801,68 @@ fn a_carried_definition_id_is_trusted_only_when_the_entry_matches() {
     p.validate().unwrap();
 }
 
+/// A copied clip outlives an undo that takes its definition away. A definition made next must not
+/// get that id: the clip would take its Surface for the one it was copied from.
+#[test]
+fn a_definition_made_after_an_undo_never_gets_an_id_a_copied_clip_still_holds() {
+    let s = shared();
+    let (brass, other) = (s.brass, s.other);
+    let mut engine = Engine::new(s.p).unwrap();
+    let run = |engine: &mut Engine, edit| engine.execute(Command::Edit(edit)).unwrap();
+    let unique = ProjectEdit::EditSurface {
+        device: brass.1,
+        edit: SurfaceEdit::MakeUnique,
+    };
+    run(&mut engine, unique);
+    let copied = definition(engine.project(), brass.1);
+    let track = engine.project().track(brass.0).unwrap();
+    let clip = track.slots[0].clip.clone().unwrap();
+    let carried = edit::Carried::from_clip(&engine.project().definitions, track, &clip);
+    engine.execute(Command::Undo).unwrap();
+
+    // Another Surface beside Other's own, whose `/cue` takes a String.
+    let add = ProjectEdit::AddDevice {
+        track: other.0,
+        kind: NewDevice::Surface,
+        at: None,
+    };
+    run(&mut engine, add);
+    let devices = &engine.project().track(other.0).unwrap().devices;
+    let added = devices.iter().find(|d| d.id != other.1).unwrap().id;
+    for change in [
+        DefinitionEdit::AddEvent {
+            path: OscAddress::Relative("/cue".into()),
+            name: "Cue".into(),
+        },
+        DefinitionEdit::AddField {
+            entry: key("cue"),
+            value_type: FieldType::String,
+        },
+    ] {
+        let change = ProjectEdit::edit_definition_of(engine.project(), added, change).unwrap();
+        run(&mut engine, change);
+    }
+    let paste = ProjectEdit::PasteClip {
+        track: other.0,
+        slot: 0,
+        clip: Box::new(clip),
+        carried,
+    };
+    run(&mut engine, paste);
+    let p = engine.project();
+    let hit = &p.track(other.0).unwrap().slots[0]
+        .clip
+        .as_ref()
+        .unwrap()
+        .events[0];
+    assert_eq!(
+        (hit.definition.event().unwrap().device, &hit.arguments[..]),
+        (other.1, &[OscArgument::Int(5)][..]),
+        "the hit plays the entry that takes its Int"
+    );
+    assert_ne!(definition(p, added), copied);
+}
+
 /// A dry run reports what an edit would do, refuses what it would refuse, and changes nothing:
 /// what an import's refresh shows before the user confirms its `ReplaceDefinition`.
 #[test]

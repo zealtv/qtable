@@ -15,6 +15,9 @@ impl Grid<'_> {
             Hit::ClipLaunch(t, s) | Hit::ClipName(t, s) => {
                 Some(Action::ContextMenu(self.tracks.get(t)?.id, s))
             }
+            Hit::GroupLaunch(group, s) | Hit::GroupName(group, s) => {
+                Some(Action::GroupSlotMenu(self.tracks.get(group)?.id, s))
+            }
             _ => None,
         }
     }

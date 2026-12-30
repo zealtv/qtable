@@ -492,7 +492,7 @@ fn shortening_preserves_ownership_across_and_within_pieces() {
 /// before it still puts the caret in the field.
 #[test]
 fn the_arrow_of_a_path_field_takes_its_own_presses() {
-    use crate::control::widgets::PathMenu;
+    use crate::control::widgets::ArrowMenu;
     for (from_right, sent) in [(5.0, 0), (30.0, 0), (107.0, 1)] {
         let focus = ControlFocus::<TestKey>::default();
         let controls = Controls::new(LIVE_DARK, &focus);
@@ -510,7 +510,7 @@ fn the_arrow_of_a_path_field_takes_its_own_presses() {
             "/pad",
             |_| TestMessage::Tick,
             (TestMessage::Tick, TestMessage::Commit),
-            PathMenu {
+            ArrowMenu {
                 rows: vec![("/pad/xy".into(), Default::default())],
                 width: 110.0,
                 on_choose: Box::new(|_| TestMessage::Cancel),

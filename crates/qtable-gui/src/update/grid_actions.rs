@@ -161,6 +161,18 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 },
             ));
         }
+        grid::Action::GroupSlotMenu(group, slot) => {
+            update(
+                app,
+                grid::Action::SelectColumn(ColumnOwner::Group(group), Some(slot)),
+            );
+            app.open_overlay(crate::overlay::Overlay::Context(
+                crate::context_menu::OpenMenu {
+                    at: app.cursor,
+                    target: crate::context_menu::MenuTarget::GroupSlot,
+                },
+            ));
+        }
         grid::Action::HeaderMenu(owner) => {
             let group = app
                 .project()

@@ -323,3 +323,23 @@ fn nested_slot_identities_follow_leaf_content_at_every_fold_geometry() {
             }));
     }
 }
+
+/// A double click and Shift-Command-M make no clip on a group's slot, so an empty row says what a group's
+/// slot does.
+#[test]
+fn a_groups_slot_on_an_empty_row_has_the_help_of_a_groups_slot() {
+    let mut project = project();
+    let mut group = Track::new_group(TrackId(101), "Group", project.scenes.len());
+    group.fold_state = true;
+    project.insert_group(group, &[TrackId(1), TrackId(2)]);
+    for track in [TrackId(1), TrackId(2)] {
+        let slot = &mut project[track].slots[0];
+        slot.clip = None;
+        slot.has_stop_button = false;
+    }
+    let grid = grid(&project);
+    let y = grid.layout.header_h + 4.0;
+    for x in [4.0, 40.0] {
+        assert_eq!(grid.info_at(Point::new(x, y)), Some(Id::GroupSlot));
+    }
+}

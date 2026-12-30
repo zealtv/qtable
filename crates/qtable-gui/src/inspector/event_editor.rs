@@ -145,7 +145,7 @@ pub(crate) struct State {
     pub(crate) row: usize,
     /// What a hand on the picker of a colour's lane makes of its points, until it lets go, and the chip
     /// it took last.
-    pub(crate) picking: Option<(PointTarget, Vec<Breakpoint>)>,
+    pub(crate) picking: Option<super::lane_view::picker::Picking>,
     pub(crate) chip: usize,
     pub(crate) grid: Grid,
     pub(crate) focused: bool,
@@ -191,8 +191,22 @@ impl State {
     }
     /// The points of `lane` as the hand on its picker has them; None while there is no hand.
     pub(crate) fn picked(&self, lane: &PointTarget) -> Option<&[Breakpoint]> {
-        let picking = self.picking.as_ref();
-        picking.and_then(|(on, points)| (on == lane).then_some(&points[..]))
+        let picking = self
+            .picking
+            .as_ref()
+            .filter(|picking| picking.lane == *lane);
+        picking.map(|picking| &picking.points[..])
+    }
+    /// What is selected, by its places in what `picked` gives.
+    pub(crate) fn shown_content(&self) -> Option<content::Selection> {
+        let mut content = self.content.clone()?;
+        if let Some(picking) = &self.picking {
+            let points = content.points.iter_mut();
+            for (_, index) in points.filter(|(target, _)| *target == picking.lane.target) {
+                *index += picking.later;
+            }
+        }
+        Some(content)
     }
     /// The playhead an envelope lane draws: its own when unlinked, otherwise the clip's.
     pub(crate) fn playhead_for(&self, target: &ArgumentRef, unlinked: bool) -> Option<BeatTime> {

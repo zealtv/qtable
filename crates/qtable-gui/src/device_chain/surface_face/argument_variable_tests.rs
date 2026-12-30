@@ -27,7 +27,7 @@ fn preset() -> (App, DeviceId) {
     let device = track_preset(&mut app, track);
     unlink_arguments(&mut app, device);
     if !app.project().device(device).unwrap().1.expanded {
-        act(&mut app, Action::Fold(device));
+        crate::device_chain::press_fold(&mut app, device);
     }
     (app, device)
 }

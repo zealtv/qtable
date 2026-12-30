@@ -1130,3 +1130,164 @@ fn a_range_of_a_smooth_path_pasted_where_it_was_copied_changes_nothing() {
         assert_eq!(points(&clip_owned(&app, key).unwrap(), &target), before);
     }
 }
+
+/// `volume_ramp`'s lane after a drag of its time selection by `dt` ticks, and up by a tenth.
+fn dragged(points: &[(u64, f64, f32)], span: Range<u64>, dt: f32) -> Vec<(u64, f64)> {
+    let (mut app, key, volume) = volume_ramp(points, BeatTime(span.start)..BeatTime(span.end));
+    app.clip_view.editor.grid = Grid::Off;
+    let clip = clip_owned(&app, key).unwrap();
+    let selection = app.clip_view.editor.content.clone().unwrap();
+    let model = LaneModel::build(app.project(), key.track, &clip);
+    let drag = gesture(&app, key, dt, -10.0, false);
+    let (preview, _, next) = super::preview(&model, &clip, &selection, &drag, Grid::Off, false);
+    commit_move(&mut app, drag);
+    let after = clip_owned(&app, key).unwrap();
+    after.validate().unwrap();
+    assert_eq!(after, preview, "the preview is what the release writes");
+    assert_eq!(app.clip_view.editor.content, Some(next));
+    assert_eq!(app.project_revision(), 1);
+    listed(&app, key, &volume)
+}
+
+/// Seen in Live 12.1.1 on 2026-12-30: a point on an end splits in two, and the inner one moves.
+#[test]
+fn single_points_on_both_ends_of_a_dragged_selection_split_in_two() {
+    let flat = [
+        (0, 0.5, 0.0),
+        (960, 0.5, 0.0),
+        (1920, 0.5, 0.0),
+        (3840, 0.5, 0.0),
+    ];
+    let split = [(960, 0.5), (960, 0.6), (1920, 0.6), (1920, 0.5)];
+    let whole = [&[(0, 0.5)][..], &split, &[(3840, 0.5)]].concat();
+    assert_eq!(dragged(&flat, 960..1920, 0.0), whole);
+    // Of two at an end already, only the inner one moves.
+    let jumps = [
+        (0, 0.1, 0.0),
+        (960, 0.2, 0.0),
+        (960, 0.4, 0.0),
+        (1920, 0.5, 0.0),
+        (1920, 0.7, 0.0),
+    ];
+    assert_eq!(
+        dragged(&jumps, 960..1920, 0.0),
+        [(0, 0.1), (960, 0.2), (960, 0.5), (1920, 0.6), (1920, 0.7)]
+    );
+}
+
+#[test]
+fn a_dragged_selection_with_no_points_on_its_ends_leaves_the_line_outside_as_it_was() {
+    let ramp = [(0, 0.0, 0.0), (3840, 0.8, 0.0)];
+    let cut = [
+        (0, 0.0),
+        (960, 0.2),
+        (960, 0.3),
+        (1920, 0.5),
+        (1920, 0.4),
+        (3840, 0.8),
+    ];
+    assert_eq!(dragged(&ramp, 960..1920, 0.0), cut);
+}
+
+#[test]
+fn a_selection_dragged_from_the_clips_very_start_leaves_one_point_there() {
+    let flat = [(0, 0.5, 0.0), (1920, 0.5, 0.0), (3840, 0.5, 0.0)];
+    let one = [(0, 0.6), (1920, 0.6), (1920, 0.5), (3840, 0.5)];
+    assert_eq!(dragged(&flat, 0..1920, 0.0), one);
+    // Nor where it begins with no point, or with two.
+    let late = [(960, 0.5, 0.0), (3840, 0.5, 0.0)];
+    let one = [(0, 0.6), (960, 0.6), (1920, 0.6), (1920, 0.5), (3840, 0.5)];
+    assert_eq!(dragged(&late, 0..1920, 0.0), one);
+    let two = [(0, 0.1, 0.0), (0, 0.5, 0.0), (3840, 0.5, 0.0)];
+    let one = [(0, 0.6), (1920, 0.6), (1920, 0.5), (3840, 0.5)];
+    assert_eq!(dragged(&two, 0..1920, 0.0), one);
+}
+
+#[test]
+fn a_selection_dragged_later_takes_both_its_ends_along() {
+    let flat = [
+        (0, 0.5, 0.0),
+        (960, 0.5, 0.0),
+        (1200, 0.5, 0.0),
+        (3840, 0.5, 0.0),
+    ];
+    let moved = [
+        (0, 0.5),
+        (960, 0.5),
+        (1200, 0.5),
+        (1920, 0.5),
+        (1920, 0.6),
+        (2160, 0.6),
+        (2160, 0.5),
+        (3840, 0.5),
+    ];
+    assert_eq!(dragged(&flat, 960..1200, 960.0), moved);
+}
+
+/// A lane that holds each level to the next point has no line to cut, so the points on the end stay; but at
+/// the clip's start only the point that moved is left.
+#[test]
+fn a_selection_dragged_on_a_lane_of_levels_takes_the_points_short_of_its_end() {
+    let (mut app, key) = setup();
+    let clip = clip_owned(&app, key).unwrap();
+    let mode = (clip.lanes.iter().filter_map(|lane| lane.envelope()))
+        .find(|lane| lane.target.parameter.0 == "mode")
+        .unwrap()
+        .target
+        .clone();
+    let lane = lanes::Identity::Envelope(mode.clone());
+    let selection = Selection::time(key, BeatTime(0)..BeatTime(1920), vec![lane]);
+    content::apply(&mut app, selection);
+    app.clip_view.editor.grid = Grid::Off;
+    let drag = gesture(&app, key, 0.0, -40.0, false);
+    commit_move(&mut app, drag);
+    let after = listed(&app, key, &mode);
+    assert_eq!(after, [(0, 1.0), (1920, 2.0), (1920, 3.0), (3840, 1.0)]);
+}
+
+/// Hue goes once round the wheel. Wherever the selection doesn't land, in the gap it leaves too, the colours
+/// stay, while it is dragged and after.
+#[test]
+fn a_selection_dragged_on_the_long_way_round_the_wheel_leaves_the_other_colours_as_they_were() {
+    use crate::inspector::lane_kind::tests::{glow, glowing, lit};
+    use qtable_engine::model::{ColourModel, Way};
+    let round = [(0, Way::WheelLong), (3840, Way::Plain)]
+        .map(|(time, way)| lit(time, [0.0, 1.0, 1.0, 1.0], way));
+    for (span, dt, dv) in [
+        (1920..2880, -960.0, 0.0),
+        (480..960, 960.0, 0.0),
+        (960..1920, 0.0, 10.0),
+    ] {
+        let project = glowing(mixed_project(), (ColourModel::Rgb, 3), round.to_vec());
+        let (mut app, key) = setup_project(project);
+        app.clip_view.editor.grid = Grid::Off;
+        let lane = vec![lanes::Identity::Envelope(glow("r"))];
+        let ends = BeatTime(span.start)..BeatTime(span.end);
+        content::apply(&mut app, Selection::time(key, ends, lane));
+        let clip = clip_owned(&app, key).unwrap();
+        let selection = app.clip_view.editor.content.clone().unwrap();
+        let model = LaneModel::build(app.project(), key.track, &clip);
+        let drag = gesture(&app, key, dt, dv, false);
+        let (preview, _, next) = super::preview(&model, &clip, &selection, &drag, Grid::Off, false);
+        commit_move(&mut app, drag);
+        assert_eq!(app.project_revision(), 1);
+        let after = clip_owned(&app, key).unwrap();
+        let track = app.project().track(key.track).unwrap();
+        let held = track.lane_numbers(&app.project().definitions, &glow("r"));
+        let held = held.unwrap();
+        let hue = |points: &[Breakpoint], time: u64| {
+            let colour = held.reader(points).colour(points, time as f64);
+            colour.unwrap().numbers()[0]
+        };
+        for clip in [&preview, &after] {
+            let points = points(clip, &glow("r"));
+            let lands = next.range.start.ticks()..=next.range.end.ticks();
+            for time in (0..3840).step_by(60).filter(|time| !lands.contains(time)) {
+                let (was, now) = (hue(&round, time), hue(&points, time));
+                let apart = (now - was + 180.0).rem_euclid(360.0) - 180.0;
+                assert!(apart.abs() < 1e-6, "{span:?} at {time}: {was} is {now}");
+            }
+        }
+        assert_eq!(after, preview, "the preview is what the release writes");
+    }
+}

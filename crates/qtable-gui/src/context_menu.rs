@@ -24,6 +24,8 @@ const PALETTE_PAD: f32 = 6.0;
 pub(crate) enum MenuTarget {
     /// The selected clip slot.
     Slot,
+    /// The selected slot of a group, for its tracks' slots in that scene.
+    GroupSlot,
     Argument {
         subject: crate::info::Subject,
         revision: u64,
@@ -167,96 +169,83 @@ pub(super) fn go_to_device_entry(
     }
 }
 
-/// The menu for a filled slot (`clip_colour` is the clip's) or an empty one (`None`).
+/// Paste, for a slot's menu.
+fn paste_entry(clipboard: bool, tracks: bool) -> Entry {
+    let (label, info) = if tracks {
+        ("Paste Tracks", Id::PasteTrack)
+    } else {
+        ("Paste", Id::PasteClip)
+    };
+    edit(label, "⌘V", EditMessage::PasteClip, info, clipboard)
+}
+
+/// Toggle Stop Button, for a slot's menu.
+fn stop_entry(enabled: bool) -> Entry {
+    edit(
+        "Toggle Stop Button",
+        "⌘E",
+        EditMessage::ToggleSelectedStop,
+        Id::ToggleSlotStop,
+        enabled,
+    )
+}
+
+/// Cut, Copy, Paste, Duplicate and Delete, for the menu of a slot that holds a clip.
+fn clip_edits(paste: Entry) -> Vec<Entry> {
+    use EditMessage as Send;
+    vec![
+        edit("Cut", "⌘X", Send::CutSelectedClip, Id::CutClip, true),
+        edit("Copy", "⌘C", Send::CopySelectedClip, Id::CopyClip, true),
+        paste,
+        edit(
+            "Duplicate",
+            "⌘D",
+            Send::DuplicateSelectedClip,
+            Id::DuplicateClip,
+            true,
+        ),
+        edit(
+            "Delete",
+            "Del",
+            Send::DeleteSelectedClip,
+            Id::DeleteClip,
+            true,
+        ),
+        Entry::Separator,
+    ]
+}
+
+/// The Clip Activator, for a slot's menu. Live's manual (Clip View, Clip Activator Toggle, read
+/// 2026-12-16): a clip "can also be deactivated ... through the clip's context menu".
+fn active_entry(label: &'static str) -> Entry {
+    edit(
+        label,
+        "0",
+        EditMessage::ToggleSelectedActive,
+        Id::ClipActivator,
+        true,
+    )
+}
+
+/// The colours, for a slot's menu.
+fn clip_palette(current: Colour) -> Entry {
+    Entry::Palette {
+        current,
+        owner: None,
+        info: Id::ClipColour,
+    }
+}
+
+/// The menu for a filled slot (`clip` is the clip's colour and whether it is active) or an empty one
+/// (`None`).
 pub(crate) fn slot_entries(
     clip: Option<(Colour, bool)>,
     clipboard: bool,
     tracks: bool,
 ) -> Vec<Entry> {
-    let paste = || {
-        edit(
-            if tracks { "Paste Tracks" } else { "Paste" },
-            "⌘V",
-            EditMessage::PasteClip,
-            if tracks {
-                Id::PasteTrack
-            } else {
-                Id::PasteClip
-            },
-            clipboard,
-        )
-    };
-    let toggle_stop = || {
-        edit(
-            "Toggle Stop Button",
-            "⌘E",
-            EditMessage::ToggleSelectedStop,
-            Id::ToggleSlotStop,
-            true,
-        )
-    };
-    match clip {
-        Some((current, active)) => vec![
-            edit("Cut", "⌘X", EditMessage::CutSelectedClip, Id::CutClip, true),
-            edit(
-                "Copy",
-                "⌘C",
-                EditMessage::CopySelectedClip,
-                Id::CopyClip,
-                true,
-            ),
-            paste(),
-            edit(
-                "Duplicate",
-                "⌘D",
-                EditMessage::DuplicateSelectedClip,
-                Id::DuplicateClip,
-                true,
-            ),
-            edit(
-                "Delete",
-                "Del",
-                EditMessage::DeleteSelectedClip,
-                Id::DeleteClip,
-                true,
-            ),
-            Entry::Separator,
-            edit(
-                "Rename",
-                "⌘R",
-                EditMessage::BeginRenameClip,
-                Id::ClipName,
-                true,
-            ),
-            edit(
-                "Move Clip…",
-                "",
-                EditMessage::ToggleMoveClipMode,
-                Id::MoveClip,
-                true,
-            ),
-            // Live's manual (Clip View, Clip Activator Toggle, read 2026-12-16): a clip "can also be
-            // deactivated ... through the clip's context menu". The label follows the clip's state.
-            edit(
-                if active {
-                    "Deactivate Clip"
-                } else {
-                    "Activate Clip"
-                },
-                "0",
-                EditMessage::ToggleSelectedActive,
-                Id::ClipActivator,
-                true,
-            ),
-            toggle_stop(),
-            Entry::Separator,
-            Entry::Palette {
-                current,
-                owner: None,
-                info: Id::ClipColour,
-            },
-        ],
-        None => vec![
+    let paste = paste_entry(clipboard, tracks);
+    let Some((current, active)) = clip else {
+        return vec![
             edit(
                 "Insert Clip",
                 "⇧⌘M",
@@ -264,10 +253,67 @@ pub(crate) fn slot_entries(
                 Id::CreateClip,
                 true,
             ),
-            paste(),
-            toggle_stop(),
-        ],
-    }
+            paste,
+            stop_entry(true),
+        ];
+    };
+    let mut entries = clip_edits(paste);
+    entries.extend([
+        edit(
+            "Rename",
+            "⌘R",
+            EditMessage::BeginRenameClip,
+            Id::ClipName,
+            true,
+        ),
+        edit(
+            "Move Clip…",
+            "",
+            EditMessage::ToggleMoveClipMode,
+            Id::MoveClip,
+            true,
+        ),
+        active_entry(if active {
+            "Deactivate Clip"
+        } else {
+            "Activate Clip"
+        }),
+        stop_entry(true),
+        Entry::Separator,
+        clip_palette(current),
+    ]);
+    entries
+}
+
+/// The menu for a group's slot, which acts on its tracks' slots in that scene: what Live 12.1.1 listed on
+/// 2026-12-30, less what qtable has nothing for. Rename is left out, since ⌘R there names the group.
+fn group_slot_entries(app: &App) -> Vec<Entry> {
+    let paste = paste_entry(
+        crate::clip_actions::can_paste(app),
+        crate::track_clipboard::holds_tracks(app),
+    );
+    let project = app.project();
+    let slots = app.selection.selected_clips(project);
+    let clip = |at: &crate::grid::Selection| project.clip(at.track, at.slot);
+    let count = slots.iter().filter_map(clip).count();
+    let stop = stop_entry(count < slots.len());
+    // The first clip sets the direction, as `0` takes it.
+    let Some(first) = slots.iter().find_map(clip) else {
+        return vec![paste, stop];
+    };
+    let mut entries = clip_edits(paste);
+    entries.extend([
+        active_entry(match (first.active, count) {
+            (true, 1) => "Deactivate Clip",
+            (true, _) => "Deactivate Clips",
+            (false, 1) => "Activate Clip",
+            (false, _) => "Activate Clips",
+        }),
+        stop,
+        Entry::Separator,
+        clip_palette(first.colour),
+    ]);
+    entries
 }
 
 /// The menu for a column header, built from what its kind can do (`TrackKind::capabilities`):
@@ -537,6 +583,7 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
                 crate::track_clipboard::holds_tracks(app),
             )
         }
+        MenuTarget::GroupSlot => group_slot_entries(app),
         MenuTarget::Scene(scene) => scene_entries(scene),
         MenuTarget::Header(owner) => header_actions::name_and_colour(app, owner)
             .zip(app.project().track_capabilities(owner))

@@ -12,44 +12,20 @@ use crate::control::device_layout;
 use crate::control::path_readout::{Boxed, Note, Sends};
 use crate::control::steady::Room;
 use crate::control_focus::{ControlOwner, View};
+use crate::device_chain::foot_line::{Touched, display, touch};
 use crate::drafts::{ControlId, SurfaceField};
 use crate::info::{EntryRef, Id, Subject};
 use crate::inspector::message_line::{self, Argument, ArgumentInk, Line, Value};
 use crate::messages::Message;
-use crate::style::detail;
 use iced::Element;
-use iced::widget::{container, text};
 use qtable_engine::model::{
     Device, DeviceId, EntryKey, FieldKey, PathValue, PathVariable, SurfaceView, TARGET_PATH,
-    TrackId, VariableKey,
+    TrackId,
 };
 
 /// The line's height, which the face's cells leave free whether the editor is open or closed, so
 /// opening it moves no cell.
 pub(super) const HEIGHT: f32 = device_layout::FOOT_HEIGHT;
-
-/// What was last touched on a face.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Touched {
-    Entry(EntryKey),
-    Variable(VariableKey),
-}
-
-impl Touched {
-    /// The owner of the face control `field` of `entry`: a variable's control is keyed under the
-    /// Target Path.
-    pub(super) fn of(entry: &EntryKey, field: &FieldKey) -> Self {
-        if entry.0 == TARGET_PATH {
-            Self::Variable(VariableKey(field.0.clone()))
-        } else {
-            Self::Entry(entry.clone())
-        }
-    }
-}
-
-pub(in crate::device_chain) fn touch(app: &mut App, device: DeviceId, touched: Touched) {
-    app.device_chain.touched.insert(device, touched);
-}
 
 /// The press of a face control, named as its control id names it.
 pub(crate) fn pressed(app: &mut App, device: DeviceId, field: SurfaceField) {
@@ -121,7 +97,7 @@ pub(super) fn variable_value(
 pub(in crate::device_chain) fn line(app: &App, device: DeviceId) -> Option<(Line, Boxed)> {
     let (track, surface) = surface(app, device)?;
     let track = track.id;
-    match super::hover::shown(app, device)? {
+    match crate::device_chain::hover::shown(app, device)? {
         Touched::Entry(key) => {
             let line = of_entry(app, track, surface, key)?;
             let name = match super::entry(surface, key)? {
@@ -198,24 +174,4 @@ pub(super) fn view<'a>(app: &'a App, device: &Device, location: View) -> Element
     let owner = ControlOwner::Device(device.id);
     let id = ControlId::action(location, "surface-message", owner);
     display(app, (id, Id::SurfaceMessage), line(app, device.id))
-}
-
-/// `line` on a display as wide as the face it stands at the foot of: "Message" while there is none.
-pub(in crate::device_chain) fn display<'a>(
-    app: &'a App,
-    identity: (ControlId, Id),
-    line: Option<(Line, Boxed)>,
-) -> Element<'a, Message> {
-    let theme = app.theme;
-    let shown: Element<'a, Message> = match line {
-        Some((line, boxed)) => message_line::boxed_readout(&app.controls(), identity, &line, boxed),
-        None => container(
-            text("Message")
-                .size(detail::TEXT_SIZE)
-                .color(theme.text_disabled),
-        )
-        .padding(iced::Padding::ZERO.horizontal(detail::CONTROL_GAP))
-        .into(),
-    };
-    device_layout::foot(theme, shown)
 }

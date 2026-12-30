@@ -20,8 +20,9 @@ the receiver afterwards: no WebSocket, `LISTEN` or `PATH_*` messages. To pick up
   compression or keep-alive. The tree must answer `200` within 10 seconds, with at most 8 MiB and JSON nested no deeper than
   about 30 levels of nodes (`HOST_INFO` has the same limits). A failed `HOST_INFO` still imports the tree, but
   with no Output.
-- **Keeping.** The set stores the tree and `HOST_INFO` exactly as received, with the time, as a record. Unknown
-  attributes stay in that record and change nothing else.
+- **Keeping.** The set stores the tree and `HOST_INFO` exactly as received, with the time, as a record: the whole
+  reply as readable text, even where one part of it was picked. Unknown attributes stay in that record and change
+  nothing else.
 
 ## `HOST_INFO`
 
@@ -194,6 +195,10 @@ To choose the values yourself, import one sibling relative, press + Var, set its
 reaches the 49 boxes, then `/box/all` and `/box/g1`, which suits a receiver that also answers to group addresses. The
 import takes the siblings in the order the tree lists them, so list numbered siblings in number order:
 `0, 1, 10, 11, 2` makes several short ranges where `0, 1, 2, 10, 11` makes two.
+
+Change the values later, and a MIDI or key mapping on the variable keeps the ones its Min and Max stood for. One that
+is gone gives way to the nearest place in the new list. If none of the values from Min to Max is left, the mapping
+covers the whole new list, the same way round.
 
 One Surface holds one value per parameter. To hold a different value per sibling, give each a track: on the command
 line, `--pick /ch/1 --relative` with a `--track name=/ch/N` for each places one Surface per track, all sharing one

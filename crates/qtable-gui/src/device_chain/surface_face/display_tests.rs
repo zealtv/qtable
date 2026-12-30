@@ -37,7 +37,7 @@ fn enter(app: &mut App, id: DeviceId, field: SurfaceField, text: &str) {
 pub(super) fn voice() -> (App, DeviceId) {
     let (mut app, id) = typing_tests::device(NewDevice::Surface);
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     act(&mut app, Action::AddVariable(id));
     enter(&mut app, id, SurfaceField::VariableName, "box");
@@ -773,7 +773,7 @@ fn editor_pictures() {
     clear_entry(&mut app, id);
     picture(&app, id, folder, "voice-list-long");
     let (mut app, id) = super::message_tests::track_preset();
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     picture(&app, id, folder, "track-list");
     let variable = surface(&app, id).unwrap().1.variables()[0].key.clone();
     act(&mut app, Action::SelectVariable(id, variable));
@@ -797,7 +797,7 @@ fn editor_pictures() {
     picture(&app, id, folder, "track-shared");
     let (mut app, id) = typing_tests::device(NewDevice::Surface);
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     picture(&app, id, folder, "empty");
 }

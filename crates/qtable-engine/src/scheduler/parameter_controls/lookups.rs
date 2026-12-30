@@ -210,10 +210,10 @@ fn the_rebuild_returns_what_the_keyed_version_did() {
     let no_address = base
         .track(TrackId(2))
         .unwrap()
-        .addressed_parameters(&base.definitions)
-        .filter(|(target, _, piece)| {
-            target.device == DeviceRef::Chain(DeviceId(60)) && piece.is_none()
-        })
+        .hosts(&base.definitions)
+        .filter(|(device, _)| *device == DeviceRef::Chain(DeviceId(60)))
+        .flat_map(|(_, host)| host.addressed_parameters())
+        .filter(|(_, piece)| piece.is_none())
         .count();
     assert!(
         no_address > 0,

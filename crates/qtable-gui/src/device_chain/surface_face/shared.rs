@@ -1,8 +1,8 @@
 //! What the Surface editor says and does about a definition that several Surfaces share (decided
 //! 2026-12-06). Nothing here owns model state: every change goes through the engine's commands
 //! (`EditSurface::{MakeUnique, UseDefinition}`, `EditDefinition`), and every number shown is read
-//! from the project each time, so no GUI state keys on a `DefinitionId` that undo could hand to
-//! another definition.
+//! from the project each time, so no GUI state keys on a `DefinitionId` whose definition an undo
+//! could take away.
 use super::{Action, surface};
 use crate::app::App;
 use crate::context_menu::{Entry, MenuTarget, OpenMenu};

@@ -90,6 +90,15 @@ pub(super) fn set_points(
     }
     // Editing inside a time selection updates its members; it must not turn the
     // range into a header selection or collapse it to the edited point.
+    let lane = lanes::Identity::Envelope(target.clone());
+    // On its end a time selection holds the first point there.
+    let holds = |s: &content::Selection, i: usize| {
+        let time = points.get(i).map(|point| point.time);
+        let first = points.iter().position(|point| Some(point.time) == time) == Some(i);
+        time.is_some_and(|time| {
+            s.range.contains(&time) || time == s.range.end && first && s.whole_ends(&lane)
+        })
+    };
     let region = app
         .clip_view
         .editor
@@ -99,8 +108,8 @@ pub(super) fn set_points(
             s.key == key
                 && s.picks.is_none()
                 && !s.range.is_empty()
-                && s.lanes.contains(&lanes::Identity::Envelope(target.clone()))
-                && select.is_none_or(|i| points.get(i).is_some_and(|p| s.range.contains(&p.time)))
+                && s.lanes.contains(&lane)
+                && select.is_none_or(|i| holds(s, i))
         })
         .cloned();
     let edit = ProjectEdit::EditEnvelope {

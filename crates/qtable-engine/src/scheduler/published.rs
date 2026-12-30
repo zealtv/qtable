@@ -136,7 +136,9 @@ pub struct PublishedState {
     pub scene_set: crate::clock::SceneSet,
     pub global_quantisation: GlobalQuantisation,
     pub pending_stops: Vec<(TrackId, BeatTime)>,
-    /// Empty slots whose stop buttons are pending, resolved against current scene order.
+    /// The slots whose stop squares blink for a pending stop: an empty one that was pressed, or a
+    /// deactivated clip's, launched so or turned off while it waited. Resolved against current
+    /// scene order.
     pub pending_stop_slots: Vec<(TrackId, usize)>,
     pub last_triggered_scene: Option<SceneId>,
     /// Destination of the armed scene follow action, chosen at scene launch.

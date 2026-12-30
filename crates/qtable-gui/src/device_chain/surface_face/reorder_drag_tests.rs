@@ -2,7 +2,8 @@
 //! the real face in a retained widget tree: the messages its widgets publish go through `update`,
 //! and the window subscription's own message for each event follows, as iced delivers them.
 use super::*;
-use crate::device_chain::surface_face::reorder::{Landing, Landings};
+use crate::device_chain::reorder::Landing;
+use crate::device_chain::surface_face::landings::Landings;
 use crate::style::detail;
 use qtable_engine::edit::SurfaceEdit;
 use qtable_engine::engine::Command as EngineCommand;
@@ -370,7 +371,7 @@ fn collapsed_nothing_drags() {
     let angle = &keys["/all/tilt/angle"];
     let gain = title(&app, id, &keys["/all/tilt/gain"]);
     let from = title(&app, id, angle);
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     assert!(!app.project().device(id).unwrap().1.expanded);
     let before = parameters(&app, id);
     let mut interaction = Interaction::new();

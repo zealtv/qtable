@@ -462,7 +462,7 @@ fn capture_and_the_menu_take_both_ends() {
 #[test]
 fn a_spans_settings_leave_remove_its_width() {
     let mut row = span_of(&["lo", "hi", "gain"], [0.3, 0.65]);
-    act(&mut row.window.app, Action::Fold(row.id));
+    crate::device_chain::press_fold(&mut row.window.app, row.id);
     let widths = [2, 0, 1].map(|at| {
         let part = super::super::display::Part::Argument(row.fields().1[at].key.clone());
         act(&mut row.window.app, Action::SelectPart(row.id, part));
@@ -479,7 +479,7 @@ fn a_spans_settings_leave_remove_its_width() {
 #[test]
 fn a_spans_settings_say_how_a_clip_automates_it() {
     let mut row = span_of(&["lo", "hi", "gain"], [0.3, 0.65]);
-    act(&mut row.window.app, Action::Fold(row.id));
+    crate::device_chain::press_fold(&mut row.window.app, row.id);
     let offered = [0, 2].map(|at| {
         let part = super::super::display::Part::Argument(row.fields().1[at].key.clone());
         act(&mut row.window.app, Action::SelectPart(row.id, part));
@@ -579,7 +579,7 @@ fn span_pictures() {
         ] {
             let mut span = span_of(names, [0.3, 0.65]);
             draw(&mut span, &format!("beside-{}", names.len() - 2));
-            act(&mut span.window.app, Action::Fold(span.id));
+            crate::device_chain::press_fold(&mut span.window.app, span.id);
             for at in 0..2 {
                 let key = span.fields().1[at].key.clone();
                 let part = super::super::display::Part::Argument(key);

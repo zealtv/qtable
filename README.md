@@ -147,10 +147,12 @@ your clips play on it; undo brings it all back.
 
 ### Pads, colours and spans
 
-Some controls set several neighbouring values of one parameter, and send them in one message. Expand the Surface, click
-a value in the parameter's message, and choose one under **Control**. It takes the numbers it needs from this value on, and
-adds those that aren't there: on a new parameter, click its one value, choose **XY**, and `/param` sends two. The menu says beforehand how
-many values a control adds.
+Some controls set several neighbouring values of one parameter, and send them in one message. To add a parameter that
+starts with one, expand the Surface, click the arrow on **+ Param** and choose it: **XY** makes a `/param` that sends two
+values. (**+ Param** itself adds a slider.)
+
+To give one to a parameter you have, click a value in its message and choose the control under **Control**. It takes the numbers
+it needs from this value on, and adds those that aren't there. The menu says beforehand how many values a control adds.
 
 - **XY** takes two numbers. Drag on the pad to move both.
 - **Swatch** and **Picker** take three numbers, or four with alpha, and play them as one colour. Picker stands open on the face, and Swatch is a bar that opens one.
@@ -255,7 +257,8 @@ out when you move a control or press Play.
 The Browser shows what is on disk, in `Documents/qtable/User Library/Presets`. Right-click a row for **Show in
 Finder** and sort the files there; the Browser lists them again when you come back. A dim row can't load, and
 its Info View says why. [docs/presets.md](docs/presets.md) tells the rest: what each kind of preset holds, where
-a loaded one sends, how to sort your library, and the presets that ship for driving Ableton Live through AbletonOSC.
+a loaded one sends, how to sort your library, and the presets that ship for driving Ableton Live
+through AbletonOSC, and Resolume.
 
 ### The device chain
 

@@ -20,6 +20,9 @@ pub(crate) struct Selection {
     pub points: Vec<(ArgumentRef, usize)>,
     /// What a figure has just been put into this time selection, if one has.
     pub figure: Option<Figure>,
+    /// Its lanes that a time selection takes short of its end: a path's, but for a figure on it, and one
+    /// that holds each value to the next point. Of any other envelope both ends are inside (`whole_ends`).
+    pub short: Vec<lanes::Identity>,
 }
 
 /// The paths that a figure, a shape or a stroke fills over a time selection. On these lanes the selection
@@ -45,7 +48,34 @@ impl Selection {
             hits: vec![],
             points: vec![],
             figure: None,
+            short: vec![],
         }
+    }
+    /// Whether both ends of a time selection count as inside on `lane`, as in Live (decided 2026-12-30): the
+    /// line within has a point of its own at each end, and what is outside keeps its shape.
+    pub(crate) fn whole_ends(&self, lane: &lanes::Identity) -> bool {
+        self.picks.is_none()
+            && !self.range.is_empty()
+            && matches!(lane, lanes::Identity::Envelope(_))
+            && (self.figure_on(lane) || !self.short.contains(lane))
+    }
+    /// Finds which of its lanes are `short`.
+    fn note_short(&mut self, project: &qtable_engine::model::Project) {
+        let track = project.track(self.key.track);
+        let holds = |target| track?.lane_numbers(&project.definitions, target).ok();
+        let short = self.lanes.iter().filter(|lane| {
+            let lanes::Identity::Envelope(target) = lane else {
+                return false;
+            };
+            holds(target).is_some_and(|lane| {
+                let kind = lane.kind.map(super::super::lane_kind::of);
+                let held = |number: &qtable_engine::model::LaneNumber| {
+                    number.axis == qtable_engine::model::Axis::Discrete
+                };
+                kind.is_some_and(|kind| kind.figures().is_some()) || lane.numbers.iter().all(held)
+            })
+        });
+        self.short = short.cloned().collect();
     }
     /// Whether what stands on `lane` is held as one figure.
     pub(crate) fn figure_on(&self, lane: &lanes::Identity) -> bool {
@@ -58,10 +88,10 @@ impl Selection {
             let (item, _) = found;
             let held = if !self.lanes.contains(&item.lane) {
                 false
-            } else if !self.figure_on(&item.lane) || self.range.is_empty() {
+            } else if !self.whole_ends(&item.lane) {
                 self.range.contains(&item.time)
             } else if item.time == self.range.start {
-                // Of a jump there, the side that leaves is the figure's.
+                // Of a jump there, the side that leaves is inside.
                 all.get(place + 1)
                     .is_none_or(|(next, _)| (&next.lane, next.time) != (&item.lane, item.time))
             } else if item.time == self.range.end {
@@ -227,6 +257,7 @@ pub(super) fn apply(app: &mut App, mut selection: Selection) {
     let Some(clip) = clip(project, selection.key.track, selection.key.slot) else {
         return;
     };
+    selection.note_short(project);
     selection.resolve(clip);
     if let Some(at) = selection.insert_mark() {
         let position = super::super::musical_time::format_position(at, project.time_signature);
@@ -341,6 +372,7 @@ pub(super) fn sync(editor: &mut State, clip: &Clip, project: &qtable_engine::mod
             picks.retain(|p| editable(&p.lane));
         }
     }
+    content.note_short(project);
     content.resolve(clip);
     editor.selected = None;
     editor.point = None;

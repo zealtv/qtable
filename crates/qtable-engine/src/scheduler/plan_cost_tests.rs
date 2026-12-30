@@ -191,20 +191,47 @@ fn negative_delay_plan_cost_on_128_clips() {
 /// sends. Time the catch-up the way the worker does it: skip, then plan.
 #[test]
 fn backlog_plan_cost_on_128_clips() {
-    let mut base = Planner::new(large_project(), Duration::from_millis(12)).unwrap();
+    backlog_plan_cost(large_project(), "8 voices");
+}
+
+/// The same with Device On on a lane in every clip: each missed hit is asked for its own switch.
+#[test]
+fn backlog_plan_cost_with_every_switch_on_a_lane() {
+    let mut project = large_project();
+    for track in project.tracks.iter_mut().filter(|t| !t.devices.is_empty()) {
+        let device = track.devices[0].id;
+        for clip in track.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
+            clip.lanes.push(Lane::Envelope(AutomationEnvelope {
+                region: None,
+                target: ArgumentRef {
+                    device: DeviceRef::Chain(device),
+                    parameter: ParameterKey(DEVICE_ON.into()),
+                    field: FieldKey(DEVICE_ON_FIELD.into()),
+                },
+                points: vec![Breakpoint::new(BeatTime(0), 1.0)],
+            }));
+        }
+    }
+    backlog_plan_cost(project, "8 voices, switches on lanes");
+}
+
+fn backlog_plan_cost(project: Project, what: &str) {
+    let mut base = Planner::new(project, Duration::from_millis(12)).unwrap();
     for track in 1..=8 {
         base.launch_at(TrackId(track), 0, BeatTime(0)).unwrap();
     }
     let start = Instant::now();
     let mut clock = InternalClock::default();
     clock.play(start);
+    let mut values = values::Values::default();
+    values.sync(&base, &clock, start);
     let now = start + Duration::from_secs(60);
     let (mut planned_len, mut skipped) = (0, 0);
     let mut samples: Vec<f64> = (0..20)
         .map(|_| {
             let mut planner = base.clone();
             let t = Instant::now();
-            skipped = planner.skip_stale_sends(&clock, now, Duration::from_millis(50));
+            skipped = planner.skip_stale_sends(&clock, now, Duration::from_millis(50), &values);
             let planned = planner.plan(&clock, now);
             let us = t.elapsed().as_secs_f64() * 1e6;
             planned_len = planned.len();
@@ -213,7 +240,7 @@ fn backlog_plan_cost_on_128_clips() {
         .collect();
     let (median, max) = median_max(&mut samples);
     println!(
-        "plan_cost backlog 60 s, 8 voices (skipped {skipped}, planned {planned_len}): median {median:.1} us, max {max:.1} us"
+        "plan_cost backlog 60 s, {what} (skipped {skipped}, planned {planned_len}): median {median:.1} us, max {max:.1} us"
     );
     assert!(skipped > 7000, "skipped {skipped}");
     assert!(planned_len < 20, "planned {planned_len}");
@@ -233,7 +260,12 @@ fn skip_cost_with_nothing_stale() {
     let mut samples: Vec<f64> = (0..400)
         .map(|_| {
             let t = Instant::now();
-            let skipped = planner.skip_stale_sends(&clock, start, Duration::from_millis(50));
+            let skipped = planner.skip_stale_sends(
+                &clock,
+                start,
+                Duration::from_millis(50),
+                &Default::default(),
+            );
             let us = t.elapsed().as_secs_f64() * 1e6;
             assert_eq!(skipped, 0);
             us
@@ -910,4 +942,55 @@ pub(crate) fn allocations(f: impl FnOnce()) -> usize {
     let _reset = Reset;
     f();
     ALLOCATIONS.with(|count| count.get().unwrap())
+}
+
+/// Median microseconds per pass's `settle` and `plan()` with 8 voices playing: with no change to
+/// come, with only a tempo change waiting in the clock, and with a whole scene waiting for its
+/// beat, tempo and clips. The three take turns, so whatever slows the Mac slows them alike.
+/// Printed for reference.
+#[test]
+fn plan_cost_while_a_scene_change_waits() {
+    let mut project = large_project();
+    project.global_quantisation = GlobalQuantisation::Value(QuantisationValue::Bars(8));
+    project.scenes[1].tempo = Some(Tempo::new(126.0).unwrap());
+    let mut planner = Planner::new(project, Duration::from_millis(12)).unwrap();
+    for track in 1..=8 {
+        planner.launch_at(TrackId(track), 0, BeatTime(0)).unwrap();
+    }
+    let start = Instant::now();
+    let mut clock = InternalClock::default();
+    clock.play(start);
+    let now = start + Duration::from_millis(1);
+    let (mut queued, mut later) = (planner.clone(), clock.clone());
+    queued.launch_scene(SceneId(2), &mut later, now).unwrap();
+    let change = later.pending_change().unwrap();
+    assert_eq!(change.beat, BeatTime(32 * 960));
+    let mut changing = clock.clone();
+    changing.schedule(change);
+    let mut cases = [
+        ("no change to come", planner.clone(), clock, vec![]),
+        ("a tempo waits", planner, changing, vec![]),
+        ("a scene waits", queued, later, vec![]),
+    ];
+    let turns = if cfg!(debug_assertions) { 30 } else { 5000 };
+    for turn in 0..turns {
+        for n in 0..cases.len() {
+            let (_, planner, clock, samples) = &mut cases[(turn + n) % 3];
+            let t = Instant::now();
+            let settled = planner.settle(clock, now);
+            let planned = planner.plan(clock, now);
+            samples.push(t.elapsed().as_secs_f64() * 1e6);
+            assert!(!settled);
+            assert_eq!(planned.len(), 8);
+        }
+    }
+    for (what, _, _, samples) in &mut cases {
+        let (median, _) = median_max(samples);
+        let at = |part: f64| samples[(part * samples.len() as f64) as usize];
+        println!(
+            "plan_cost {what}: median {median:.2} us, 10th {:.2}, 90th {:.2}, of {turns}",
+            at(0.1),
+            at(0.9)
+        );
+    }
 }

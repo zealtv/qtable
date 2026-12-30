@@ -2,6 +2,52 @@
 
 One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 reads formats 24 to 32. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
 
+## v4.13.0 (2026-12-30) — format 32
+
+Presets for Resolume, quicker ways to add controls and fill groups, and time selections that behave as in Live.
+
+### What's new
+
+- **Three Control Surface presets for Resolume**: Composition, Layer and Clip.
+- **+ Param** has an arrow that lists the controls, so a new parameter can start as an XY pad, a Dial or a Swatch.
+- **A group's slot** takes a paste, ⌘E for its row's stop buttons, and a right-click menu.
+- **Dragging a time selection** on an envelope takes both its ends, and the line outside keeps its shape.
+- **Send All** gives way to the clips, pads and knobs you are playing.
+- **Large sets open faster**: a 6 MB import in under half a second instead of nearly nine.
+
+### Fixed
+
+- A mapping on a path variable keeps its values when you change the variable's list.
+- The keys stay on the grid after a rename or a right-click menu, so ⌘D works straight away.
+- Hits keep their time when two scene follow actions with tempos come close together.
+
+### Details
+
+### Added
+
+- **+ Param ends in an arrow that lists the controls.** Choose Dial, XY, Swatch or another, and the new parameter has it from the start, in one undo step. **+ Param** itself still adds a slider at once.
+- **Three Control Surface presets for Resolume**: Composition, Layer and Clip, checked in Resolume Avenue 7.29.0.
+- **A group's slot takes more.** Paste puts clips into the group from its first track, folded or not; ⌘E takes the stop buttons of the row's empty slots, or gives them back; and a right-click opens a menu for the row's clips, colours included.
+
+### Changed
+
+- Dragging a time selection on a slider's, a colour's or a span's envelope takes both its ends, as in Live: the line within moves, and the line outside keeps its shape. A colour picked for a time selection leaves the fades outside alone where a point stands on its end.
+- **Send All gives way to what you are playing**: clips, pads, launches and knobs go first. It goes out in the next gap, normally within about 20 ms of the press.
+- **Large sets open faster.** A 6 MB import opens in under half a second instead of nearly nine, and a set of 0.9 MB in half a second instead of nearly two.
+- An empty Overview says only "No events or envelopes yet."
+
+### Fixed
+
+- A MIDI or key mapping on a path variable keeps the values it was set to when you change the variable's list, on a Control Surface and a Remap. Undo brings its Min and Max back. If none of those values is left, or the old list had only one, it covers the whole new list.
+- Pasting a clip after undoing Make Unique no longer puts its hits on another Surface that happens to have an event at the same address.
+- On a slider's, a colour's or a span's envelope, dragging a time selection from the clip's very start no longer leaves a second point there.
+- The first drag of the Detail View's top edge follows the pointer. Before, it moved a little less than the pointer did.
+- Hits keep their time when two scene follow actions with tempos come close together. Before, some landed off the beat.
+- A clip turned off while it waits to launch blinks as a queued stop until the playing clip stops, as in Live.
+- The first envelope drawn or captured into a playing clip starts at the edit on a track with a delay. Before, the track could hear it early by up to that delay.
+- After a stall, the count of late sends dropped leaves out hits on a device that is off.
+- After you choose from a right-click menu on the grid, or type a name, a Path or a delay there, the keys still work on the grid: ⌘R, a name, Return, then ⌘D makes a copy. A click anywhere else ends the name and keeps it.
+
 ## v4.12.1 (2026-12-30) — format 32
 
 Small fixes to the grid, the XY pad and what the Light theme shows.

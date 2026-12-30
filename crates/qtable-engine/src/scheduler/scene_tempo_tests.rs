@@ -185,6 +185,34 @@ fn a_scene_with_neither_changes_nothing_and_withdraws_a_waiting_change() {
 }
 
 #[test]
+fn a_scene_launched_by_hand_for_later_withdraws_a_change_before_it() {
+    let start = Instant::now();
+    let mut project = project();
+    // Scene A starts on the next four bars, scene B on the next bar, with a tempo only: a signature
+    // would start A's grid at its own beat.
+    project.scenes[1].time_signature = None;
+    let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();
+    clip.quantisation = LaunchQuantisation::Value(QuantisationValue::Bars(4));
+    let mut planner = Planner::new(project, ms(600)).unwrap();
+    let mut clock = InternalClock::default();
+    planner.launch_scene(SceneId(1), &mut clock, start).unwrap();
+    assert!(clock.settle(start));
+    for (at, scene) in [(100, 2), (200, 1)] {
+        let at = start + ms(at);
+        planner
+            .launch_scene(SceneId(scene), &mut clock, at)
+            .unwrap();
+    }
+    let change = clock.pending_change().unwrap();
+    assert_eq!(change.beat, BeatTime(4 * BAR_4_4));
+    assert_eq!(clock.tempo_at(BeatTime(BAR_4_4)), tempo(120.0));
+    // The planner takes it on the nanosecond it falls due.
+    let due = start + ms(8000);
+    assert!(!planner.settle(&mut clock, due - Duration::from_nanos(1)));
+    assert!(planner.settle(&mut clock, due));
+}
+
+#[test]
 fn a_scene_launched_while_stopped_changes_the_transport_at_once() {
     let start = Instant::now();
     let mut project = project();

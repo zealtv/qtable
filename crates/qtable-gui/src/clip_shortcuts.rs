@@ -107,21 +107,25 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
             if app.selection.clip.is_some() || app.selection.group_slots(app.project()).is_some() {
                 clip_actions::delete(app);
             } else if let Some(scene) = app.selection.scene {
-                return dispatch(app, Message::Edit(EditMessage::DeleteScenes(scene)));
+                return crate::update::update(app, Message::Edit(EditMessage::DeleteScenes(scene)));
             } else if !app.selection.cell.is_some_and(|cell| cell.active) {
                 crate::header_actions::delete_selected(app);
             }
         }
-        Shortcut::NewTrack => return dispatch(app, Message::Edit(EditMessage::AddTrack)),
-        Shortcut::InsertScene => return dispatch(app, Message::Edit(EditMessage::AddScene)),
+        Shortcut::NewTrack => {
+            return crate::update::update(app, Message::Edit(EditMessage::AddTrack));
+        }
+        Shortcut::InsertScene => {
+            return crate::update::update(app, Message::Edit(EditMessage::AddScene));
+        }
         Shortcut::InsertClip => {
-            return dispatch(app, Message::Edit(EditMessage::CreateSelectedClip));
+            return crate::update::update(app, Message::Edit(EditMessage::CreateSelectedClip));
         }
         Shortcut::ToggleStop => {
-            return dispatch(app, Message::Edit(EditMessage::ToggleSelectedStop));
+            return crate::update::update(app, Message::Edit(EditMessage::ToggleSelectedStop));
         }
         Shortcut::GroupTracks => {
-            return dispatch(
+            return crate::update::update(
                 app,
                 Message::Outputs(OutputMessage::CreateGroupAroundSelected),
             );
@@ -129,7 +133,9 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
         Shortcut::Ungroup => {
             // Only a selected group header names a group; anything else has nothing to ungroup.
             return match crate::header_actions::selected_group(app) {
-                Some(group) => dispatch(app, Message::Outputs(OutputMessage::Ungroup(group))),
+                Some(group) => {
+                    crate::update::update(app, Message::Outputs(OutputMessage::Ungroup(group)))
+                }
                 None => Task::none(),
             };
         }
@@ -140,14 +146,6 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
     }
     crate::inspector::event_editor::reconcile(app);
     Task::none()
-}
-
-/// Runs a button-equivalent message, then hands focus back: the keys act on the grid and
-/// leave it where it was, unlike a click in the Detail View.
-fn dispatch(app: &mut App, message: Message) -> Task<Message> {
-    let task = crate::update::update(app, message);
-    app.focus = Focus::Grid;
-    task
 }
 
 #[cfg(test)]

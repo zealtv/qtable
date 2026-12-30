@@ -193,13 +193,17 @@ impl Planner {
             find_clip(&project, track, clip).is_none_or(|(_, clip)| clip.active)
         });
         let old = std::mem::take(&mut self.voices);
+        let mut withdrawn = Vec::new();
         for mut voice in old {
             // A clip turned off while it plays stops at once, and one turned off while it waits
             // to launch never starts: the clip it would replace still stops at that launch point,
             // as launching a deactivated clip does (Live 12.1, observed 2026-12-15).
-            let Some((slot, clip)) =
-                find_clip(&project, voice.track, voice.clip).filter(|(_, clip)| clip.active)
-            else {
+            let found = find_clip(&project, voice.track, voice.clip);
+            let Some((slot, clip)) = found.filter(|(_, clip)| clip.active) else {
+                let waits = clock.beat_at(now).is_some_and(|beat| voice.launch > beat);
+                if let Some((slot, _)) = found.filter(|_| waits) {
+                    withdrawn.push((voice.track, slot, voice.launch));
+                }
                 continue;
             };
             let previous = find_clip(&self.project, voice.track, voice.clip).map(|(_, clip)| clip);
@@ -349,6 +353,18 @@ impl Planner {
                 && output_delay(&self.project, voice.track, *output)
                     == output_delay(&project, voice.track, *output)
         });
+        // That stop is a queued one from the clip's slot, as if the clip had been off when it was
+        // launched: its square blinks until then (Live 12.1.1, observed 2026-12-30).
+        for (track, slot, beat) in withdrawn {
+            let mut voices = self.voices.iter().filter(|voice| voice.track == track);
+            if voices.clone().all(|voice| voice.launch < beat)
+                && voices.any(|voice| !voice.silent && voice.cutoff == Some(beat))
+            {
+                let scene = project.scenes.get(slot).map(|scene| scene.id);
+                let left = true;
+                self.stops.insert(track, PendingStop { beat, scene, left });
+            }
+        }
         self.stops
             .retain(|track, _| project.tracks.iter().any(|item| item.id == *track));
         self.clean_deadlines();

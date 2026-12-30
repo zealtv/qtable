@@ -9,6 +9,7 @@
 //! a mapped key or a selected number box.
 use super::double_click::Press;
 use super::menu::{panel_style, step};
+use crate::control_focus::KeyIsTyped;
 use iced::advanced::Renderer as _;
 use iced::advanced::widget::{Operation, Tree, operation, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
@@ -97,6 +98,8 @@ where
     live: bool,
     /// How far left of the face its list begins, for an arrow at the end of a field.
     left: f32,
+    /// Down opens the list, as the control it is part of is selected.
+    down: bool,
 }
 
 impl<'a, T, M> Picker<'a, T, M>
@@ -146,6 +149,7 @@ where
             owner: 0,
             live: false,
             left: 0.0,
+            down: false,
         }
     }
 
@@ -159,6 +163,12 @@ where
     /// Begins the list `left` px to the left of the face, and makes it that much wider at least.
     pub(crate) fn left(mut self, left: f32) -> Self {
         self.left = left;
+        self
+    }
+
+    /// Has Down open the list, unless a field has the keyboard.
+    pub(crate) fn down(mut self, down: bool) -> Self {
+        self.down = down;
         self
     }
 
@@ -210,6 +220,17 @@ where
         self.options.iter().position(|option| option == selected)
     }
 
+    fn open(&self, state: &mut State) {
+        state.rows = self.rows().collect();
+        state.list = None;
+        state.width = 0.0;
+        state.chosen = self.chosen();
+        state.owner = self.owner;
+        state.closed = CLOSED.get();
+        state.at = state.chosen;
+        state.open = true;
+    }
+
     fn face(&self) -> &(dyn Widget<M, Theme, Renderer> + 'a) {
         &self.face
     }
@@ -253,6 +274,8 @@ struct State {
     width: f32,
     /// How far the list is scrolled.
     list: Option<Tree>,
+    /// Whether the next Down is a field's (`KeyIsTyped`).
+    typed: bool,
 }
 
 impl<'a, T, M> Widget<M, Theme, Renderer> for Picker<'a, T, M>
@@ -294,6 +317,20 @@ where
     ) -> layout::Node {
         self.face.layout(&mut tree.children[0], renderer, limits)
     }
+    fn operate(
+        &mut self,
+        tree: &mut Tree,
+        layout: Layout<'_>,
+        _: &Renderer,
+        operation: &mut dyn Operation,
+    ) {
+        if self.down {
+            let state = tree.state.downcast_mut::<State>();
+            let mut told = KeyIsTyped(state.typed);
+            operation.custom(None, layout.bounds(), &mut told);
+            state.typed = told.0;
+        }
+    }
     fn update(
         &mut self,
         tree: &mut Tree,
@@ -305,21 +342,29 @@ where
         shell: &mut Shell<'_, M>,
         viewport: &Rectangle,
     ) {
+        if let Event::Keyboard(keyboard::Event::KeyPressed {
+            key: Key::Named(Named::ArrowDown),
+            modifiers: keyboard::Modifiers::NONE,
+            ..
+        }) = event
+            && self.down
+            && !shell.is_event_captured()
+        {
+            let state = tree.state.downcast_mut::<State>();
+            if !state.typed && !state.open {
+                self.open(state);
+                shell.capture_event();
+                shell.request_redraw();
+            }
+            return;
+        }
         if matches!(
             event,
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 | Event::Touch(touch::Event::FingerPressed { .. })
         ) {
             if cursor.is_over(layout.bounds()) {
-                let state = tree.state.downcast_mut::<State>();
-                state.rows = self.rows().collect();
-                state.list = None;
-                state.width = 0.0;
-                state.chosen = self.chosen();
-                state.owner = self.owner;
-                state.closed = CLOSED.get();
-                state.at = state.chosen;
-                state.open = true;
+                self.open(tree.state.downcast_mut::<State>());
                 shell.capture_event();
                 shell.request_redraw();
             }

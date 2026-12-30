@@ -255,12 +255,7 @@ impl Worker {
             }
             self.plan_consumed = true;
             self.late_sends
-                .skip_stale(&mut self.planner, &self.clock, now);
-            // A skipped scene follow action may have launched a scene with a change, which
-            // automation must sample by as the hits are planned by.
-            if self.planner.adopt_transport_change(&mut self.clock) {
-                self.sync_automation(now);
-            }
+                .skip_stale(&mut self.planner, &self.clock, now, self.stages.values());
             self.flush_late_drops();
             let unplanned = marks::len();
             marks::mark(if visibility {

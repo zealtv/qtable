@@ -98,7 +98,8 @@ impl Planner {
         });
         // Live 12 manual (Session View, read 2026-12-10): "the project will automatically
         // adjust to these parameters when the scene is launched". A scene that sets neither
-        // still replaces a change another scene had waiting.
+        // still withdraws a change another scene had waiting: any, launched by hand, and one from
+        // its beat on, launched by a follow action.
         let model = &self.project.scenes[row];
         self.transport_change = Some(crate::clock::TransportChange {
             beat: boundary,

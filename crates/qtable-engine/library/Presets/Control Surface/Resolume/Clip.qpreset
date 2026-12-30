@@ -1,0 +1,398 @@
+#![enable(implicit_some)]
+(
+    version: 32,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 1,
+        outputs: [
+            (
+                id: (2),
+                kind: Output,
+                name: "Resolume",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 7000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Clip",
+                route: Outputs([
+                    (2),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Clip",
+                        kind: Surface((
+                            definition: (1),
+                            path: "/composition/layers/{layer}/clips/{clip}",
+                            send_at_play: false,
+                            variables: [
+                                (
+                                    key: ("layer"),
+                                    name: "layer",
+                                    values: [
+                                        Range(1, 999),
+                                    ],
+                                    value: Int(1),
+                                ),
+                                (
+                                    key: ("clip"),
+                                    name: "clip",
+                                    values: [
+                                        Range(1, 999),
+                                    ],
+                                    value: Int(1),
+                                ),
+                                (
+                                    key: ("press"),
+                                    name: "press",
+                                    values: [
+                                        Range(1, 1),
+                                    ],
+                                    value: Int(1),
+                                ),
+                                (
+                                    key: ("unit"),
+                                    name: "unit",
+                                    values: [
+                                        Name("a"),
+                                    ],
+                                    value: String("a"),
+                                ),
+                            ],
+                            values: {
+                                ("launch"): {
+                                    ("press"): 1.0,
+                                },
+                                ("opacity"): {
+                                    ("opacity"): 1.0,
+                                },
+                                ("position"): {
+                                    ("position"): 0.0,
+                                },
+                                ("position-x"): {
+                                    ("pixels"): 0.0,
+                                    ("unit"): 0.0,
+                                },
+                                ("position-y"): {
+                                    ("pixels"): 0.0,
+                                    ("unit"): 0.0,
+                                },
+                                ("rotation"): {
+                                    ("degrees"): 0.0,
+                                    ("unit"): 0.0,
+                                },
+                                ("scale"): {
+                                    ("percent"): 100.0,
+                                    ("unit"): 0.0,
+                                },
+                                ("select"): {
+                                    ("press"): 1.0,
+                                },
+                                ("speed"): {
+                                    ("speed"): 1.0,
+                                    ("unit"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+        ],
+        scenes: [],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Resolume Clip",
+                description: "One clip in a layer of a Resolume composition. Two numbers, the variables layer and clip, pick it for every entry, counted from 1. Send at Play is off: pressing Play here sends nothing, and each value goes out when you move its control. Addresses as Resolume\'s list of OSC addresses gave them on 2026-12-30. Checked in Resolume Avenue 7.29.0 on 2026-12-30.",
+                events: [
+                    (
+                        key: ("launch"),
+                        name: "Launch",
+                        path: Relative("/connect"),
+                        description: "Launch the clip.",
+                        fields: [
+                            (
+                                key: ("press"),
+                                name: "Press",
+                                description: "1 presses the button. Resolume needs no 0 after it.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(1),
+                                variable: "press",
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("select"),
+                        name: "Select",
+                        path: Relative("/select"),
+                        description: "Select the clip in Resolume, and its layer with it.",
+                        fields: [
+                            (
+                                key: ("press"),
+                                name: "Press",
+                                description: "1 presses the button. Resolume needs no 0 after it.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(1),
+                                variable: "press",
+                            ),
+                        ],
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("opacity"),
+                        name: "Opacity",
+                        path: Relative("/video/opacity"),
+                        description: "The opacity of the clip\'s video.",
+                        fields: [
+                            (
+                                key: ("opacity"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(1.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("position"),
+                        name: "Position",
+                        path: Relative("/transport/position"),
+                        description: "Where the clip plays: 0 is its start and 1 its end.",
+                        fields: [
+                            (
+                                key: ("position"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("speed"),
+                        name: "Speed",
+                        path: Relative("/transport/position/behaviour/speed"),
+                        description: "1 is normal speed, 0 stands still, 10 is the most.",
+                        fields: [
+                            (
+                                key: ("unit"),
+                                name: "Unit",
+                                description: "The letter a: Resolume then takes the number in the control\'s own unit.",
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "a",
+                                        value: String("a"),
+                                    ),
+                                ],
+                                default: String("a"),
+                                variable: "unit",
+                            ),
+                            (
+                                key: ("speed"),
+                                value_type: Float,
+                                control: Dial,
+                                range: (0.0, 10.0),
+                                default: Float(1.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("position-x"),
+                        name: "Position X",
+                        path: Relative("/video/effects/transform/positionx"),
+                        description: "In pixels from the middle. Resolume takes up to 16384 either way: widen Min and Max for more.",
+                        fields: [
+                            (
+                                key: ("unit"),
+                                name: "Unit",
+                                description: "The letter a: Resolume then takes the number in the control\'s own unit.",
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "a",
+                                        value: String("a"),
+                                    ),
+                                ],
+                                default: String("a"),
+                                variable: "unit",
+                            ),
+                            (
+                                key: ("pixels"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (-1920.0, 1920.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("position-y"),
+                        name: "Position Y",
+                        path: Relative("/video/effects/transform/positiony"),
+                        description: "In pixels from the middle, down for a positive number. Resolume takes up to 16384 either way: widen Min and Max for more.",
+                        fields: [
+                            (
+                                key: ("unit"),
+                                name: "Unit",
+                                description: "The letter a: Resolume then takes the number in the control\'s own unit.",
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "a",
+                                        value: String("a"),
+                                    ),
+                                ],
+                                default: String("a"),
+                                variable: "unit",
+                            ),
+                            (
+                                key: ("pixels"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (-1920.0, 1920.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("scale"),
+                        name: "Scale",
+                        path: Relative("/video/effects/transform/scale"),
+                        description: "In per cent: 100 is the clip\'s own size. Resolume takes up to 1000: raise Max for more.",
+                        fields: [
+                            (
+                                key: ("unit"),
+                                name: "Unit",
+                                description: "The letter a: Resolume then takes the number in the control\'s own unit.",
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "a",
+                                        value: String("a"),
+                                    ),
+                                ],
+                                default: String("a"),
+                                variable: "unit",
+                            ),
+                            (
+                                key: ("percent"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 200.0),
+                                default: Float(100.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("rotation"),
+                        name: "Rotation",
+                        path: Relative("/video/effects/transform/rotationz"),
+                        description: "In degrees.",
+                        fields: [
+                            (
+                                key: ("unit"),
+                                name: "Unit",
+                                description: "The letter a: Resolume then takes the number in the control\'s own unit.",
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "a",
+                                        value: String("a"),
+                                    ),
+                                ],
+                                default: String("a"),
+                                variable: "unit",
+                            ),
+                            (
+                                key: ("degrees"),
+                                value_type: Float,
+                                control: Dial,
+                                range: (-180.0, 180.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

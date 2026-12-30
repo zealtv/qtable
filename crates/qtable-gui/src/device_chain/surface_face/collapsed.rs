@@ -3,14 +3,15 @@
 //! entry, drags it and renames it.
 use super::super::placed::Placed;
 use super::grid::{self, Cell};
-use super::message::Touched;
-use super::{Action, edit, groups, hover, marks, run, surface};
+use super::{Action, edit, groups, marks, run, surface};
 use crate::app::App;
 use crate::control::device_layout;
 use crate::control::pad::{self, Pad, Shape};
 use crate::control::toggle_key::{self, ToggleKey, ToggleSwitch};
 use crate::control::{self, Dropdown, Number, OptionList, SizeRole, StepKey, Text, ValueFormat};
 use crate::control_focus::View;
+use crate::device_chain::foot_line::Touched;
+use crate::device_chain::hover;
 use crate::device_chain::typed_value;
 use crate::drafts::{Control, ControlId, DraftKey, SurfaceField};
 use crate::info::{EntryRef, Help, Id, Subject};
@@ -165,7 +166,7 @@ pub(super) fn choose_argument(app: &mut App, key: &FaceField) {
         return;
     }
     let touched = Touched::of(&key.entry, &key.field);
-    super::message::touch(app, key.device, touched);
+    crate::device_chain::foot_line::touch(app, key.device, touched);
     if !is_variable(key) {
         super::select_argument(app, key.device, &key.entry, &key.field);
         return;
@@ -448,7 +449,7 @@ pub(super) fn fire(app: &mut App, device: DeviceId, key: EntryKey) {
     let track = track.id;
     choose(app, device);
     let touched = Touched::Entry(key.clone());
-    super::message::touch(app, device, touched);
+    crate::device_chain::foot_line::touch(app, device, touched);
     if app
         .project()
         .device(device)
@@ -566,7 +567,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
         .as_ref()
         .filter(|drag| device.expanded && drag.device == device.id);
     let moving = drag.filter(|drag| drag.moved);
-    let landings = moving.and_then(|drag| super::reorder::Landings::of(surface, &drag.key));
+    let landings = moving.and_then(|drag| super::landings::Landings::of(surface, &drag.key));
     let mut dragged_title = None;
     let lit = super::marks::lit(app, device, surface);
     // Closed, the line at the foot follows the pointer from module to module.
@@ -577,7 +578,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
             hover::module(app, block, device.id, what, detail::CONTROL_GAP)
         }
     };
-    let messages = super::reorder::Messages::surface();
+    let messages = crate::device_chain::reorder::Messages::surface();
     let sections = grid::sections(surface);
     let across = |column: usize| column as f32 * (detail::DEVICE_CELL_WIDTH + detail::CONTROL_GAP);
     let mut face = Placed::new(Size::new(
@@ -662,7 +663,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                     dragged_title = Some(name.clone());
                 }
                 let line = drag.over.as_ref().filter(|landing| &landing.beside == key);
-                super::reorder::SlotDrag {
+                crate::device_chain::reorder::SlotDrag {
                     accepts: (landings.as_ref()).is_some_and(|landings| landings.accepts(key)),
                     dragged: &drag.key == key,
                     line: line.map(|landing| landing.after),
@@ -671,12 +672,19 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
                     landing: drag.over.is_some(),
                 }
             });
-            let edges = super::reorder::Edges {
+            let edges = crate::device_chain::reorder::Edges {
                 above: section.under_the_last(at),
                 below: at + 1 < section.modules.len() && section.under_the_last(at + 1),
             };
             let messages = messages.clone();
-            let slot = super::reorder::slot(block, key.clone(), slot, edges, app.theme, messages);
+            let slot = crate::device_chain::reorder::slot(
+                block,
+                key.clone(),
+                slot,
+                edges,
+                app.theme,
+                messages,
+            );
             face.push(bounds, slot);
         }
     }
@@ -685,7 +693,7 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
         return over_the_foot(app, device, face.into(), location);
     }
     let region = drag.map(|drag| (dragged_title.filter(|_| drag.moved), drag.over.is_some()));
-    let face = super::reorder::region(face, region, app.theme, messages);
+    let face = crate::device_chain::reorder::region(face, region, app.theme, messages);
     over_the_foot(app, device, face, location)
 }
 

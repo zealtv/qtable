@@ -408,7 +408,7 @@ pub(crate) fn surface(kind: Control, expanded: bool) -> Face {
         app.engine.execute(Command::Edit(edit)).unwrap();
     }
     if app.project().device(id).unwrap().1.expanded != expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     Face {
         window: Window::new(app),

@@ -33,7 +33,7 @@ mod membership;
 mod messages;
 mod placement;
 pub use mappings::MappingEdit;
-pub(crate) use mappings::{deleted_mappings, remove_deleted_controls};
+pub(crate) use mappings::{deleted_mappings, remove_deleted_controls, restore_ranges};
 pub use placement::{PlacementPlan, placement_plan};
 mod mixer;
 mod paste_tracks;
@@ -598,6 +598,7 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
     let mut report = apply_inner(&mut candidate, edit)?;
     if conform {
         envelopes::conform(project, &mut candidate, &mut report);
+        mappings::conform_ranges(project, &mut candidate);
         // Event and envelope cleanup can affect the same clip; count it once.
         report.removed_in_clips = project
             .tracks

@@ -5,17 +5,20 @@ use iced::{Element, Length};
 use qtable_engine::model::Track;
 
 #[cfg(any(test, feature = "dev-hooks"))]
-mod capture;
+pub(crate) mod capture;
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(crate) use capture::{capture, hold_drag, monitor_phase, particles_phase, reveal_phase};
 mod face;
 pub(crate) use face::width;
 pub(crate) mod delivery_face;
 mod entry_menu;
+pub(crate) mod foot_line;
 mod frame;
+mod hover;
 pub(crate) mod monitor_face;
 pub(crate) mod particles_face;
 pub(crate) mod remap_face;
+pub(crate) mod reorder;
 pub(crate) mod surface_face;
 pub(crate) mod triggers_face;
 pub(crate) mod typed_value;
@@ -185,15 +188,15 @@ pub(crate) struct State {
     pub part: HashMap<DeviceId, surface_face::display::Part>,
     pub face: surface_face::collapsed::State,
     /// What was last touched on each Surface's or Triggers' face, which the line at its foot shows
-    /// (`surface_face::message`). View state: it outlasts a change of track, and is never saved.
-    pub touched: HashMap<DeviceId, surface_face::message::Touched>,
+    /// (`foot_line`). View state: it outlasts a change of track, and is never saved.
+    pub touched: HashMap<DeviceId, foot_line::Touched>,
     /// What the session remembers of each colour (`surface_face::colour`); it too outlasts a change of
     /// track.
     pub colours: surface_face::colour::Memory,
-    /// The entry or variable whose module on a closed face the pointer is on (`surface_face::hover`).
-    pub hovered: Option<(DeviceId, surface_face::message::Touched)>,
+    /// The entry or variable whose module on a closed face the pointer is on (`hover`).
+    pub hovered: Option<(DeviceId, foot_line::Touched)>,
     /// An entry dragged by its name on an expanded Surface's face.
-    pub entry_drag: Option<surface_face::reorder::Drag>,
+    pub entry_drag: Option<reorder::Drag>,
     /// The braces + Var last wrote in a Target Path, which flash there.
     pub placed: Option<surface_face::Placed>,
     /// What each Delivery on the track last met.
@@ -234,6 +237,10 @@ pub(crate) enum Action {
     Draft(String),
     CommitRename,
     RenameFocusChecked(Renaming, String, u64, bool),
+    /// Open the face of a Surface or a Triggers device, or close it.
+    Fold(DeviceId),
+    /// The pointer came onto a module of a closed face, or left it (`hover`).
+    Hover(DeviceId, foot_line::Touched, bool),
     Surface(surface_face::Action),
     Delivery(delivery_face::Action),
     Monitor(monitor_face::Action),
@@ -403,14 +410,14 @@ fn select(app: &mut App, id: DeviceId) {
 /// Drops the drags of the chain, landing nothing.
 pub(crate) fn cancel_drags(app: &mut App) {
     app.device_chain.drag = None;
-    surface_face::reorder::cancel(app);
+    reorder::cancel(app);
 }
 
 /// The pointer's release, wherever it is: no drag outlives it. An entry's name that was double-clicked
 /// opens for renaming; else a name field that the press left commits.
 pub(crate) fn released(app: &mut App) -> Task<Message> {
     app.device_chain.drag = None;
-    match surface_face::reorder::released(app) {
+    match reorder::released(app) {
         Some((id, key)) => surface_face::rename(app, id, key),
         None => check_rename(app),
     }
@@ -420,12 +427,40 @@ pub(crate) fn drag_cursor(app: &mut App, cursor: Point) {
     if let Some(drag) = &mut app.device_chain.drag {
         drag.moved |= cursor.distance(drag.origin) >= 4.0;
     }
-    surface_face::reorder::cursor(app, cursor);
+    reorder::cursor(app, cursor);
+}
+
+/// A test's press of a device's fold.
+#[cfg(test)]
+pub(crate) fn press_fold(app: &mut App, id: DeviceId) {
+    let message = Message::Device(Action::Fold(id));
+    let _ = crate::update::update(app, message);
+}
+
+/// A device opens or closes: its face starts afresh.
+fn fold(app: &mut App, id: DeviceId) -> Task<Message> {
+    let Some((_, device)) = app.project().device(id) else {
+        return Task::none();
+    };
+    let expanded = !device.expanded;
+    let fold = ProjectEdit::SetDeviceExpanded {
+        device: id,
+        expanded,
+    };
+    let command = Command::Edit(fold);
+    if crate::edit_actions::run_edit_beside_definition(app, command, None).is_some() {
+        crate::browser::request_editor_reveal(app, id, expanded);
+    }
+    surface_face::collapsed::reset_face(app);
+    app.control_focus.clear();
+    triggers_face::folded(app, id)
 }
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
         Action::Select(id) => select(app, id),
+        Action::Fold(id) => return fold(app, id),
+        Action::Hover(id, what, on) => hover::moved(app, id, what, on),
         Action::Surface(action) => return surface_face::update(app, action),
         Action::Delivery(action) => delivery_face::update(app, action),
         Action::Monitor(action) => return monitor_face::update(app, action),

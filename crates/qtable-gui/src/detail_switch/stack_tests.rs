@@ -398,6 +398,40 @@ fn both_views_stack_clip_above_device_at_its_one_height_with_info_beside_device(
 }
 
 #[test]
+fn the_first_drag_of_the_divider_follows_the_pointer() {
+    // With Clip View alone and with both views, at window sizes where the default share shows.
+    for (devices, width, height) in [
+        (false, 1700.0, 980.0),
+        (false, 1200.0, 768.0),
+        (false, 1200.0, 675.0),
+        (true, 1200.0, 1000.0),
+    ] {
+        let size = Size::new(width, height);
+        let mut app = app();
+        if devices {
+            toggle_view(&mut app, View::Devices);
+        }
+        let divider = |app: &mut App| {
+            let (_, _, node) = regions(app, size);
+            main_column(&node).children().nth(1).unwrap().bounds().y
+        };
+        let before = divider(&mut app);
+        let at = |y| Message::CursorMoved(iced::Point::new(600.0, y));
+        send(&mut app, at(before));
+        send(
+            &mut app,
+            Message::BeginDrag(crate::dividers::Divider::Detail),
+        );
+        send(&mut app, at(before - 30.0));
+        let moved = before - divider(&mut app);
+        assert!(
+            (moved - 30.0).abs() < 0.01,
+            "{moved} pt at {size:?}, devices {devices}"
+        );
+    }
+}
+
+#[test]
 fn dragging_clip_views_top_edge_sizes_clip_view_and_device_view_keeps_its_height() {
     let mut app = both();
     let before = app.dividers.clip_height();

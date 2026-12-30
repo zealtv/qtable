@@ -1,6 +1,7 @@
 //! Received commands: held while clip events due soon go first, then applied.
 use super::*;
 pub(super) mod admission;
+pub(super) mod aside;
 
 /// A command waits for clip events due within this long after it arrives: applying an edit to a
 /// large set can take a millisecond, and the clip events must not wait for it.
@@ -41,6 +42,11 @@ impl Hold {
             }
             command => command,
         })
+    }
+
+    /// Whether a command waits here.
+    pub(super) fn holds(&self) -> bool {
+        self.0.is_some()
     }
 
     /// Ordinary frames for ticks at or after this instant wait for the held command: it waits
@@ -663,6 +669,9 @@ mod timing_tests;
 
 #[cfg(test)]
 mod queued_tests;
+
+#[cfg(test)]
+mod aside_tests;
 
 #[cfg(test)]
 mod signature;

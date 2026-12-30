@@ -1,6 +1,7 @@
 //! Bound send catch-up while retaining musical state transitions.
 use std::time::{Duration, Instant};
 
+use super::values::Values;
 use super::{DueEvent, EventSink, PlannedAction, Planner, SchedulerEvent};
 use crate::clock::TempoClock;
 use crate::model::Project;
@@ -40,8 +41,9 @@ impl LateSends {
         planner: &mut Planner,
         clock: &impl TempoClock,
         now: Instant,
+        values: &Values,
     ) {
-        let skipped = planner.skip_stale_sends(clock, now, self.bound)
+        let skipped = planner.skip_stale_sends(clock, now, self.bound, values)
             + planner.skip_stale_jumps(clock, now, self.bound);
         self.dropped = self.dropped.saturating_add(skipped);
     }
@@ -128,7 +130,7 @@ mod tests {
         let mut clock = InternalClock::default();
         clock.play(start);
         planner.launch_at(TrackId(1), 0, BeatTime::ZERO).unwrap();
-        late.skip_stale(&mut planner, &clock, start);
+        late.skip_stale(&mut planner, &clock, start, &Default::default());
         let (tx, rx) = mpsc::sync_channel(4);
         late.report(&mut EventSink::new(tx));
         match rx.try_recv() {
@@ -201,7 +203,7 @@ mod tests {
             }]
         );
         // A catch-up skip adds the rest to the same entry, and the entries sum to the report.
-        late.skip_stale(&mut planner, &clock, now);
+        late.skip_stale(&mut planner, &clock, now, &Default::default());
         let (tx, rx) = mpsc::sync_channel(4);
         late.report(&mut EventSink::new(tx));
         let Ok(SchedulerEvent::DroppedLateSends { count }) = rx.try_recv() else {
@@ -400,7 +402,12 @@ mod block_tests {
             .unwrap();
         assert!(late.discard(&mut planner, &cached, Duration::from_millis(750), true));
         assert_eq!(late.dropped, 3);
-        late.skip_stale(&mut planner, &clock, began + Duration::from_millis(750));
+        late.skip_stale(
+            &mut planner,
+            &clock,
+            began + Duration::from_millis(750),
+            &Default::default(),
+        );
         assert_eq!(late.dropped, 12);
     }
 
@@ -422,7 +429,7 @@ mod block_tests {
                     }
                 }
                 assert_eq!(
-                    fast.skip_stale_sends(&clock, now, LATE_SEND_MARGIN),
+                    fast.skip_stale_sends(&clock, now, LATE_SEND_MARGIN, &Default::default()),
                     expected,
                     "start {start}, repeat {repeat}, stall {stall}"
                 );
@@ -471,7 +478,8 @@ mod block_tests {
                 playing("/a\n/b", chance, BeatTime::ZERO, BeatTime::ZERO);
             let now = began + Duration::from_millis(stall);
             let expected = planned_late(&planner, &clock, now);
-            let skipped = planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN);
+            let skipped =
+                planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN, &Default::default());
             assert_eq!(skipped, expected, "{chance:?}, stall {stall}");
             assert_eq!(skipped == 0, chance == Chance::NEVER, "{chance:?}");
             if skipped == 0 {
@@ -483,7 +491,7 @@ mod block_tests {
             let (began, clock, mut planner) =
                 playing("/a\n/b", chance, BeatTime::ZERO, BeatTime::ZERO);
             let now = began + Duration::from_secs(4 * 3600);
-            planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN)
+            planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN, &Default::default())
         };
         assert!(count(Chance::ALWAYS) > 2 * 4096);
         assert_eq!(count(half), count(Chance::ALWAYS) / 2);
@@ -504,7 +512,7 @@ mod block_tests {
         let now = began + Duration::from_millis(750);
         let expected = planned_late(&planner, &clock, now);
         assert_eq!(
-            planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN),
+            planner.skip_stale_sends(&clock, now, LATE_SEND_MARGIN, &Default::default()),
             expected
         );
     }

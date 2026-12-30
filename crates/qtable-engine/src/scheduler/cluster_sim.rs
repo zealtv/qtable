@@ -364,6 +364,8 @@ pub(super) struct Sim {
     /// `worker.rs` does.
     inbox: VecDeque<Envelope>,
     hold: Hold,
+    /// The Send Alls that let everything else pass, as the worker keeps them.
+    aside: commands::aside::Aside,
     effective_floor: commands::EffectiveFloor,
     /// The posting of the command in `hold`.
     held_posted: Option<Instant>,
@@ -423,6 +425,8 @@ pub(super) struct Sim {
     /// of this before it, as one of the worker's spinning passes may, so the deadline falls
     /// between the two looks. Zero: one reading serves the whole pass.
     pub(super) drift: Duration,
+    /// What a Send All holds the thread for; any other command takes a pass.
+    pub(super) send_all_takes: Duration,
     /// Every beat that ran, by voice.
     pub(super) ran: Vec<(u64, BeatTime)>,
     /// Hits that read, on a beat that ran, and found nothing carried.
@@ -486,6 +490,7 @@ impl Sim {
             oneshots: Default::default(),
             inbox: VecDeque::new(),
             hold: Hold::default(),
+            aside: commands::aside::Aside::default(),
             effective_floor: commands::EffectiveFloor::default(),
             held_posted: None,
             applied: Vec::new(),
@@ -515,6 +520,7 @@ impl Sim {
             heard: Vec::new(),
             wire: Vec::new(),
             drift: Duration::ZERO,
+            send_all_takes: PASS,
             ran: Vec::new(),
             uncarried: Vec::new(),
             datagrams: Vec::new(),
@@ -651,11 +657,19 @@ impl Sim {
         let admission = envelope.admitted.map(|decision| decision.outcome);
         let command = envelope.command;
         let values_only = commands::policy(&command) == commands::Policy::Values;
+        let takes = match command {
+            SchedulerCommand::SendAll(_) => self.send_all_takes,
+            _ => PASS,
+        };
         if !values_only {
             self.pending.clear();
             self.backlogs.clear();
             self.quiet_until = None;
         }
+        assert!(
+            !self.stages.holds_events(),
+            "a command applied under a held bundle"
+        );
         self.applied.push(self.now);
         if let Some(posted) = self.held_posted.take() {
             self.log.push(Applied {
@@ -688,7 +702,7 @@ impl Sim {
             self.carries.release(&self.planner);
         }
         self.carries.forget_rehearsals();
-        self.now += PASS;
+        self.now += takes;
     }
 
     pub(super) fn run_until(&mut self, until: Instant) {
@@ -748,22 +762,37 @@ impl Sim {
         }
         self.flush(next_send);
         let now = self.now;
+        let next_frame = self.stages.deadline(&self.planner.project, &self.sender);
+        if !self.hold.holds()
+            && self.aside.overdue(now)
+            && let Some(send_all) = self.aside.next(now, next_send, next_frame)
+        {
+            self.held_posted = Some(send_all.enqueued_at);
+            self.apply(send_all, now);
+            return;
+        }
+        let mut idle = false;
         let (inbox, posted) = (&mut self.inbox, &mut self.held_posted);
         let receive = || {
-            let posted_by_now = inbox.front().is_some_and(|e| e.enqueued_at <= now);
-            Ok(posted_by_now
-                .then(|| inbox.pop_front().unwrap())
-                .map(|mut envelope| {
-                    *posted = Some(envelope.enqueued_at);
-                    self.effective_floor
-                        .admit(&mut envelope, now, &self.planner, &self.clock);
-                    (envelope, now)
-                }))
+            let received = inbox.pop_front_if(|e| e.enqueued_at <= now);
+            idle = received.is_none();
+            Ok(received.and_then(|envelope| {
+                let mut envelope = self.aside.sort(envelope)?;
+                *posted = Some(envelope.enqueued_at);
+                self.effective_floor
+                    .admit(&mut envelope, now, &self.planner, &self.clock);
+                Some((envelope, now))
+            }))
         };
         let (stages, project, sender) = (&mut self.stages, &self.planner.project, &self.sender);
         let earlier_frame = |arrived| stages.earlier_frame(project, sender, arrived);
         if let Ok(Some((command, arrived))) = self.hold.next(next_send, earlier_frame, receive) {
             self.apply(command, arrived);
+            return;
+        }
+        if idle && let Some(send_all) = self.aside.next(now, next_send, next_frame) {
+            self.held_posted = Some(send_all.enqueued_at);
+            self.apply(send_all, now);
             return;
         }
         let mut jump_applied = false;

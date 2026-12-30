@@ -20,6 +20,8 @@
 //! the row in `Step::dropped`, and restoring the step brings it back with the control (as of
 //! 2026-11-12, Live brings the mapping back with a deleted track). The rows live
 //! and die with the step; they are never part of the set, so a save never writes them.
+//! Min and Max on a path variable are the other exception: they are numbers in the order of the
+//! variable's values, so a step that changes the values moves them, and restoring it moves them back.
 use std::collections::VecDeque;
 use std::sync::Arc;
 

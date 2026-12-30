@@ -32,9 +32,11 @@ pub(super) fn lit(app: &App, device: &Device, surface: SurfaceView<'_>) -> Vec<V
             super::selected_variable(app, device.id),
         )
     } else {
-        match super::hover::shown(app, device.id) {
-            Some(super::message::Touched::Entry(key)) => (Some(key.clone()), None),
-            Some(super::message::Touched::Variable(key)) => (None, Some(key.clone())),
+        match crate::device_chain::hover::shown(app, device.id) {
+            Some(crate::device_chain::foot_line::Touched::Entry(key)) => (Some(key.clone()), None),
+            Some(crate::device_chain::foot_line::Touched::Variable(key)) => {
+                (None, Some(key.clone()))
+            }
             None => (None, None),
         }
     };

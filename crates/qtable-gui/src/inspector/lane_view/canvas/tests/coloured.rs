@@ -352,3 +352,36 @@ fn a_stroke_in_the_hues_row_changes_only_the_fades_it_passes_over() {
     let after = hand.once(|hand| hand.drag(from, (by, 0.0)));
     assert_eq!(after[0], fades[0], "nor the fade before it");
 }
+
+/// How a lane goes through a point is a picked point's: a time selection's menu has no fades, on its points
+/// or beside them.
+#[test]
+fn a_time_selections_menu_offers_no_fades() {
+    use crate::context_menu::{Entry, MenuTarget, current_entries};
+    let mut hand = hand();
+    let lane = vec![lanes::Identity::Envelope(glow("r"))];
+    let range = BeatTime(1440)..BeatTime(2880);
+    let range = content::Selection::time(hand.key(), range, lane);
+    event_editor::handle(&mut hand.app, Action::Content(range));
+    let right = canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right));
+    for time in [1440, 2400, 2880] {
+        let at = strip(&hand, time);
+        hand.event(&right, at);
+        let Some(crate::overlay::Overlay::Context(menu)) = &hand.app.overlay else {
+            panic!("no menu");
+        };
+        let MenuTarget::Content(target) = &menu.target else {
+            panic!("another menu");
+        };
+        let clicked = event_editor::menu::Clicked::TimeSelection;
+        assert_eq!(target.clicked, clicked, "{time}");
+        let entries = current_entries(&hand.app, menu.target.clone());
+        let fades = ["Direct", "RGB", "Wheel short", "Wheel long"];
+        assert!(
+            !entries.iter().any(
+                |entry| matches!(entry, Entry::Command { label, .. } if fades.contains(label))
+            )
+        );
+        hand.app.close_overlay();
+    }
+}

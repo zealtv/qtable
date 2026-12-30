@@ -10,7 +10,7 @@ use crate::messages::{EditMessage, Message};
 use iced::{Element, Length};
 use qtable_engine::edit::{EditReport, PastedClip, ProjectEdit};
 use qtable_engine::engine::Command;
-use qtable_engine::model::{Clip, Track};
+use qtable_engine::model::{Clip, Track, TrackId};
 use std::rc::Rc;
 
 /// What the grid's one clipboard holds, as Live's single clipboard does: a copy of tracks
@@ -112,7 +112,7 @@ enum Reach {
     /// order among the group's clip tracks, so a copy keeps their layout even when the grid
     /// doesn't show them.
     Group {
-        group: qtable_engine::model::TrackId,
+        group: TrackId,
         row: usize,
         placed: Vec<((usize, usize), grid::Selection)>,
     },
@@ -177,7 +177,7 @@ fn block(app: &App, placed: &[((usize, usize), grid::Selection)]) -> Option<Grid
 /// Gives the selected clip a colour; with several clips selected, all of them, as one edit
 /// (Live 12.1, checked 2026-12-11). Empty slots in the selection are skipped.
 pub(crate) fn recolour_selected(app: &mut App, colour: qtable_engine::model::Colour) {
-    if let Some(sel) = app.selection.clip {
+    if let Some(sel) = app.selection.clip.or_else(|| first_group_clip(app)) {
         recolour_clip(app, sel, colour);
     }
 }
@@ -250,7 +250,7 @@ pub(crate) fn toggle_selected_active(app: &mut App) {
 
 /// The first clip a selected group slot reaches, which stands for the selected clip in the
 /// commands that take their direction from it.
-fn first_group_clip(app: &App) -> Option<grid::Selection> {
+pub(crate) fn first_group_clip(app: &App) -> Option<grid::Selection> {
     let project = app.project();
     let (_, _, slots) = app.selection.group_slots(project)?;
     slots
@@ -262,14 +262,13 @@ fn first_group_clip(app: &App) -> Option<grid::Selection> {
 /// several slots selected, every selected empty slot's, all one way, as one undo step: off when
 /// any of them has one, otherwise on, as Live 12 did over a mixed selection on 2026-12-20.
 /// Clips in the selection are skipped, as Live skipped them, and so is the edit when the
-/// selection holds no empty slot.
+/// selection holds no empty slot. A group's slot stands for its tracks' slots in that scene
+/// (Live 12.1.1, 2026-12-30).
 pub(crate) fn toggle_selected_stop(app: &mut App) {
-    let Some(corner) = app.selection.clip else {
-        return;
-    };
     let project = app.project();
     let selected = app.selection.selected_clips(project);
-    let edit = if selected.len() < 2 {
+    let alone = app.selection.clip.filter(|_| selected.len() < 2);
+    let edit = if let Some(corner) = alone {
         let Some(slot) = project.clip_slot(corner.track, corner.slot) else {
             return;
         };
@@ -316,28 +315,54 @@ pub(crate) fn has_clip_to_paste(app: &App) -> bool {
     )
 }
 
-/// Where Paste lands, as a column and row of the grid's visible clip slots: the top-left of the
-/// selection's bounding box (decided 2026-12-16), the slot itself when one is selected.
-/// None when the selected slot isn't one of them (a group's slot).
-fn paste_origin(app: &App) -> Option<(usize, usize)> {
-    let grid = crate::selection::SlotGrid::of(app.project());
-    match reach(app)? {
-        Reach::One(at) => grid.place(crate::selection::SlotKey::of(app.project(), at)?),
-        Reach::Several(placed) => Some((
+/// Where Paste lands.
+struct Landing {
+    /// The track each copied column goes to, from the first.
+    columns: Vec<TrackId>,
+    row: usize,
+    /// The group whose slot is pasted on, which stays selected.
+    group: Option<TrackId>,
+}
+
+/// Paste lands from the top-left of the selection's bounding box over the clip tracks the grid shows
+/// (decided 2026-12-16), or from the slot itself when one is selected. On a group's slot it goes into the
+/// group from its first track, folded or not (decided 2026-12-30; Live 12.1.1 lost the first clip there),
+/// so a copied group's slot puts each clip on its own track. Past the group's last track it goes on over the
+/// tracks to the right, as it does from the first track's own slot.
+fn landing(app: &App) -> Option<Landing> {
+    let project = app.project();
+    let grid = crate::selection::SlotGrid::of(project);
+    let (left, row) = match reach(app)? {
+        Reach::One(at) => grid.place(crate::selection::SlotKey::of(project, at)?)?,
+        Reach::Several(placed) => (
             placed.iter().map(|((column, _), _)| *column).min()?,
             placed.iter().map(|((_, row), _)| *row).min()?,
-        )),
-        // Paste onto a group's slot is not built: Live 12 pasted into its members on
-        // 2026-12-20, which needs its own rule for a folded group.
-        Reach::Group { .. } => None,
-    }
+        ),
+        Reach::Group { group, row, placed } => {
+            let mut columns: Vec<_> = placed.iter().map(|(_, at)| at.track).collect();
+            let place = |id: TrackId| project.tracks.iter().position(|track| track.id == id);
+            let last = place(*columns.last()?);
+            let right = grid.from(0).iter().filter(|id| place(**id) > last);
+            columns.extend(right);
+            return Some(Landing {
+                columns,
+                row,
+                group: Some(group),
+            });
+        }
+    };
+    Some(Landing {
+        columns: grid.from(left).to_vec(),
+        row,
+        group: None,
+    })
 }
 
 /// One availability rule for the grid shortcut and slot menu.
 pub(crate) fn can_paste(app: &App) -> bool {
     crate::device_chain::can_paste_grid(app)
         || crate::track_clipboard::holds_tracks(app)
-        || (has_clip_to_paste(app) && app.selection.clip.is_some())
+        || (has_clip_to_paste(app) && !app.selection.selected_clips(app.project()).is_empty())
 }
 
 /// A selected slot wins over its track: ⌘C copies the clip there, or the selection's clips as a
@@ -396,23 +421,19 @@ pub(crate) fn paste(app: &mut App) {
 }
 
 /// One copied clip: into the selected slot, or with several slots selected, once at their
-/// top-left, which is then selected alone (decided 2026-12-16).
+/// top-left, which is then selected alone (decided 2026-12-16). On a group's slot, into its first track.
 fn paste_clip(app: &mut App, clip: Clip, carried: Vec<qtable_engine::edit::Carried>) {
-    let Some(sel) = app.selection.clip else {
-        return;
-    };
     let several = matches!(reach(app), Some(Reach::Several(_)));
-    let at = if several {
-        let grid = crate::selection::SlotGrid::of(app.project());
-        match paste_origin(app)
-            .and_then(|(column, row)| grid.key_at(column, row))
-            .and_then(|key| key.resolve(app.project()))
-        {
-            Some(at) => at,
-            None => return,
+    let at = match app.selection.clip.filter(|_| !several) {
+        Some(at) => at,
+        None => {
+            let landing = landing(app);
+            let first = landing.and_then(|to| Some((*to.columns.first()?, to.row)));
+            let Some((track, slot)) = first else {
+                return;
+            };
+            grid::Selection { track, slot }
         }
-    } else {
-        sel
     };
     let pasted = execute_structural_edit(
         app,
@@ -428,30 +449,39 @@ fn paste_clip(app: &mut App, clip: Clip, carried: Vec<qtable_engine::edit::Carri
     }
 }
 
-/// A copied block: its top-left on the selection's top-left, each column on the next visible
-/// clip track to the right and each row on the next scene down, as Live 12 pasted on
-/// 2026-12-16. Its clips replace what they land on and its empty slots leave what is under them
+/// A copied block: its top-left where `landing` says, each column on the next clip track to the
+/// right and each row on the next scene down, as Live 12 pasted on 2026-12-16. Its clips replace what they land on and its empty slots leave what is under them
 /// (decided 2026-12-16); scenes are added for rows past the last; a block wider than the
 /// clip tracks from there to the right is refused, with nothing changed. Each clip that
-/// crosses tracks brings what it plays. One undo step; the pasted clips are selected.
+/// crosses tracks brings what it plays. One undo step; the pasted clips are selected, or the group's slot
+/// they went in by.
 fn paste_block(app: &mut App, clips: Vec<BlockClip>) {
-    let Some((left, top)) = paste_origin(app) else {
+    let Some(Landing {
+        columns,
+        row: top,
+        group,
+    }) = landing(app)
+    else {
         app.status
             .show_error("Paste Clips: select a slot on a clip track");
         return;
     };
-    let grid = crate::selection::SlotGrid::of(app.project());
     // The block's empty columns and rows past its last clip land nothing, so only its clips
     // decide how far it reaches.
     let wide = clips.iter().map(|c| c.column + 1).max().unwrap_or(0);
-    let room = grid.columns().saturating_sub(left);
+    let room = columns.len();
     if wide > room {
         app.status.show_error(format!(
-            "Paste Clips: the clips span {wide} tracks, and {room} {} from this one to the right",
+            "Paste Clips: the clips span {wide} tracks, and {room} {} from {} to the right",
             if room == 1 {
                 "clip track stands"
             } else {
                 "clip tracks stand"
+            },
+            if group.is_some() {
+                "the group's first"
+            } else {
+                "this one"
             }
         ));
         return;
@@ -461,7 +491,7 @@ fn paste_block(app: &mut App, clips: Vec<BlockClip>) {
         .into_iter()
         .filter_map(|c| {
             Some(PastedClip {
-                track: grid.column(left + c.column)?,
+                track: *columns.get(c.column)?,
                 slot: top + c.row,
                 clip: c.clip,
                 carried: c.carried,
@@ -490,7 +520,18 @@ fn paste_block(app: &mut App, clips: Vec<BlockClip>) {
         return;
     };
     app.drafts.clear_inspector();
-    select_pasted(app, &landed, corner, (left, top));
+    match group {
+        // It reaches what landed in the group, folded or not.
+        Some(group) => crate::update::grid_actions::update(
+            app,
+            grid::Action::SelectColumn(crate::selection::ColumnOwner::Group(group), Some(top)),
+        ),
+        None => {
+            let grid = crate::selection::SlotGrid::of(app.project());
+            let left = grid.from(0).iter().position(|id| *id == columns[0]);
+            select_pasted(app, &landed, corner, (left.unwrap_or(0), top));
+        }
+    }
     let added = app.project().scenes.len().saturating_sub(scenes);
     let line = block_line("Pasted", landed.len(), replaced, added, &report);
     app.status.show(line, crate::status::Severity::Notice);

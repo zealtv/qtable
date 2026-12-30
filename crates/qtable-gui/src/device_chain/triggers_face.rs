@@ -7,11 +7,11 @@
 //! Open it edits: only the number is a pad, a Name column joins, and the selected row's name and message
 //! are typed in place. The foot (`foot`) holds the device's Path and takes a new message; Return adds it at
 //! the end of the list and leaves the keyboard there, so a list types in line by line. Closed, the foot reads
-//! what the row under the pointer, or the one last clicked, sends. Rows drag to reorder with the Surface face's reorder
-//! widgets; closed, nothing selects or drags. A right click on a row opens Rename and Delete.
+//! what the row under the pointer, or the one last clicked, sends. Rows drag to reorder with the chain's reorder
+//! widgets, as the Surface face's entries do; closed, nothing selects or drags. A right click on a row opens Rename and Delete.
 use super::Action as ChainAction;
-use super::surface_face::message::{self, Touched};
-use super::surface_face::reorder::{self, Landing};
+use super::foot_line::{self, Touched};
+use super::reorder::{self, Landing};
 use crate::app::App;
 use crate::context_menu::{Entry, MenuTarget};
 use crate::drafts::{DraftKey, TriggersField};
@@ -276,7 +276,7 @@ fn rename(app: &mut App, id: DeviceId, row: EntryKey) -> Task<Message> {
     let opened = if expanded {
         Task::none()
     } else {
-        super::surface_face::update(app, super::surface_face::Action::Fold(id))
+        super::update(app, super::Action::Fold(id))
     };
     select(app, id, Some(row.clone()));
     app.control_focus.clear();
@@ -415,7 +415,7 @@ fn fire(app: &mut App, id: DeviceId, row: EntryKey) {
     let Some((track, _, _)) = list(app, id) else {
         return;
     };
-    message::touch(app, id, Touched::Entry(row.clone()));
+    foot_line::touch(app, id, Touched::Entry(row.clone()));
     crate::edit_actions::execute(
         app,
         Command::FireEvent {

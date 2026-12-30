@@ -75,7 +75,9 @@ impl LaunchOrigin {
 
 /// The launch boundary for a request at `at` on `clock`'s grids. A scene's signature change
 /// still to come starts a new grid at its beat: a boundary the current grid would put past it
-/// is that beat instead, the first point of the new grid.
+/// is that beat instead, the first point of the new grid. Only the next change is asked: with two to
+/// come and the signature in the second, a boundary past it stands. By reading (2026-12-30), that
+/// takes a stall between two scene follow actions and a launch received before the first.
 pub(super) fn grid_boundary(
     origin: LaunchOrigin,
     grid: GlobalQuantisation,

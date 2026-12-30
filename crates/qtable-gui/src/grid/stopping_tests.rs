@@ -316,3 +316,46 @@ fn a_deactivated_clip_draws_grey_with_a_stop_square_that_fires_when_launched() {
         crate::control::LIVE_DARK.clip_text.into_rgba8()
     );
 }
+
+/// Live 12.1.1, observed 2026-12-30: turn off a clip that waits to launch and its square blinks at
+/// once, as a queued stop's does, until the playing clip stops at the launch point.
+#[test]
+fn a_clip_turned_off_while_it_waits_to_launch_blinks_as_a_queued_stop() {
+    use crate::{app::App, messages::Message};
+    use qtable_engine::engine::Engine;
+    use std::time::{Duration, Instant};
+    let mut app = App::new(
+        Engine::new(crate::files::new_project()).unwrap(),
+        String::new(),
+        None,
+    );
+    let track = app.project().tracks[0].id;
+    let act = |app: &mut App, action| {
+        let _ = crate::update::update(app, Message::Grid(action));
+    };
+    let wait = |app: &App, what: &str, done: &dyn Fn(&qtable_engine::engine::Snapshot) -> bool| {
+        let until = Instant::now() + Duration::from_secs(4);
+        while !done(&app.engine.snapshot()) {
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    act(&mut app, Action::CreateClip(track, 0));
+    act(&mut app, Action::CreateClip(track, 1));
+    act(&mut app, Action::LaunchClip(track, 0));
+    wait(&app, "the first clip plays", &|s| {
+        s.tracks[0].playing_slot == Some(0)
+    });
+    std::thread::sleep(Duration::from_millis(10));
+    act(&mut app, Action::LaunchClip(track, 1));
+    wait(&app, "the second waits", &|s| {
+        s.tracks[0].triggered.as_ref().is_some_and(|t| t.slot == 1)
+    });
+    crate::clip_actions::toggle_active(&mut app, Selection { track, slot: 1 });
+    wait(&app, "its square says the track will stop", &|s| {
+        s.pending_stop_slots == vec![(track, 1)] && s.tracks[0].playing_slot == Some(0)
+    });
+    wait(&app, "the track stops at the bar", &|s| {
+        s.pending_stop_slots.is_empty() && s.tracks[0].playing_slot.is_none()
+    });
+}

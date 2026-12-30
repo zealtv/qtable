@@ -19,10 +19,8 @@ impl Worker {
             .oneshots
             .deadline()
             .map_or(wait, |at| wait.min(at.saturating_duration_since(now)));
-        let frame_wait = self
-            .stages
-            .deadline(&self.planner.project, &self.sender)
-            .map(|at| at.saturating_duration_since(now));
+        let next_frame = self.stages.deadline(&self.planner.project, &self.sender);
+        let frame_wait = next_frame.map(|at| at.saturating_duration_since(now));
         // A stream's Device On deadline caps the wait as its packets' does.
         let stream_wait = self
             .streams
@@ -31,6 +29,19 @@ impl Worker {
             .chain(self.streams.turn_deadline())
             .min()
             .map(|at| at.saturating_duration_since(now));
+        // A Send All goes when nothing else does, or once it is overdue: then before another command is
+        // taken, though never before one held already. It runs as of now, not of its arrival.
+        let aside = |aside: &mut commands::aside::Aside, now| {
+            let send_all = aside.next(now, next_send, next_frame);
+            send_all.map(|envelope| (envelope, now))
+        };
+        if !self.held.holds()
+            && self.aside.overdue(now)
+            && let Some(send_all) = aside(&mut self.aside, now)
+        {
+            return Ok(Some(send_all));
+        }
+        let mut idle = false;
         let receive = || {
             let receive = || {
                 if let Some(coarse) = wait::coarse(wait, frame_wait, stream_wait) {
@@ -48,17 +59,23 @@ impl Worker {
                 }
             };
             let received = receive()?;
-            Ok(received.map(|(mut envelope, d)| {
+            idle = received.is_none();
+            Ok(received.and_then(|(envelope, d)| {
+                let mut envelope = self.aside.sort(envelope)?;
                 self.effective_floor
                     .admit(&mut envelope, d, &self.planner, &self.clock);
-                (envelope, d)
+                Some((envelope, d))
             }))
         };
         let earlier_frame = |arrived| {
             self.stages
                 .earlier_frame(&self.planner.project, &self.sender, arrived)
         };
-        self.held.next(next_send, earlier_frame, receive)
+        let command = self.held.next(next_send, earlier_frame, receive)?;
+        if idle {
+            return Ok(aside(&mut self.aside, Instant::now()));
+        }
+        Ok(command)
     }
     pub(super) fn on_command(&mut self, envelope: Envelope, arrived: Instant) -> bool {
         #[cfg(feature = "dev-hooks")]

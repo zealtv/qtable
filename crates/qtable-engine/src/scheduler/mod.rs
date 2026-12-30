@@ -105,6 +105,8 @@ mod legato_tests;
 mod quantisation_tests;
 
 #[cfg(test)]
+mod scene_follow_tempo_tests;
+#[cfg(test)]
 mod scene_tempo_tests;
 #[cfg(test)]
 mod scene_tests;

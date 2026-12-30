@@ -22,7 +22,8 @@ enum Cursor {
 }
 
 pub(super) fn update(app: &mut App, key: GridKey) -> Task<Message> {
-    if app.focus != Focus::Grid {
+    // A name's field lets Up and Down by: they are its keys, not the selection's.
+    if app.focus != Focus::Grid || crate::typing::naming(app) {
         return Task::none();
     }
     if matches!(key, GridKey::Move(_) | GridKey::Extend(_) | GridKey::Launch) {

@@ -70,12 +70,16 @@ pub struct DueEvent {
     pub(super) cursor: u64,
 }
 
-/// A quantised stop and the empty slot that requested it, when there is one.
+/// A quantised stop and the slot that asked for it, when one did: an empty one, or a deactivated
+/// clip's.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PendingStop {
     pub beat: BeatTime,
     // Scene identity keeps the indication attached to its slot across row edits.
     pub scene: Option<SceneId>,
+    /// Left by a clip deactivated while it waited to launch, at that launch point. No press of Stop
+    /// asked for it, so the first press replaces it.
+    pub left: bool,
 }
 
 #[derive(Clone)]
@@ -252,9 +256,9 @@ pub struct Planner {
     pub(super) scene_voices: Vec<u64>,
     pub(super) scene_queued: Option<super::follow_choice::QueuedFollow>,
     pub(super) scene_timer: Option<(SceneId, BeatTime)>,
-    /// The tempo and signature change of the last scene launched, for the clock to schedule:
-    /// a scene follow action launches against a clock of its own, so its change waits here
-    /// (`adopt_transport_change`).
+    /// The tempo and signature change of the last scene launched, for the clock to schedule. A
+    /// launch by hand takes it at once (`launch_scene`); a scene follow action launches against a
+    /// clock of its own, so its change waits here (`adopt_transport_change`).
     pub(super) transport_change: Option<crate::clock::TransportChange>,
     /// Late-send drops not yet handed to the meters, by `(track, output)`. `LateSends` fills it
     /// as it skips and discards; the worker drains it after each, so it stays short.
@@ -393,14 +397,14 @@ impl Planner {
         self.plan_until(clock, now).0
     }
 
-    /// Hand the last scene launch's tempo and signature change to `clock`, which applies it at
-    /// the scene's beat. A launch's change replaces one still to come. True when there was one:
+    /// Hand the tempo and signature change of a scene launched by a follow action to `clock`, which
+    /// applies it at the scene's beat, after any still to come before it. True when there was one:
     /// the clock's mapping of beats ahead has changed, so automation must sync to it.
     pub fn adopt_transport_change(&mut self, clock: &mut impl TempoClock) -> bool {
         let Some(change) = self.transport_change.take() else {
             return false;
         };
-        clock.schedule(change);
+        clock.schedule_after(change);
         true
     }
 
@@ -456,7 +460,7 @@ impl Planner {
             let _ = copy.consume_action(&event);
             if let Some(change) = copy.transport_change.take() {
                 let mut next = clock.clone();
-                next.schedule(change);
+                next.schedule_after(change);
                 changed = Some(next);
             }
             candidates.refresh(&copy, &event, changed.as_ref().unwrap_or(original), now);
@@ -478,7 +482,11 @@ impl Planner {
     /// positively delayed send from before the change may still be to come. True when a change
     /// was taken.
     pub fn settle(&mut self, clock: &mut impl TempoClock, now: Instant) -> bool {
-        if clock.pending_change().is_none() {
+        // Asked at every pass while a change waits: no copy of the clock before it is due.
+        let due = |change: crate::clock::TransportChange| {
+            clock.beat_at(now).is_some_and(|beat| beat >= change.beat)
+        };
+        if !clock.pending_change().is_some_and(due) {
             return false;
         }
         let mut settled = clock.clone();

@@ -196,7 +196,7 @@ pub(crate) fn apply(app: &mut App) {
         expand(app, &Item::Folder(surface(&["AbletonOSC"])), Some(true));
         app.browser.selected = Some(Item::Preset(place.clone()));
         load_first(app, &place);
-        crate::capture::turn_from_live(app);
+        crate::capture::turn_from_receivers(app);
         app.info.show(Id::Preset, Subject::Preset(place));
         return;
     }

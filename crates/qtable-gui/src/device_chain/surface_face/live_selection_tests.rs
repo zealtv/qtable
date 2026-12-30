@@ -354,7 +354,7 @@ fn fixture(kind: Control, parameter: bool, expanded: bool) -> (App, DeviceId, Fa
     }
     act(&mut app, Action::Add(id, !parameter));
     if !expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
         app.device_chain.entry.clear();
         app.device_chain.part.clear();
     }

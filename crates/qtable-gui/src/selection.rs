@@ -427,6 +427,11 @@ impl SlotGrid {
         self.columns.get(column).copied()
     }
 
+    /// The tracks the grid shows from `column` to the right.
+    pub(crate) fn from(&self, column: usize) -> &[TrackId] {
+        self.columns.get(column..).unwrap_or_default()
+    }
+
     /// The slot in `column` and `row`, if the grid has one there.
     pub(crate) fn key_at(&self, column: usize, row: usize) -> Option<SlotKey> {
         Some(SlotKey {

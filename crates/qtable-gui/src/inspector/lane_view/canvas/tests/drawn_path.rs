@@ -553,22 +553,63 @@ fn copy_and_delete_take_a_figures_time_selection_as_any_other() {
     }
 }
 
-#[test]
-fn a_shape_on_a_lane_without_a_path_leaves_the_time_selection_as_it_was() {
-    use crate::inspector::lane_kind::tests::{glow, glowing, red_orange_blue};
+/// A slider's lane, a colour's and a span's, each with a line all the way.
+fn lanes_without_a_path() -> [Hand; 3] {
+    use crate::inspector::lane_kind::tests::{glow, glowing, place, red_orange_blue, spanned};
     let colours = glowing(mixed_project(), (ColourModel::Rgb, 3), red_orange_blue());
-    for (project, target) in [
+    let ends = vec![at(0, [20.0, 60.0]), at(3840, [30.0, 80.0])];
+    [
         (mixed_project(), argument("opacity", "value")),
         (colours, glow("r")),
-    ] {
-        let mut hand = Hand::on_lane(project, target);
+        (spanned(mixed_project(), ends), place("x")),
+    ]
+    .map(|(project, target)| Hand::on_lane(project, target))
+}
+
+/// Both ends of a time selection count as inside there, as in Live (decided 2026-12-30).
+#[test]
+fn a_shape_on_a_sliders_a_colours_or_a_spans_lane_keeps_its_last_point_chosen() {
+    for mut hand in lanes_without_a_path() {
         select(&mut hand, 960..1920);
         insert(&mut hand, ContentCommand::Shape(Shape::Sine));
-        let points = hand.points();
-        let inside = |i: &usize| (960..1920).contains(&points[*i].time.ticks());
-        let inside: Vec<_> = (0..points.len()).filter(inside).collect();
-        assert!(points.iter().any(|p| p.time == BeatTime(1920)));
-        assert_eq!(chosen(&hand), inside);
+        let (made, held) = (hand.points(), chosen(&hand));
+        let (first, last) = (held[0], held[held.len() - 1]);
+        assert_eq!(held, (first..=last).collect::<Vec<_>>());
+        // What leads into it and what leaves it stand beside its two ends.
+        for (inside, outside) in [(first, first - 1), (last, last + 1)] {
+            assert_eq!(made[inside].time, made[outside].time);
+        }
+        let ends = [made[first].time, made[last].time];
+        assert_eq!(ends, [BeatTime(960), BeatTime(1920)]);
+        // A right-click on the last point is one in the selection.
+        let row = hand.row(0);
+        let there = (row.x(BeatTime(1920)), row.y(made[last].number(0)));
+        let (target, _) = menu(&mut hand, there);
+        assert_eq!(target.clicked, event_editor::menu::Clicked::TimeSelection);
+        assert_eq!(chosen(&hand), held);
+    }
+}
+
+#[test]
+fn a_drag_on_a_sliders_a_colours_or_a_spans_lane_moves_the_line_within_and_no_other() {
+    for mut hand in lanes_without_a_path() {
+        let (start, end) = (1300, 1700);
+        select(&mut hand, start..end);
+        let row = hand.row(0);
+        let was = [start, end].map(|at| row.line_at(at as f64).unwrap());
+        let from = hand.on(0, 1500);
+        let after = hand.once(|hand| hand.drag(from, (0.0, 6.0)));
+        let held = chosen(&hand);
+        let (first, last) = (held[0], held[held.len() - 1]);
+        let [near, far] =
+            [(first, was[0]), (last, was[1])].map(|(at, was)| after[at].number(0) - was);
+        assert!(near < 0.0 && (near - far).abs() < 1e-6, "{near} {far}");
+        for (outside, was, at) in [(first - 1, was[0], start), (last + 1, was[1], end)] {
+            assert_eq!(after[outside].time, BeatTime(at));
+            assert!((after[outside].number(0) - was).abs() < 1e-6);
+        }
+        assert_eq!(after[first].time, BeatTime(start));
+        assert_eq!(after[last].time, BeatTime(end));
     }
 }
 

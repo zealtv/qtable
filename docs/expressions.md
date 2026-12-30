@@ -192,6 +192,7 @@ The rest:
 - **A set item made only of numbers and operators is arithmetic**: `pick(1/4, 1/8)` picks 0.25 or 0.125.
   Quote it to send the text: `pick("1/4", "1/8")`. A set saved before the grammar was widened has such
   items quoted for it when it opens; see [In the set file](#in-the-set-file).
+- **A number in a set is read as a number**, so `pick(007)` sends 7. Write `pick("007")` to keep the zeros.
 - **The scope words are kept for reads.** A bare name that starts with `surface`, `target`, `hit`,
   `var`, `path`, `clip`, `set`, `track` or `mixer` and a dot must be quoted to stay text:
   `pick("hit.wav", "clip.mov")`. Today `surface` (and `target`) reads a Surface value, `var` (and

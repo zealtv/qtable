@@ -36,7 +36,7 @@ fn key(name: &str) -> EntryKey {
 fn track(expanded: bool) -> (Window, DeviceId) {
     let (mut app, id) = track_preset();
     if expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     (Window::new(app).sized(Size::new(2400.0, 900.0)), id)
 }
@@ -487,7 +487,7 @@ fn return_in_a_field_plays_no_pad_or_key_clicked_before() {
     for (entry, parameter) in [("stop-clips", false), ("mute", true)] {
         let (mut app, id) = track_preset();
         let next = super::message_tests::second_track_preset(&mut app);
-        act(&mut app, Action::Fold(next));
+        crate::device_chain::press_fold(&mut app, next);
         let mut window = Window::new(app).sized(Size::new(2400.0, 900.0));
         let at = if parameter {
             window.bounds(face(&window, id, true, entry, 1)).center()

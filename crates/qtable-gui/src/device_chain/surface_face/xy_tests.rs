@@ -45,7 +45,7 @@ pub(in crate::device_chain::surface_face) fn pad(names: &[&str]) -> Pad {
         act(&mut app, Action::Submit(key));
     }
     if app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     crate::gesture_steps::boundary(&mut app);
     let mut pad = Pad {
@@ -474,7 +474,7 @@ fn an_argument_beside_the_pad_keeps_its_own_control() {
 #[test]
 fn a_pads_settings_leave_remove_its_width() {
     let mut pad = pad(&["x", "y", "radius"]);
-    act(&mut pad.window.app, Action::Fold(pad.id));
+    crate::device_chain::press_fold(&mut pad.window.app, pad.id);
     let widths = [2, 0, 1].map(|at| {
         let part = super::super::display::Part::Argument(pad.fields().1[at].key.clone());
         act(&mut pad.window.app, Action::SelectPart(pad.id, part));
@@ -557,7 +557,7 @@ fn the_lane_setting_joins_and_parts_a_clips_lanes_in_one_undo_step() {
     pad.press(0.6, 0.7);
     pad.let_go();
     let clip = captured(&mut pad, 0);
-    act(&mut pad.window.app, Action::Fold(pad.id));
+    crate::device_chain::press_fold(&mut pad.window.app, pad.id);
     let lane = |id: &ControlId| format!("{id:?}").contains("\"lane\"");
     let bounds = |pad: &Pad| {
         let mut widget = crate::view::view(&pad.window.app);
@@ -662,7 +662,7 @@ fn the_ring_goes_on_along_the_clip_while_a_hand_has_the_pad() {
 #[test]
 fn the_display_joins_the_two_boxes_over_one_caption() {
     let mut pad = pad(&["Left", "Up", "Size"]);
-    act(&mut pad.window.app, Action::Fold(pad.id));
+    crate::device_chain::press_fold(&mut pad.window.app, pad.id);
     let captions = |pad: &Pad| {
         let pieces = super::super::display::shown(&pad.window.app, pad.id)
             .unwrap()
@@ -773,7 +773,7 @@ fn xy_pictures() {
             let mut pad = pad(names);
             pad.set(|joint| joint.release = JointRelease::Spring);
             draw(&mut pad, &format!("beside-{}", names.len() - 2));
-            act(&mut pad.window.app, Action::Fold(pad.id));
+            crate::device_chain::press_fold(&mut pad.window.app, pad.id);
             for at in 0..3 {
                 let key = pad.fields().1[at].key.clone();
                 let part = super::super::display::Part::Argument(key);

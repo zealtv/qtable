@@ -9,8 +9,8 @@ use crate::control::path_field::Prefix;
 use crate::control::path_readout::{Boxed, Sends};
 use crate::control::{PathField, SizeRole, Text as TextKind, device_layout};
 use crate::control_focus::{ControlOwner, View};
-use crate::device_chain::surface_face::hover;
-use crate::device_chain::surface_face::message::{self, Touched};
+use crate::device_chain::foot_line::{self, Touched};
+use crate::device_chain::hover;
 use crate::drafts::{Control, ControlId, TriggersField};
 use crate::info::{Id, Subject};
 use crate::inspector::message_line::{self, Line};
@@ -63,7 +63,7 @@ fn waits_for_clip(app: &App, track: TrackId, block: &MessageBlock) -> bool {
 pub(super) fn line<'a>(app: &'a App, device: DeviceId, location: View) -> Element<'a, Message> {
     let owner = ControlOwner::Device(device);
     let id = ControlId::action(location, "triggers-message", owner);
-    message::display(app, (id, Id::TriggersMessageLine), shown(app, device))
+    foot_line::display(app, (id, Id::TriggersMessageLine), shown(app, device))
 }
 
 /// The foot of the open device, where it is typed in: its Path, and at the right a new row.

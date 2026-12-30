@@ -303,3 +303,95 @@ fn a_late_clip_end_moves_no_state_back_past_a_command() {
     assert!(anchors.len() > 1, "the ends came after the command");
     assert!(anchors.iter().all(|&at| at == Some(now)), "{anchors:?}");
 }
+
+/// A stall over a scene's follow action, where the scene sets a tempo and its clip has an envelope on a
+/// track 200 ms late. The follow action is carried out at its own beat, however late the pass that
+/// does it, so the new clip's automation and the tempo start there. The delayed output, still sending
+/// the beats before it, goes over from the old clip to the new on that beat. A stall longer than the
+/// margin for late sends spends the follow action, and then nothing launches.
+#[test]
+fn automation_starts_on_the_beat_of_a_scene_follow_action_carried_out_late() {
+    const DELAY: f64 = 200.0;
+    let ms = Duration::from_millis;
+    let mut project = crate::scheduler::tests::project(DELAY, true);
+    project.tempo = Tempo::new(120.0).unwrap();
+    project.tracks[0].set_probe_on(true);
+    // The first clip holds Level at 0.5; the second takes it from 0 to 1 over its beat.
+    for (slot, points) in [(0, [0.5, 0.5]), (1, [0.0, 1.0])] {
+        let clip = project.tracks[0].slots[slot].clip.as_mut().unwrap();
+        clip.events.clear();
+        clip.lanes.push(Lane::Envelope(AutomationEnvelope {
+            region: None,
+            target: ArgumentRef::probe_level(TRACK),
+            points: vec![
+                Breakpoint::new(BeatTime(0), points[0]),
+                Breakpoint::new(BeatTime(960), points[1]),
+            ],
+        }));
+    }
+    // At beat 1 (500 ms), on to the second scene, at 60 BPM.
+    let follow = &mut project.scenes[0].follow_actions;
+    follow.actions.enabled = true;
+    follow.actions.action_a = FollowAction::Jump(SceneId(2));
+    follow.time = BeatTime(960);
+    project.scenes[1].tempo = Some(Tempo::new(60.0).unwrap());
+    project.validate().unwrap();
+
+    // Each pass's instant in ms; the last is 0, 40 or 100 ms after the follow action's beat.
+    for (passes, launches) in [
+        (&[0, 500, 540][..], true),
+        (&[0, 540][..], true),
+        (&[0, 600][..], false),
+    ] {
+        let (results, outcome) = mpsc::channel();
+        let handle = spawn_running(
+            project.clone(),
+            Duration::from_millis(12),
+            measurements::Diagnostics::packets(false),
+            |_, _| None,
+            move |mut worker| {
+                let t0 = Instant::now();
+                worker
+                    .planner
+                    .launch_scene(SceneId(1), &mut worker.clock, t0)
+                    .unwrap();
+                worker
+                    .stages
+                    .sync_automation(&worker.planner, &worker.clock, t0);
+                for &pass in passes {
+                    let now = t0 + ms(pass);
+                    worker.open_pass(now);
+                    while worker.pending.front().is_some_and(|event| event.at <= now) {
+                        let event = worker.pending.pop_front().unwrap();
+                        worker.dispatch_clip(event, false);
+                        worker.open_pass(now);
+                    }
+                }
+                let target = ParameterRef::probe_level(TRACK);
+                // What the delayed output sends for a beat's instant.
+                let sent = |musical| {
+                    let at = t0 + ms(musical) + Duration::from_secs_f64(DELAY / 1000.0);
+                    let values = worker.stages.values().sample(&target, at, DELAY);
+                    match values.map(|values| values.0[0].clone()) {
+                        Some(parameter_controls::SendValue::Float(value)) => value,
+                        _ => f32::NAN,
+                    }
+                };
+                let anchor = worker.stages.values().anchor().map(|at| at - t0);
+                let _ = results.send((anchor, [499, 500, 520, 539].map(sent)));
+            },
+        )
+        .unwrap();
+        let (anchor, sent) = outcome.recv_timeout(Duration::from_secs(5)).unwrap();
+        drop(handle);
+        let (start, expected) = if launches {
+            (500, [0.5, 0.0, 0.02, 0.039])
+        } else {
+            (0, [0.5; 4])
+        };
+        assert_eq!(anchor, Some(ms(start)), "{passes:?}");
+        for (got, expected) in sent.iter().zip(expected) {
+            assert!((got - expected).abs() < 1e-4, "{passes:?}: {sent:?}");
+        }
+    }
+}

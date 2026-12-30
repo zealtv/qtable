@@ -86,6 +86,27 @@ Their addresses come from AbletonOSC's README as of 2025-11-19, and were checked
 
 qtable isn't affiliated with Ableton or with AbletonOSC.
 
+### Resolume
+
+Three Control Surfaces that drive [Resolume](https://resolume.com) Avenue or Arena 7. In Resolume's Preferences, under OSC, turn on OSC Input; it listens on port 7000. For Resolume on another machine, change the host of the Output the preset adds.
+
+| Preset | What it does |
+|---|---|
+| Composition | Launch a column, the next or the one before; disconnect all; tap tempo and resync; the tempo, master, opacity, volume, speed and crossfader |
+| Layer | Launch a layer's next or previous clip, clear or select the layer; its master, opacity, volume, speed, transition time, bypass and solo |
+| Clip | Launch or select a clip; its opacity, playback position and speed; its position, scale and rotation |
+
+- **Numbers count from 1**, as Resolume's do: layer 1 is the bottom one.
+- **One number picks the layer.** Every entry of the Layer preset goes to the layer its variable `layer` names. Clip has `layer` and `clip`, and Composition has `column`, for Launch Column alone. Changing one sends nothing: the next control you move, or event you press, goes to the new place.
+- **Tempo, speed, volume, position, scale and rotation read in Resolume's own units**: beats a minute, decibels, pixels, per cent and degrees. Resolume takes such a number after the letter `a`, so each of these messages has two arguments, and the Surface has a variable `unit` whose one value is `a`. The other controls send 0 to 1.
+- **A press sends the number 1**, from a variable `press` whose one value is 1. Resolume needs no 0 after it. Leave `press` and `unit` as they are.
+- **Leave the Path of the track and of the Output empty.** Layer, Clip and Launch Column use the Target Path, and a Path above it would come before `/composition`.
+- **Play sends nothing, and they only send.** Send at Play is off, as in the AbletonOSC presets, and qtable doesn't read Resolume's state back. Resolume's value jumps to qtable's the first time you move a control.
+
+Their addresses come from [Resolume's list of OSC addresses](https://resolume.com/support/en/osc), read 2026-12-30, and were checked in Resolume Avenue 7.29.0 the same day. A positive Position Y moves the clip down.
+
+qtable isn't affiliated with Resolume.
+
 ## Editing the file
 
 A `.qpreset` is a small set, in the same text format as any other ([file-format.md](file-format.md)). **Open** takes one, and **Save** writes it back to the same file. The Browser offers the first device on the first track and ignores anything else in the file.

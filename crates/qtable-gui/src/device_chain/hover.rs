@@ -6,9 +6,10 @@
 //! when the module under the pointer changes, so a still pointer costs nothing. Two neighbours share
 //! the gap between them: crossing it goes straight from one to the other. While a pointer button is
 //! down nothing changes, so the line stays with a dragged control wherever the pointer goes.
-use super::message::Touched;
+use super::Action;
+use super::foot_line::Touched;
 use super::reorder::{inside, pass_through};
-use super::{Action, surface};
+use super::surface_face::{entry, surface};
 use crate::app::App;
 use crate::messages::Message;
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, mouse, overlay, renderer, widget};
@@ -32,7 +33,7 @@ pub(super) fn moved(app: &mut App, device: DeviceId, what: Touched, on: bool) {
 
 /// What the line at the foot of `device`'s face shows: the module under the pointer, else what was
 /// touched last.
-pub(in crate::device_chain) fn shown(app: &App, device: DeviceId) -> Option<&Touched> {
+pub(super) fn shown(app: &App, device: DeviceId) -> Option<&Touched> {
     let hovered = app.device_chain.hovered.as_ref();
     let hovered = hovered
         .filter(|(on, _)| *on == device)
@@ -48,7 +49,7 @@ pub(super) fn reconcile(app: &mut App) {
             (Some(list), Touched::Entry(key)) => list.row(key).is_some(),
             (Some(_), Touched::Variable(_)) => false,
             (None, what) => surface(app, *id).is_some_and(|(_, surface)| match what {
-                Touched::Entry(key) => super::entry(surface, key).is_some(),
+                Touched::Entry(key) => entry(surface, key).is_some(),
                 Touched::Variable(key) => surface.variable(key).is_some(),
             }),
         };
@@ -74,7 +75,7 @@ struct Module<'a> {
 }
 
 /// `content` as the module of `what` on the closed face of `device`, `gap` from its neighbours.
-pub(in crate::device_chain) fn module<'a>(
+pub(super) fn module<'a>(
     app: &App,
     content: Element<'a, Message>,
     device: DeviceId,
@@ -137,7 +138,7 @@ impl Widget<Message, iced::Theme, Renderer> for Module<'_> {
             return;
         }
         let action = Action::Hover(self.device, self.what.clone(), on);
-        shell.publish(super::view::msg(action));
+        shell.publish(Message::Device(action));
     }
 
     fn mouse_interaction(

@@ -38,7 +38,7 @@ fn forty() -> (App, DeviceId) {
     run(&mut app, place).unwrap();
     let id = (app.project().track(track).unwrap().devices.last().unwrap()).id;
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     clear_entry(&mut app, id);
     (app, id)
@@ -254,7 +254,7 @@ fn the_open_device_is_as_wide_as_the_rail_the_panel_and_the_face() {
         super::super::face::width(device, &app.project().definitions)
     };
     let folded = width(&app);
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     assert_eq!((RAIL_WIDTH, PANEL_WIDTH), (126.0, 520.0));
     assert_eq!(width(&app), folded + EDITOR_WIDTH + 1.0);
     assert_eq!(EDITOR_WIDTH + 1.0, 648.0);
@@ -343,13 +343,13 @@ fn opening_the_editor_brings_the_device_to_the_left_edge() {
     let (mut app, id) = forty();
     let track = app.project().device(id).unwrap().0.id;
     let first = app.project().track(track).unwrap().devices[0].id;
-    act(&mut app, Action::Fold(id));
-    act(&mut app, Action::Fold(first));
+    crate::device_chain::press_fold(&mut app, id);
+    crate::device_chain::press_fold(&mut app, first);
     let definitions = &app.project().definitions;
     let before = app.project().device(first).unwrap().1;
     let left = super::super::face::width(before, definitions) + detail::CHAIN_GAP;
     let fold = |window: &mut Window| {
-        let message = crate::device_chain::Action::Surface(Action::Fold(id));
+        let message = crate::device_chain::Action::Fold(id);
         window.task(iced::Task::done(Message::Device(message)));
     };
     let mut window = Window::new(app).sized(Size::new(1400.0, 900.0));
@@ -363,7 +363,7 @@ fn opening_the_editor_brings_the_device_to_the_left_edge() {
     let (app, id) = two();
     let mut window = Window::new(app).sized(Size::new(3000.0, 900.0));
     let fold = |window: &mut Window| {
-        let message = crate::device_chain::Action::Surface(Action::Fold(id));
+        let message = crate::device_chain::Action::Fold(id);
         window.task(iced::Task::done(Message::Device(message)));
     };
     fold(&mut window);

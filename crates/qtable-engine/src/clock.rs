@@ -5,8 +5,9 @@ use std::time::{Duration, Instant};
 use crate::model::{BeatTime, Meter, TICKS_PER_BEAT, Tempo, TimeSignature};
 
 /// A scene's tempo and signature, due at the beat its clips start (`TempoClock::schedule`).
-/// With neither set the scene changes nothing, but scheduling it still withdraws an earlier
-/// scene's change that hasn't come due: that scene's launch was replaced.
+/// With neither set the scene changes nothing, but scheduling it still withdraws what it replaces:
+/// every change to come for a launch by hand (`schedule`), and those from its beat on for a follow
+/// action (`schedule_after`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TransportChange {
     pub beat: BeatTime,
@@ -33,6 +34,17 @@ pub struct SceneSet {
     pub signature: Option<TimeSignature>,
 }
 
+impl SceneSet {
+    /// With `change` come due.
+    fn with(self, change: &TransportChange) -> Self {
+        Self {
+            changes: self.changes.saturating_add(1),
+            tempo: change.tempo.or(self.tempo),
+            signature: change.signature.or(self.signature),
+        }
+    }
+}
+
 /// Scheduler-facing seam for internal or externally synchronised transport.
 /// All mutation timestamps must be at or after the current playback anchor.
 pub trait TempoClock: Clone {
@@ -55,13 +67,16 @@ pub trait TempoClock: Clone {
     fn tempo_at(&self, beat: BeatTime) -> Tempo;
     /// The signature and bar origin at `beat`, a scheduled scene change included.
     fn meter_at(&self, beat: BeatTime) -> Meter;
-    /// The scene change still to come, if any.
+    /// The next scene change still to come, if any.
     fn pending_change(&self) -> Option<TransportChange>;
     /// Change tempo and signature at `change.beat`, keeping the beat continuous: the beat
-    /// runs on at the new tempo from that beat's instant. Replaces any change still to come.
+    /// runs on at the new tempo from that beat's instant. Replaces every change still to come.
     /// A stopped clock takes it at once.
     fn schedule(&mut self, change: TransportChange);
-    /// Take a scheduled change that has come due by `now`. True when one did.
+    /// As `schedule`, but a change to come before `change.beat` stays, and times this one: a scene's
+    /// follow action launches the next scene after the change its own launch made.
+    fn schedule_after(&mut self, change: TransportChange);
+    /// Take the scheduled changes that have come due by `now`. True when one did.
     fn settle(&mut self, now: Instant) -> bool;
     /// What launched scenes have set so far.
     fn scene_set(&self) -> SceneSet;
@@ -79,8 +94,8 @@ pub trait TempoClock: Clone {
 /// whole tick's deadline under the old tempo, retaining elapsed sub-tick wall
 /// time instead of dropping it. That deadline rounds upward to a nanosecond;
 /// the retained wall-time phase runs at the new tempo. Earlier tempo segments
-/// are not retained. A scheduled scene change is the one later segment kept: it
-/// starts at its beat's deadline under the current tempo, as a tempo change made
+/// are not retained. Scheduled scene changes are the later segments kept: each
+/// starts at its beat's deadline under the tempo before it, as a tempo change made
 /// then would. No method reads the system clock or sleeps.
 #[derive(Clone, Debug)]
 pub struct InternalClock {
@@ -88,8 +103,8 @@ pub struct InternalClock {
     meter: Meter,
     anchor: Option<Instant>,
     position: BeatTime,
-    /// A scene change to come and the instant its beat falls due; only while playing.
-    pending: Option<(TransportChange, Instant)>,
+    /// The scene changes to come, in order, each with the instant its beat falls due; only while playing.
+    pending: Vec<(TransportChange, Instant)>,
     scene_set: SceneSet,
 }
 
@@ -100,7 +115,7 @@ impl InternalClock {
             meter,
             position,
             anchor: Some(at),
-            pending: None,
+            pending: Vec::new(),
             scene_set: SceneSet::default(),
         }
     }
@@ -110,49 +125,72 @@ impl InternalClock {
             meter: signature.into(),
             anchor: None,
             position: BeatTime::ZERO,
-            pending: None,
+            pending: Vec::new(),
             scene_set: SceneSet::default(),
         }
     }
 
-    /// The clock as it runs from the scheduled change on.
-    fn after_change(&self) -> Option<Self> {
-        let (change, at) = self.pending?;
-        Some(Self {
-            tempo: change.tempo.unwrap_or(self.tempo),
-            meter: change.signature.map_or(self.meter, |signature| {
-                self.meter.changed_at(change.beat, signature)
-            }),
-            anchor: Some(at),
-            position: change.beat,
-            pending: None,
-            scene_set: SceneSet {
-                changes: self.scene_set.changes.saturating_add(1),
-                tempo: change.tempo.or(self.scene_set.tempo),
-                signature: change.signature.or(self.scene_set.signature),
-            },
-        })
+    /// The clock as it runs from the last of its first `taken` changes to come, with none of the rest:
+    /// `settle` keeps those. So reading the clock at any beat or instant allocates nothing.
+    fn after_changes(&self, taken: usize) -> Self {
+        let mut after = Self {
+            tempo: self.tempo,
+            meter: self.meter,
+            anchor: self.anchor,
+            position: self.position,
+            pending: Vec::new(),
+            scene_set: self.scene_set,
+        };
+        for (change, due) in &self.pending[..taken] {
+            if let Some(tempo) = change.tempo {
+                after.tempo = tempo;
+            }
+            if let Some(signature) = change.signature {
+                after.meter = after.meter.changed_at(change.beat, signature);
+            }
+            (after.anchor, after.position) = (Some(*due), change.beat);
+            after.scene_set = after.scene_set.with(change);
+        }
+        after
     }
 
-    /// The segment that holds `beat`: the change's once it has begun.
+    /// The segment that holds `beat`, if a change to come has begun by it.
     fn segment_of(&self, beat: BeatTime) -> Option<Self> {
-        self.pending
-            .filter(|(change, _)| beat >= change.beat)
-            .and_then(|_| self.after_change())
+        let begun = |(change, _): &&(TransportChange, Instant)| beat >= change.beat;
+        let taken = self.pending.iter().take_while(begun).count();
+        (taken > 0).then(|| self.after_changes(taken))
     }
 
-    /// The segment running at `at`.
+    /// The segment running at `at`, if a change to come has begun by then.
     fn segment_at(&self, at: Instant) -> Option<Self> {
-        self.pending
-            .filter(|(_, due)| at >= *due)
-            .and_then(|_| self.after_change())
+        let taken = self.begun_by(at);
+        (taken > 0).then(|| self.after_changes(taken))
     }
 
-    /// Work out again when the change's beat falls due, after the anchor or tempo moved.
+    /// How many of the changes to come have begun by `at`.
+    fn begun_by(&self, at: Instant) -> usize {
+        self.pending
+            .iter()
+            .take_while(|(_, due)| at >= *due)
+            .count()
+    }
+
+    /// Add `change` behind those to come, timed by the segment before it.
+    fn push_pending(&mut self, change: TransportChange) {
+        let last = self.after_changes(self.pending.len());
+        let change = TransportChange {
+            beat: change.beat.max(last.position),
+            ..change
+        };
+        let due = last.base_instant_at(change.beat);
+        self.pending.extend(due.map(|due| (change, due)));
+    }
+
+    /// Work out again when each change's beat falls due, after the anchor or tempo moved.
     fn retime_pending(&mut self) {
-        self.pending = self
-            .pending
-            .and_then(|(change, _)| Some((change, self.base_instant_at(change.beat)?)));
+        for (change, _) in std::mem::take(&mut self.pending) {
+            self.push_pending(change);
+        }
     }
 
     /// Fractional content time for frame sampling; event scheduling still uses exact ticks.
@@ -248,11 +286,7 @@ impl InternalClock {
         if let Some(signature) = change.signature {
             self.meter = signature.into();
         }
-        self.scene_set = SceneSet {
-            changes: self.scene_set.changes.saturating_add(1),
-            tempo: change.tempo.or(self.scene_set.tempo),
-            signature: change.signature.or(self.scene_set.signature),
-        };
+        self.scene_set = self.scene_set.with(&change);
     }
 }
 
@@ -278,7 +312,7 @@ impl TempoClock for InternalClock {
         };
         self.position = position;
         self.anchor = None;
-        self.pending = None;
+        self.pending.clear();
         true
     }
 
@@ -331,33 +365,38 @@ impl TempoClock for InternalClock {
     }
 
     fn pending_change(&self) -> Option<TransportChange> {
-        self.pending.map(|(change, _)| change)
+        self.pending.first().map(|(change, _)| *change)
     }
 
     fn schedule(&mut self, change: TransportChange) {
-        self.pending = None;
+        self.pending.clear();
+        self.schedule_after(change);
+    }
+
+    fn schedule_after(&mut self, change: TransportChange) {
         if !self.is_playing() {
             self.apply_stopped(change);
             return;
         }
-        if change.changes_nothing() {
-            return;
+        // One at the anchor has begun, though it hasn't been taken: overdue when a hand's tempo
+        // moved the anchor past it, it waits at the anchor's beat, and `change` comes after it
+        // even if its own beat is before that.
+        self.pending
+            .retain(|(earlier, _)| earlier.beat < change.beat || earlier.beat <= self.position);
+        if !change.changes_nothing() {
+            self.push_pending(change);
         }
-        let change = TransportChange {
-            beat: change.beat.max(self.position),
-            ..change
-        };
-        self.pending = self.base_instant_at(change.beat).map(|due| (change, due));
     }
 
     fn settle(&mut self, now: Instant) -> bool {
-        match self.segment_at(now) {
-            Some(segment) => {
-                *self = segment;
-                true
-            }
-            None => false,
+        let taken = self.begun_by(now);
+        if taken == 0 {
+            return false;
         }
+        let mut after = self.after_changes(taken);
+        after.pending = self.pending.split_off(taken);
+        *self = after;
+        true
     }
 
     fn scene_set(&self) -> SceneSet {
@@ -635,6 +674,122 @@ mod tests {
         assert_eq!(clock.pending_change(), None);
         assert!(!clock.settle(start + Duration::from_secs(60)));
         assert_eq!(clock.scene_set().changes, 0);
+    }
+
+    #[test]
+    fn a_change_after_another_is_timed_by_it_and_both_are_taken_in_order() {
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        clock.schedule(change(3840, Some(240.0), Some((7, 8))));
+        clock.schedule_after(change(4800, Some(60.0), None));
+        // Beat 4 at two seconds, beat 5 a quarter of a second on, beat 6 a second after that.
+        assert_eq!(clock.pending_change().unwrap().beat, BeatTime(3840));
+        for (beat, at, bpm) in [
+            (2880, 1500, 120.0),
+            (3840, 2000, 240.0),
+            (4320, 2125, 240.0),
+            (4800, 2250, 60.0),
+            (5760, 3250, 60.0),
+        ] {
+            assert_eq!(clock.instant_at(BeatTime(beat)), Some(ms(at)));
+            assert_eq!(clock.beat_at(ms(at)), Some(BeatTime(beat)));
+            assert_eq!(clock.fractional_ticks_at(ms(at)), Some(beat as f64));
+            assert_eq!(clock.tempo_at(BeatTime(beat)).bpm(), bpm);
+        }
+        let seven = TimeSignature::new(7, 8).unwrap();
+        assert_eq!(clock.meter_at(BeatTime(5760)).signature, seven);
+
+        let mut one_by_one = clock.clone();
+        assert!(one_by_one.settle(ms(2000)));
+        assert_eq!(one_by_one.tempo().bpm(), 240.0);
+        assert_eq!(one_by_one.pending_change().unwrap().beat, BeatTime(4800));
+        assert!(one_by_one.settle(ms(2250)));
+        // Or both at once, after a stall.
+        assert!(clock.settle(ms(3000)));
+        for clock in [clock, one_by_one] {
+            assert_eq!(clock.tempo().bpm(), 60.0);
+            assert_eq!(clock.pending_change(), None);
+            assert_eq!(clock.instant_at(BeatTime(5760)), Some(ms(3250)));
+            assert_eq!(clock.time_signature(), seven);
+            assert_eq!(clock.scene_set().changes, 2);
+        }
+    }
+
+    #[test]
+    fn a_tempo_by_hand_moves_every_change_to_come() {
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        clock.schedule(change(3840, Some(240.0), None));
+        clock.schedule_after(change(4800, Some(60.0), None));
+        // Twice as fast from beat 2: beat 4 comes half a second sooner, and so do beats 5 and 6.
+        assert!(clock.set_tempo(Tempo::new(240.0).unwrap(), ms(1000)));
+        for (beat, at) in [(3840, 1500), (4800, 1750), (5760, 2750)] {
+            assert_eq!(clock.instant_at(BeatTime(beat)), Some(ms(at)));
+        }
+    }
+
+    #[test]
+    fn a_launch_replaces_every_change_to_come_and_a_follow_action_those_from_its_beat_on() {
+        let start = Instant::now();
+        let mut two = InternalClock::default();
+        two.play(start);
+        two.schedule(change(3840, Some(240.0), None));
+        two.schedule_after(change(4800, Some(60.0), None));
+        let tempos = |clock: &InternalClock| {
+            [3839, 3840, 4800, 7680].map(|beat| clock.tempo_at(BeatTime(beat)).bpm())
+        };
+        assert_eq!(tempos(&two), [120.0, 240.0, 60.0, 60.0]);
+        for (after, beat, bpm, expected) in [
+            (false, 7680, Some(90.0), [120.0, 120.0, 120.0, 90.0]),
+            (false, 7680, None, [120.0; 4]),
+            (true, 7680, Some(90.0), [120.0, 240.0, 60.0, 90.0]),
+            (true, 4800, Some(90.0), [120.0, 240.0, 90.0, 90.0]),
+            (true, 4800, None, [120.0, 240.0, 240.0, 240.0]),
+            (true, 3840, None, [120.0; 4]),
+        ] {
+            let (mut clock, change) = (two.clone(), change(beat, bpm, None));
+            if after {
+                clock.schedule_after(change);
+            } else {
+                clock.schedule(change);
+            }
+            assert_eq!(tempos(&clock), expected, "{after} {beat} {bpm:?}");
+        }
+    }
+
+    /// Two follow actions overdue when a hand sets the tempo: the clock is past both beats, and both
+    /// scenes still count, in their order.
+    #[test]
+    fn a_change_overdue_at_a_tempo_by_hand_is_kept_when_another_overdue_one_follows() {
+        let start = Instant::now();
+        let ms = |n| start + Duration::from_millis(n);
+        let seven = TimeSignature::new(7, 8).unwrap();
+        for signature in [Some((7, 8)), None] {
+            let mut clock = InternalClock::default();
+            clock.play(start);
+            assert!(clock.set_tempo(Tempo::new(240.0).unwrap(), ms(2500)));
+            clock.schedule_after(change(3840, Some(60.0), None));
+            clock.schedule_after(change(4320, None, signature));
+            // Beat 5 at 2.5 seconds, and beat 6 a second on at the first scene's tempo.
+            let read = |clock: &InternalClock| {
+                assert_eq!(clock.tempo_at(BeatTime(4800)).bpm(), 60.0);
+                assert_eq!(clock.instant_at(BeatTime(5760)), Some(ms(3500)));
+                let is_seven = clock.meter_at(BeatTime(5760)).signature == seven;
+                assert_eq!(is_seven, signature.is_some());
+            };
+            read(&clock);
+            assert!(clock.settle(ms(2500)));
+            read(&clock);
+            assert_eq!(clock.pending_change(), None);
+            // A launch by hand still replaces it.
+            clock.schedule_after(change(4800, Some(90.0), None));
+            clock.schedule(change(7680, None, None));
+            assert_eq!(clock.tempo_at(BeatTime(7680)).bpm(), 60.0);
+        }
     }
 
     #[test]

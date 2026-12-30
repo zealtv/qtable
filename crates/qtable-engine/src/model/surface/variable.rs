@@ -454,6 +454,24 @@ impl VariableValues {
         })
     }
 
+    /// Whether `other` holds the value at any of `steps`, as `step_in` finds it. A lone range may
+    /// span any numbers, so none is counted through: two of them meet where one holds an end of
+    /// the other.
+    pub(crate) fn any_in(&self, steps: std::ops::RangeInclusive<u32>, other: &Self) -> bool {
+        let here = |step| {
+            let step = other.step_in(step, self);
+            step.is_some_and(|step| steps.contains(&step))
+        };
+        let there = |step| self.step_in(step, other).is_some();
+        if other.is_listed() {
+            (0..other.len() as u32).any(here)
+        } else if self.is_listed() {
+            steps.clone().any(there)
+        } else {
+            there(*steps.start()) || there(*steps.end()) || here(other.quantised_step(0.0))
+        }
+    }
+
     /// Append the text of the value at `step` to `out`: its digits, or its name. A step past
     /// the set's end appends nothing. Allocates only when `out` must grow.
     pub(crate) fn push_step(&self, step: u32, out: &mut String) {

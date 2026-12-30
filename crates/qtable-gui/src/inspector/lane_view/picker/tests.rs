@@ -327,3 +327,78 @@ fn a_hand_that_never_let_go_leaves_no_colour_behind() {
     assert!(hand.app().clip_view.editor.picking.is_none());
     assert_eq!(hand.points(), red_orange_blue());
 }
+
+/// Selects the time `range` of the lane, both its ends inside.
+fn select(hand: &mut Hand, range: Range<u64>) {
+    let target = hand.target();
+    let lane = event_editor::lanes::Identity::Envelope(target.target);
+    let range = BeatTime(range.start)..BeatTime(range.end);
+    let selection = event_editor::content::Selection::time(target.key, range, vec![lane]);
+    event_editor::handle(&mut hand.window.app, Action::Content(selection));
+}
+
+/// `red_orange_blue` with hue 120 on the points from 1 to `BLUE`, and those that fade to them and from
+/// them as they were.
+fn split_to_green() -> Vec<Breakpoint> {
+    let old = red_orange_blue();
+    let mut green = old[1..=BLUE].to_vec();
+    for point in &mut green {
+        *point.number_mut(0) = 120.0;
+    }
+    [&old[..2], &green, &old[BLUE..]].concat()
+}
+
+/// What is outside keeps its fades, as under a drag (decided 2026-12-30).
+#[test]
+fn a_colour_for_a_time_selection_splits_the_points_alone_on_its_ends() {
+    let mut hand = shown(TALL, 3, &[]);
+    select(&mut hand, 1440..2880);
+    let after = hand.once(|hand| hand.click(hand.chip("lane-chips", 1)));
+    assert_eq!(after, split_to_green());
+    // The two there now are split already, and the same colour splits nothing.
+    hand.click(hand.chip("lane-chips", 2));
+    assert_eq!(hand.points().len(), after.len());
+    let revision = hand.app().project_revision();
+    hand.click(hand.chip("lane-chips", 2));
+    assert_eq!(hand.app().project_revision(), revision);
+    // Nothing fades to the start of the clip, and a point within is not on an end.
+    let mut hand = shown(TALL, 3, &[]);
+    select(&mut hand, 0..1500);
+    let after = hand.once(|hand| hand.click(hand.chip("lane-chips", 1)));
+    assert_eq!(after.len(), red_orange_blue().len());
+    // Where no point stands on either end, none is added.
+    let mut hand = shown(TALL, 3, &[]);
+    select(&mut hand, 1500..2700);
+    let after = hand.once(|hand| hand.click(hand.chip("lane-chips", 1)));
+    let times = |points: &[Breakpoint]| points.iter().map(|p| p.time).collect::<Vec<_>>();
+    assert_ne!(after, red_orange_blue());
+    assert_eq!(times(&after), times(&red_orange_blue()));
+}
+
+#[test]
+fn a_hand_on_the_picker_shows_the_split_that_it_makes_when_it_lets_go() {
+    let mut hand = shown(TALL, 3, &[]);
+    select(&mut hand, 1440..2880);
+    let after = hand.once(|hand| {
+        let [from, to] = [[0.9, 0.7], TO_GREEN].map(|at| hand.on("lane-colour", at));
+        hand.hold(from, to);
+        let target = hand.target();
+        let picked = hand.app().clip_view.editor.picked(&target).unwrap();
+        assert_eq!(picked.len(), red_orange_blue().len() + 2);
+        let picked = picked.to_vec();
+        // The picker and the rings go with the points inside.
+        let picker = of(hand.app(), &target).unwrap();
+        assert_eq!(picker.chosen, [2, 3, 4, 5]);
+        assert!((picker.colour().hue - 90.0).abs() < 2.0);
+        let content = hand.app().clip_view.editor.shown_content().unwrap();
+        let ringed: Vec<_> = content.points.iter().map(|(_, index)| *index).collect();
+        assert_eq!(ringed, picker.chosen);
+        hand.let_go();
+        assert_eq!(hand.points(), picked);
+    });
+    let old = red_orange_blue();
+    assert_eq!(
+        [&after[..2], &after[6..]].concat(),
+        [&old[..2], &old[4..]].concat()
+    );
+}

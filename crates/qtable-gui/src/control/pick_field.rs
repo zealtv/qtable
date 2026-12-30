@@ -9,7 +9,7 @@ use super::device_layout::labelled;
 use super::help::HelpId;
 use super::path_field::Prefix;
 use super::picker::Extra;
-use super::widgets::{ControlMessage, Controls, PathMenu};
+use super::widgets::{ArrowMenu, ControlMessage, Controls};
 use super::{Control, PathField, State};
 use crate::control_focus::{ControlId, ControlKey};
 use crate::style::detail::{DEVICE_LABELLED_ROW, NOTE_TEXT_SIZE};
@@ -102,7 +102,7 @@ impl<Key: ControlKey> Controls<'_, Key> {
         let field = Control::new(id, help, kind)
             .enabled(shown.enabled)
             .invalid(shown.invalid);
-        let menu = PathMenu {
+        let menu = ArrowMenu {
             rows: rows(shown.passing),
             width: shown.width,
             on_choose: Box::new(on.chosen),

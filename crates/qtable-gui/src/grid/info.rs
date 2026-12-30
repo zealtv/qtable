@@ -134,7 +134,7 @@ impl<'a> Grid<'a> {
                         slot(gi, s),
                     )
                 } else {
-                    Identity::new(Id::EmptySlot)
+                    Identity::new(Id::GroupSlot)
                 }
             }
             Hit::ClipLaunch(t, s) | Hit::ClipName(t, s) => {

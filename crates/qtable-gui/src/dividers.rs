@@ -31,6 +31,9 @@ const MIN_GRID_WIDTH: f32 = 360.0;
 const MIN_GRID_HEIGHT: f32 = crate::grid::band::least_height();
 /// Height taken by the Control Bar, Status bar and the gaps between regions.
 const WINDOW_CHROME_HEIGHT: f32 = 90.0;
+/// What the layout takes before it shares the window between the grid and an undragged Detail
+/// View: the bars, the gaps and the divider. The figure above is more generous, to keep room.
+const SHARE_CHROME_HEIGHT: f32 = 68.0;
 /// The shortest window that still shows the grid's minimum above the Detail View's, so nothing
 /// overlaps the track header row or the first slot rows. It holds one view: a window too short
 /// for both lets Device View wait rather than raising this.
@@ -209,7 +212,18 @@ impl Sizes {
         }
     }
 
-    /// Estimate of the default share in px, where a first drag starts from.
+    /// The height on screen, where a drag starts. With both views, or in a short window, the
+    /// layout is handed a height; otherwise it shares the window itself.
+    fn drawn_detail_height(&self) -> f32 {
+        if self.stacked && !self.devices_wait() {
+            self.clip_height()
+        } else {
+            let shared = (self.window.height - SHARE_CHROME_HEIGHT) * DEFAULT_DETAIL_SHARE;
+            self.shown_detail_height(false).unwrap_or(shared)
+        }
+    }
+
+    /// Estimate of the default share in px, for the heights the layout is handed.
     fn default_detail_height(&self) -> f32 {
         (self.window.height - WINDOW_CHROME_HEIGHT) * DEFAULT_DETAIL_SHARE
     }
@@ -227,9 +241,7 @@ impl Sizes {
     pub(crate) fn begin(&mut self, divider: Divider, cursor: Point) {
         let start_size = match divider {
             Divider::Column(view) => self.column_width(view),
-            Divider::Detail => self
-                .detail_height()
-                .unwrap_or_else(|| self.default_detail_height().max(self.min_detail_height())),
+            Divider::Detail => self.drawn_detail_height(),
         };
         self.drag = Some(Drag {
             divider,

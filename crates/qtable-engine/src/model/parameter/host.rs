@@ -284,26 +284,6 @@ impl Track {
         })
     }
 
-    /// `parameters`, each with what a send needs from it (its info and address piece), without
-    /// finding any again by key.
-    pub fn addressed_parameters<'a>(
-        &'a self,
-        definitions: &'a Definitions,
-    ) -> impl Iterator<Item = (ParameterRef, ParameterInfo<'a>, Option<OscAddress>)> + 'a {
-        self.hosts(definitions).flat_map(move |(device, host)| {
-            host.addressed_parameters()
-                .into_iter()
-                .map(move |(parameter, piece)| {
-                    let target = ParameterRef {
-                        track: self.id,
-                        device,
-                        key: parameter.key.clone(),
-                    };
-                    (target, parameter, piece)
-                })
-        })
-    }
-
     /// Every argument with a control of its own: one that takes a variable has none.
     pub fn fields<'a>(
         &'a self,

@@ -36,7 +36,7 @@ entries! {
     ShowEnvelopeOtherTrack: "Show Envelope", "Unavailable: the selected clip is on another track. Select a clip on this control's track; a playing clip does not count.";
     TargetPath: "Target Path", "The Surface's own path piece, between the track's path and each relative entry path. The parent is mid-grey; older ancestors are dim. Two Surfaces of one receiver differ only here.";
     SurfaceAddEvent: "Add Event", "Add an event: a momentary message with typed arguments that clips play. It starts with a free path to change.";
-    SurfaceAddParameter: "Add Parameter", "Add a parameter: one OSC message with held arguments. Define it here and edit its values on the generated face. It starts with one Float argument from 0 to 1.";
+    SurfaceAddParameter: "Add Parameter", "Add a parameter: one OSC message with held arguments, played on the generated face. It starts with one Float from 0 to 1 on a slider. Its arrow, or Down, lists the other controls it can start with.";
     RenameSurfaceEntry: "Rename", "Type a new name where the name stands. Return keeps it, Escape cancels, and an empty name shows the path. It changes on every Surface that shares the definition.";
     DeleteSurfaceEntry: "Delete", "Delete this event or parameter with its lanes, hits and envelopes, in every clip and on every Surface that shares the definition. Undo brings them all back.";
     SurfaceDeleteEntry: "Delete", "Delete the selected event, parameter or variable. An event takes its lanes and hits with it; a variable takes its braces, and its hits follow.";
@@ -268,7 +268,7 @@ entries! {
     GroupFold: "Fold Group", "Show or hide this group's tracks.";
     GroupStop: "Stop Group", "Stop every track in this group at the next global quantisation boundary.";
     GroupLaunch: "Launch Group Slot", "Launch this row across the group's tracks only; other tracks keep playing. Empty slots with stop buttons stop their tracks.";
-    GroupSlot: "Group Slot", "Striped where the group's tracks have clips in this row. Click to select its tracks' clips in this row, folded or not: Delete, ⌘C, ⌘X, ⌘D and 0 act on them.";
+    GroupSlot: "Group Slot", "Striped where the group's tracks have clips in this row. Click to select their slots there, folded or not, for the clip keys; right-click for a menu. ⌘V pastes from the first track.";
     AddTrack: "Add Track", "Add a track to the right of the existing tracks (⌘T, or Insert Track in a track's right-click menu).";
     AddScene: "Add Scene", "Insert a scene below the selected scene or clip slot (⌘I, or Insert Scene in a scene's right-click menu). It keeps that scene's name, tempo and time signature.";
     GroupTracks: "Group Tracks", "Put one or more selected adjacent plain tracks in a group (⌘G, or a track's right-click menu). Members route to Group.";

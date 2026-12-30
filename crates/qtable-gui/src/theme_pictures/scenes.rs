@@ -122,6 +122,10 @@ pub(super) const ALL: &[Scene] = &[
     }),
     ("surface-variable-added", surface_variable_added),
     ("surface-control-menu", surface_control_menu),
+    ("surface-add-menu", surface_add_menu),
+    ("surface-resolume-composition", || resolume("Composition")),
+    ("surface-resolume-layer", || resolume("Layer")),
+    ("surface-resolume-clip", || resolume("Clip")),
     ("surface-values-added", surface_values_added),
     ("surface-number", || shown(boxes::surface_number())),
     ("particles", || shown(boxes::particles())),
@@ -1209,7 +1213,7 @@ pub(super) fn surface_of_two_arguments() -> (App, qtable_engine::model::DeviceId
     let device = &app.project().tracks[0].devices[0];
     let (device, surface) = (device.id, device.surface_view(&app.project().definitions));
     let pad = surface.unwrap().parameters()[0].key.clone();
-    let touched = crate::device_chain::surface_face::message::Touched::Entry(pad);
+    let touched = crate::device_chain::foot_line::Touched::Entry(pad);
     app.device_chain.touched.insert(device, touched);
     (app, device)
 }
@@ -1230,9 +1234,8 @@ pub(super) fn particles_argument() -> Window {
 fn surface_variable_added() -> Window {
     use crate::device_chain::surface_face::{Action, update};
     let (mut app, device) = surface_of_two_arguments();
-    for action in [Action::Fold(device), Action::AddVariable(device)] {
-        let _ = update(&mut app, action);
-    }
+    crate::device_chain::press_fold(&mut app, device);
+    let _ = update(&mut app, Action::AddVariable(device));
     // Lit however long the picture takes.
     let placed = app.device_chain.placed.as_mut().unwrap();
     placed.at += std::time::Duration::from_secs(3600);
@@ -1245,9 +1248,8 @@ fn surface_values_added() -> Window {
     use qtable_engine::edit::DefinitionEdit;
     use qtable_engine::model::{ColourControl, ColourSize, JointKind};
     let (mut app, device) = surface_of_two_arguments();
-    for action in [Action::Fold(device), Action::Add(device, true)] {
-        let _ = update(&mut app, action);
-    }
+    crate::device_chain::press_fold(&mut app, device);
+    let _ = update(&mut app, Action::Add(device, true));
     let surface = app.project().device(device).unwrap().1;
     let surface = surface.surface_view(&app.project().definitions).unwrap();
     let new = surface.parameters().last().unwrap();
@@ -1268,9 +1270,8 @@ fn surface_control_menu() -> Window {
     use crate::device_chain::surface_face::{Action, display::Part, update};
     use crate::drafts::{ControlId, DefinitionField, DraftKey, SurfaceField};
     let (mut app, device) = surface_of_two_arguments();
-    for action in [Action::Fold(device), Action::Add(device, true)] {
-        let _ = update(&mut app, action);
-    }
+    crate::device_chain::press_fold(&mut app, device);
+    let _ = update(&mut app, Action::Add(device, true));
     let surface = app.project().device(device).unwrap().1;
     let surface = surface.surface_view(&app.project().definitions).unwrap();
     let value = surface.parameters().last().unwrap().fields[0].key.clone();
@@ -1285,6 +1286,29 @@ fn surface_control_menu() -> Window {
     window.event(Event::Mouse(release));
     window.pointer_drawn = true;
     window
+}
+
+/// + Param's list, open under it.
+fn surface_add_menu() -> Window {
+    use crate::control_focus::{ControlOwner, View};
+    let (mut app, device) = surface_of_two_arguments();
+    crate::device_chain::press_fold(&mut app, device);
+    let mut window = shown(app).sized(WIDE);
+    let owner = ControlOwner::Device(device);
+    let button = crate::drafts::ControlId::action(View::Track, "target-add-parameter", owner);
+    let button = window.bounds(button);
+    window.click(Point::new(button.x + button.width - 6.0, button.center_y()));
+    window.pointer_drawn = true;
+    window
+}
+
+/// A shipped Resolume preset, open.
+fn resolume(name: &str) -> Window {
+    let mut app = chain_of("../../examples/grid-demo.qtable");
+    let track = clip_tracks(&app)[0];
+    let device = crate::device_chain::capture::shipped_in(&mut app, track, ("Resolume", name));
+    crate::device_chain::press_fold(&mut app, device);
+    shown(app).sized(WIDE)
 }
 
 fn triggers() -> Window {
@@ -1501,7 +1525,7 @@ fn delivery_app(expanded: bool) -> (App, qtable_engine::model::DeviceId) {
         values: vec![(qtable_engine::model::FieldKey("value".into()), 1.0)],
     };
     edit(&mut app, resend);
-    let fill = crate::device_chain::surface_face::message::Touched::Entry;
+    let fill = crate::device_chain::foot_line::Touched::Entry;
     let surface_view = app.project().device(surface).unwrap().1;
     let pad = surface_view
         .surface_view(&app.project().definitions)

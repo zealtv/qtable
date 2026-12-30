@@ -163,8 +163,8 @@ fn settle_on_item(
         lanes::Identity::Event(_) | lanes::Identity::Message(_) => s.hits.contains(&index),
         lanes::Identity::Envelope(target) => s.points.contains(&(target.clone(), index)),
     });
-    // A figure's last point stands at the range's end, which the range leaves out.
-    let inside = |s: &&content::Selection| s.contains(lane, time) || held && s.figure_on(lane);
+    // The last point inside may stand at the range's end, which the range leaves out.
+    let inside = |s: &&content::Selection| s.contains(lane, time) || held && s.whole_ends(lane);
     if let Some(selection) = selection.filter(inside) {
         return (Clicked::TimeSelection, selection.range.start);
     }

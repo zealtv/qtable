@@ -8,6 +8,7 @@ use crate::control::device_layout::labelled;
 use crate::control::measure;
 use crate::control::picker::Extra;
 use crate::control::picture::Picture;
+use crate::control::widgets::ArrowMenu;
 use crate::control::{
     Button, Dropdown, Face, Number, SizeRole, State, Text, Toggle, ValueFormat, argument_text,
 };
@@ -21,7 +22,7 @@ use iced::{Element, Length};
 use qtable_engine::edit::{DefinitionEdit, FieldVariable};
 use qtable_engine::model::{
     ColourControl, ColourModel, Control as FieldControl, DeviceId, EntryKey, EnumOption, FieldDef,
-    FieldType, JointControl, JointKind, JointLane, JointPress, JointReach, JointRelease,
+    FieldKey, FieldType, JointControl, JointKind, JointLane, JointPress, JointReach, JointRelease,
     OscAddress, OscArgument, PathVariable, RangeEnd, SendMode, bound_arrow_limits,
 };
 use std::borrow::Cow;
@@ -64,7 +65,7 @@ enum Numbers {
 const SENTENCE_GAP: f32 = 8.0;
 
 #[derive(Clone, PartialEq)]
-struct Pick<T>(T, String);
+pub(super) struct Pick<T>(T, String);
 impl<T> fmt::Display for Pick<T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.1)
@@ -87,7 +88,7 @@ fn control_choice(control: FieldControl) -> Pick<FieldControl> {
 /// Variable, which has the
 /// argument send a variable's value in place of one of its own (decided 2026-12-23).
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum ControlChoice {
+pub(crate) enum ControlChoice {
     Own(FieldControl),
     /// One over this argument and those after it.
     Joint(JointKind),
@@ -106,6 +107,84 @@ impl ControlChoice {
             Self::Variable
         }
     }
+
+    /// The edit that gives it to the argument `field` of `entry`. `offered` are the controls over several
+    /// arguments the menu listed there, and `variable` is what Variable takes (`variable_for`).
+    fn edit(
+        self,
+        entry: &EntryKey,
+        field: &FieldDef,
+        offered: &[JointControl],
+        variable: FieldVariable,
+    ) -> DefinitionEdit {
+        let (entry, key) = (entry.clone(), field.key.clone());
+        let number = matches!(field.value_type, FieldType::Float | FieldType::Int);
+        let stored = field.joint.as_ref().map(|joint| joint.kind);
+        match self {
+            // A new one over numbers brings what it lacks; the one it has changes in place.
+            Self::Joint(kind) if number && !stored.is_some_and(|stored| stored.holds_as(kind)) => {
+                DefinitionEdit::MakeFieldJoint {
+                    entry,
+                    field: key,
+                    kind,
+                }
+            }
+            Self::Joint(kind) => DefinitionEdit::SetFieldJoint {
+                entry,
+                field: key,
+                joint: offered.iter().find(|joint| joint.kind == kind).cloned(),
+            },
+            // Its own control again, with all it kept: this takes the variable away too.
+            Self::Own(control) => DefinitionEdit::SetFieldControl {
+                entry,
+                field: key,
+                control,
+            },
+            Self::Variable => DefinitionEdit::SetFieldVariable {
+                entry,
+                field: key,
+                variable,
+            },
+        }
+    }
+}
+
+/// The list a new parameter's control is chosen from, under a button `width` wide: the Control menu of its
+/// one number, without Variable, since a parameter keeps an argument that has a control. No row says what it
+/// adds: nothing has been sent yet that could grow.
+pub(super) fn new_parameter<'a>(
+    device: DeviceId,
+    width: f32,
+) -> ArrowMenu<'a, Pick<ControlChoice>, Message> {
+    let number = FieldDef::new(FieldKey("f1".into()), FieldType::Float, true);
+    let rows = control_rows(&[number], 0, true).into_iter();
+    let rows = rows.filter(|(Pick(choice, _), _)| *choice != ControlChoice::Variable);
+    let rows = rows.map(|(choice, extra)| {
+        (
+            choice,
+            Extra {
+                note: None,
+                ..extra
+            },
+        )
+    });
+    ArrowMenu {
+        rows: rows.collect(),
+        width,
+        on_choose: Box::new(move |Pick(choice, _)| msg(Action::AddWith(device, choice))),
+    }
+}
+
+/// The edit that gives `choice` to the one argument of the new parameter `entry`; None where it has it.
+pub(super) fn first_control(
+    app: &App,
+    device: DeviceId,
+    entry: &EntryKey,
+    field: &FieldDef,
+    choice: ControlChoice,
+) -> Option<DefinitionEdit> {
+    let has = choice == ControlChoice::Own(field.control);
+    (!has).then(|| choice.edit(entry, field, &[], variable_for(app, device, field)))
 }
 
 /// The Lane menu's items, the same for every control that has the setting (decided 2026-12-28).
@@ -976,8 +1055,6 @@ impl<'a> Editor<'a> {
             rows = vec![(Pick(current, kind.name().into()), Extra::default())];
         }
         let offered = joint_choices(fields, self.index);
-        let number = matches!(field.value_type, FieldType::Float | FieldType::Int);
-        let stored = field.joint.as_ref().map(|joint| joint.kind);
         let control = self.picker_if(
             own,
             control_width,
@@ -990,34 +1067,7 @@ impl<'a> Editor<'a> {
             },
             rows.into_iter().unzip(),
             current,
-            move |choice| match choice {
-                // A new one over numbers brings what it lacks; the one it has changes in place.
-                ControlChoice::Joint(kind)
-                    if number && !stored.is_some_and(|stored| stored.holds_as(kind)) =>
-                {
-                    DefinitionEdit::MakeFieldJoint {
-                        entry: entry.clone(),
-                        field: key.clone(),
-                        kind,
-                    }
-                }
-                ControlChoice::Joint(kind) => DefinitionEdit::SetFieldJoint {
-                    entry: entry.clone(),
-                    field: key.clone(),
-                    joint: offered.iter().find(|joint| joint.kind == kind).cloned(),
-                },
-                // Its own control again, with all it kept: this takes the variable away too.
-                ControlChoice::Own(control) => DefinitionEdit::SetFieldControl {
-                    entry: entry.clone(),
-                    field: key.clone(),
-                    control,
-                },
-                ControlChoice::Variable => DefinitionEdit::SetFieldVariable {
-                    entry: entry.clone(),
-                    field: key.clone(),
-                    variable: variable.clone(),
-                },
-            },
+            move |choice| choice.edit(&entry, field, &offered, variable.clone()),
         );
         // Its place stands where a label would: the field under it is its name.
         let name = self.input(

@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Project;
 
+mod header;
 mod v24;
 mod v25;
 mod v26;
@@ -180,14 +181,25 @@ pub fn load(path: impl AsRef<Path>) -> Result<Project, FileError> {
 
 /// `load`, for the text of a file already read.
 pub fn parse(source: &str) -> Result<Project, FileError> {
-    #[derive(Deserialize)]
-    struct Header {
-        version: u32,
+    let options = options();
+    if let Some(version) = header::version(source, &options)
+        && let Ok(project) = parse_after(version, source, &options)
+    {
+        return Ok(project);
     }
-    let options =
-        ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
-    let header: Header = options.from_str(source).map_err(FileError::Ron)?;
-    let mut project = read(header.version, source, &options)?;
+    // The file has a fault, or its version couldn't be read by itself: the reading of the whole
+    // file says which error it is.
+    let version = header::whole(source, &options).map_err(FileError::Ron)?;
+    parse_after(version, source, &options)
+}
+
+fn options() -> ron::Options {
+    ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME)
+}
+
+/// `parse`, once the file's `version` is known.
+fn parse_after(version: u32, source: &str, options: &ron::Options) -> Result<Project, FileError> {
+    let mut project = read(version, source, options)?;
     project.renumber_colliding_outputs();
     project.normalise_main();
     project.fill_unset_colours();

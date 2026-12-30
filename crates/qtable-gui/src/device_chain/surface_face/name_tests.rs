@@ -1,11 +1,11 @@
 //! An entry's name stands on its pad or key, or on a line above its control, with no strip (decided
 //! 2026-12-23). Open, the name selects, drags and renames while the control below stays live; closed,
 //! nothing selects and everything plays. The line at the foot follows the pointer over the modules.
-use super::super::super::hover;
-use super::super::super::message::Touched;
 use super::reorder_drag::{drag, input, moved};
 use super::*;
 use crate::device_chain::Renaming;
+use crate::device_chain::foot_line::Touched;
+use crate::device_chain::hover;
 use crate::style::detail;
 
 /// The controls that stand under a name, and the key that has it on itself.
@@ -205,7 +205,7 @@ fn two_modules(expanded: bool) -> (App, DeviceId, [Touched; 2], [Rectangle; 2]) 
         keys.push(Touched::Entry(selected(&app, id).unwrap()));
     }
     if !expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     let at = [0, 1].map(|index| {
         let draft = DraftKey::Surface(id, SurfaceField::Face(true, index, 0));
@@ -278,7 +278,7 @@ fn a_still_pointer_publishes_nothing_and_nor_does_one_moving_within_a_module() {
         let hover = |message: &Message| {
             matches!(
                 message,
-                Message::Device(crate::device_chain::Action::Surface(Action::Hover(..)))
+                Message::Device(crate::device_chain::Action::Hover(..))
             )
         };
         messages.iter().filter(|message| hover(message)).count()
@@ -332,7 +332,7 @@ fn open_the_pointer_changes_nothing_and_opening_forgets_where_it_was() {
     let mut interaction = Interaction::new();
     input(&mut interaction, &mut app, id, moved(point), point);
     assert_eq!(app.device_chain.hovered, Some((id, first)));
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     crate::device_chain::reconcile(&mut app);
     assert_eq!(app.device_chain.hovered, None);
 }

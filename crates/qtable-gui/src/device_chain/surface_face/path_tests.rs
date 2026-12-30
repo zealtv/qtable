@@ -256,7 +256,7 @@ fn moving_a_path_control_selects_its_variable_in_place_of_the_entry() {
     assert_eq!(selected_variable(&app, id), Some(VariableKey("box".into())));
     // Collapsed, the control selects nothing, as an argument's doesn't.
     clear_entry(&mut app, id);
-    act(&mut app, Action::Fold(id));
+    crate::device_chain::press_fold(&mut app, id);
     act(
         &mut app,
         Action::Value(variable_field(id, "box"), 1.0, true),
@@ -323,7 +323,7 @@ fn plus_var_flashes_its_braces_in_the_path_and_says_where_they_are() {
     use std::time::Duration;
     let (mut app, id) = app();
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     run_edit(
         &mut app,
@@ -391,7 +391,7 @@ fn a_control_that_adds_values_says_so_flashes_them_and_one_undo_takes_them() {
     use qtable_engine::model::{ColourControl, ColourSize, JointKind};
     let (mut app, id) = app();
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     act(&mut app, Action::Add(id, true));
     let before = app.project().clone();
@@ -437,7 +437,7 @@ fn the_boxes_of_new_values_flash_and_no_other() {
     use std::time::Duration;
     let (mut app, id) = app();
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     act(&mut app, Action::Add(id, true));
     let flash = iced::Color::from_rgb8(255, 0, 255);
@@ -467,7 +467,7 @@ fn remove_from_path_takes_the_braces_and_keeps_the_variable_in_one_undo_step() {
     use crate::device_chain::typing_tests::Window;
     let (mut app, id) = app();
     if !app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     let before = target_path(&app, id);
     act(&mut app, Action::AddVariable(id));

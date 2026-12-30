@@ -1,0 +1,423 @@
+#![enable(implicit_some)]
+(
+    version: 32,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 1,
+        outputs: [
+            (
+                id: (2),
+                kind: Output,
+                name: "Resolume",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 7000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Composition",
+                route: Outputs([
+                    (2),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Composition",
+                        kind: Surface((
+                            definition: (1),
+                            path: "/composition/columns/{column}",
+                            send_at_play: false,
+                            variables: [
+                                (
+                                    key: ("column"),
+                                    name: "column",
+                                    values: [
+                                        Range(1, 999),
+                                    ],
+                                    value: Int(1),
+                                ),
+                                (
+                                    key: ("press"),
+                                    name: "press",
+                                    values: [
+                                        Range(1, 1),
+                                    ],
+                                    value: Int(1),
+                                ),
+                                (
+                                    key: ("unit"),
+                                    name: "unit",
+                                    values: [
+                                        Name("a"),
+                                    ],
+                                    value: String("a"),
+                                ),
+                            ],
+                            values: {
+                                ("crossfader"): {
+                                    ("phase"): 0.5,
+                                },
+                                ("disconnect-all"): {
+                                    ("press"): 1.0,
+                                },
+                                ("launch-column"): {
+                                    ("press"): 1.0,
+                                },
+                                ("master"): {
+                                    ("level"): 1.0,
+                                },
+                                ("next-column"): {
+                                    ("press"): 1.0,
+                                },
+                                ("opacity"): {
+                                    ("opacity"): 1.0,
+                                },
+                                ("previous-column"): {
+                                    ("press"): 1.0,
+                                },
+                                ("resync"): {
+                                    ("press"): 1.0,
+                                },
+                                ("speed"): {
+                                    ("speed"): 1.0,
+                                    ("unit"): 0.0,
+                                },
+                                ("tap-tempo"): {
+                                    ("press"): 1.0,
+                                },
+                                ("tempo"): {
+                                    ("bpm"): 120.0,
+                                    ("unit"): 0.0,
+                                },
+                                ("volume"): {
+                                    ("db"): 0.0,
+                                    ("unit"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [],
+            ),
+        ],
+        scenes: [],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Resolume Composition",
+                description: "Resolume\'s composition: its columns, tempo, master, speed, volume and crossfader. The variable column picks the column that Launch Column launches, counted from 1. Send at Play is off: pressing Play here sends nothing, and each value goes out when you move its control. Addresses as Resolume\'s list of OSC addresses gave them on 2026-12-30. Checked in Resolume Avenue 7.29.0 on 2026-12-30.",
+                events: [
+                    (
+                        key: ("launch-column"),
+                        name: "Launch Column",
+                        path: Relative("/connect"),
+                        description: "Launch the column that the variable column names.",
+                        fields: [
+                            (
+                                key: ("press"),
+                                name: "Press",
+                                description: "1 presses the button. Resolume needs no 0 after it.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(1),
+                                variable: "press",
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("next-column"),
+                        name: "Next Column",
+                        path: Absolute("/composition/connectnextcolumn"),
+                        description: "Launch the column after the one that plays.",
+                        fields: [
+                            (
+                                key: ("press"),
+                                name: "Press",
+                                description: "1 presses the button. Resolume needs no 0 after it.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(1),
+                                variable: "press",
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("previous-column"),
+                        name: "Previous Column",
+                        path: Absolute("/composition/connectprevcolumn"),
+                        description: "Launch the column before the one that plays.",
+                        fields: [
+                            (
+                                key: ("press"),
+                                name: "Press",
+                                description: "1 presses the button. Resolume needs no 0 after it.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(1),
+                                variable: "press",
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("disconnect-all"),
+                        name: "Disconnect All",
+                        path: Absolute("/composition/disconnectall"),
+                        description: "Stop every clip in the composition.",
+                        fields: [
+                            (
+                                key: ("press"),
+                                name: "Press",
+                                description: "1 presses the button. Resolume needs no 0 after it.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(1),
+                                variable: "press",
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("tap-tempo"),
+                        name: "Tap Tempo",
+                        path: Absolute("/composition/tempocontroller/tempotap"),
+                        description: "One tap of Resolume\'s Tap button.",
+                        fields: [
+                            (
+                                key: ("press"),
+                                name: "Press",
+                                description: "1 presses the button. Resolume needs no 0 after it.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(1),
+                                variable: "press",
+                            ),
+                        ],
+                    ),
+                    (
+                        key: ("resync"),
+                        name: "Resync",
+                        path: Absolute("/composition/tempocontroller/resync"),
+                        description: "Start Resolume\'s beat again from here.",
+                        fields: [
+                            (
+                                key: ("press"),
+                                name: "Press",
+                                description: "1 presses the button. Resolume needs no 0 after it.",
+                                value_type: Int,
+                                control: NumberBox,
+                                range: (0.0, 1.0),
+                                default: Int(1),
+                                variable: "press",
+                            ),
+                        ],
+                    ),
+                ],
+                parameters: [
+                    (
+                        key: ("tempo"),
+                        name: "Tempo",
+                        path: Absolute("/composition/tempocontroller/tempo"),
+                        description: "Resolume\'s tempo, in beats a minute.",
+                        fields: [
+                            (
+                                key: ("unit"),
+                                name: "Unit",
+                                description: "The letter a: Resolume then takes the number in the control\'s own unit.",
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "a",
+                                        value: String("a"),
+                                    ),
+                                ],
+                                default: String("a"),
+                                variable: "unit",
+                            ),
+                            (
+                                key: ("bpm"),
+                                value_type: Float,
+                                control: NumberBox,
+                                range: (20.0, 500.0),
+                                default: Float(120.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("master"),
+                        name: "Master",
+                        path: Absolute("/composition/master"),
+                        description: "The composition\'s master fader.",
+                        fields: [
+                            (
+                                key: ("level"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(1.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("opacity"),
+                        name: "Opacity",
+                        path: Absolute("/composition/video/opacity"),
+                        description: "The opacity of the composition\'s video.",
+                        fields: [
+                            (
+                                key: ("opacity"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(1.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("volume"),
+                        name: "Volume",
+                        path: Absolute("/composition/audio/volume"),
+                        description: "In dB: 0 is full, and -96 can\'t be heard. Resolume itself goes down to -192.",
+                        fields: [
+                            (
+                                key: ("unit"),
+                                name: "Unit",
+                                description: "The letter a: Resolume then takes the number in the control\'s own unit.",
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "a",
+                                        value: String("a"),
+                                    ),
+                                ],
+                                default: String("a"),
+                                variable: "unit",
+                            ),
+                            (
+                                key: ("db"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (-96.0, 0.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("speed"),
+                        name: "Speed",
+                        path: Absolute("/composition/speed"),
+                        description: "1 is normal speed, 0 stands still, 10 is the most.",
+                        fields: [
+                            (
+                                key: ("unit"),
+                                name: "Unit",
+                                description: "The letter a: Resolume then takes the number in the control\'s own unit.",
+                                value_type: String,
+                                control: Enum,
+                                options: [
+                                    (
+                                        label: "a",
+                                        value: String("a"),
+                                    ),
+                                ],
+                                default: String("a"),
+                                variable: "unit",
+                            ),
+                            (
+                                key: ("speed"),
+                                value_type: Float,
+                                control: Dial,
+                                range: (0.0, 10.0),
+                                default: Float(1.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("crossfader"),
+                        name: "Crossfader",
+                        path: Absolute("/composition/crossfader/phase"),
+                        description: "0 is one side, 0.5 the middle and 1 the other side.",
+                        fields: [
+                            (
+                                key: ("phase"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

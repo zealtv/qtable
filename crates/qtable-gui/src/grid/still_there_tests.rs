@@ -211,9 +211,9 @@ fn a_double_click_does_nothing_to_a_control_that_its_first_press_brought_under_t
     for (what, height, taller, slot, across) in [
         ("the stop square", 800.0, 0.0, 13, 10.0),
         ("the strip's route", 800.0, 0.0, 15, 60.0),
-        ("the strip's activator", 1000.0, 200.0, 14, 10.0),
-        ("the strip's solo", 1000.0, 200.0, 14, 60.0),
-        ("the divider", 1000.0, 220.0, 15, 60.0),
+        ("the strip's activator", 1000.0, 191.2, 14, 10.0),
+        ("the strip's solo", 1000.0, 191.2, 14, 60.0),
+        ("the divider", 1000.0, 211.2, 15, 60.0),
     ] {
         for paused in [false, true] {
             let (mut window, clip) = last_rows(height, taller, slot, across);

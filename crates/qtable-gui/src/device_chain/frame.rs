@@ -135,9 +135,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
                     text_color: ink,
                     ..Default::default()
                 })
-                .on_press(Message::Device(Action::Surface(
-                    super::surface_face::Action::Fold(id)
-                )))
+                .on_press(Message::Device(Action::Fold(id)))
                 .info(Id::SurfaceFold, Message::Info),
             )
         ]
@@ -268,12 +266,7 @@ mod tests {
                 crate::edit_actions::run_edit(&mut app, Command::Edit(add));
             }
         }
-        let _ = crate::update::update(
-            &mut app,
-            Message::Device(Action::Surface(super::super::surface_face::Action::Fold(
-                id,
-            ))),
-        );
+        let _ = crate::update::update(&mut app, Message::Device(Action::Fold(id)));
         app.selection.devices.clear();
         let theme = app.theme;
         assert_eq!(

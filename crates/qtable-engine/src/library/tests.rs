@@ -431,34 +431,116 @@ arm /live/track/set/arm track:Int on:Int
     ),
 ];
 
+/// What each Resolume preset sends, as `ABLETONOSC` has it. An address that starts with a word goes under the
+/// preset's Target Path, given first. `press` and `unit` are variables of one value: 1, and the letter `a`.
+const RESOLUME: &[(&str, &str, &str)] = &[
+    (
+        "Clip",
+        "/composition/layers/{layer}/clips/{clip}",
+        "\
+launch connect press:Int
+select select press:Int
+opacity video/opacity opacity:Float
+position transport/position position:Float
+speed transport/position/behaviour/speed unit:String speed:Float
+position-x video/effects/transform/positionx unit:String pixels:Float
+position-y video/effects/transform/positiony unit:String pixels:Float
+scale video/effects/transform/scale unit:String percent:Float
+rotation video/effects/transform/rotationz unit:String degrees:Float
+",
+    ),
+    (
+        "Composition",
+        "/composition/columns/{column}",
+        "\
+launch-column connect press:Int
+next-column /composition/connectnextcolumn press:Int
+previous-column /composition/connectprevcolumn press:Int
+disconnect-all /composition/disconnectall press:Int
+tap-tempo /composition/tempocontroller/tempotap press:Int
+resync /composition/tempocontroller/resync press:Int
+tempo /composition/tempocontroller/tempo unit:String bpm:Float
+master /composition/master level:Float
+opacity /composition/video/opacity opacity:Float
+volume /composition/audio/volume unit:String db:Float
+speed /composition/speed unit:String speed:Float
+crossfader /composition/crossfader/phase phase:Float
+",
+    ),
+    (
+        "Layer",
+        "/composition/layers/{layer}",
+        "\
+next-clip connectnextclip press:Int
+previous-clip connectprevclip press:Int
+clear clear press:Int
+select select press:Int
+master master level:Float
+opacity video/opacity opacity:Float
+volume audio/volume unit:String db:Float
+speed speed unit:String speed:Float
+transition transition/duration duration:Float
+bypass bypassed on:Int
+solo solo on:Int
+",
+    ),
+];
+
+/// A shipped preset, and `key address arguments` for each entry, an argument as its key and type.
+fn sent_by(folder: &str, name: &str) -> (Preset, String) {
+    let place = format!("Control Surface/{folder}/{name}");
+    let shipped = SHIPPED.iter().find(|preset| preset.path == place).unwrap();
+    let preset = preset_in(&file::parse(shipped.text).unwrap()).unwrap();
+    let surface = preset.device.surface_view(&preset.definitions).unwrap();
+    let events = (surface.events().iter()).map(|e| (&e.key, &e.path, &e.fields));
+    let parameters = (surface.parameters().iter()).map(|p| (&p.key, &p.path, &p.fields));
+    let mut sends = String::new();
+    for (key, path, fields) in events.chain(parameters) {
+        let address = match path {
+            crate::model::OscAddress::Absolute(address) => address,
+            crate::model::OscAddress::Relative(address) => address.trim_start_matches('/'),
+        };
+        sends += &format!("{} {address}", key.0);
+        for field in fields {
+            sends += &format!(" {}:{:?}", field.key.0, field.value_type);
+        }
+        sends.push('\n');
+    }
+    (preset, sends)
+}
+
+/// Where a shipped preset sends, and what its definition says it was made from.
+fn goes_to(preset: &Preset) -> (&str, u16, &str) {
+    let to = &preset.outputs[0].output.destination;
+    let surface = preset.device.surface_view(&preset.definitions).unwrap();
+    (&to.host, to.port, &surface.definition.description)
+}
+
 #[test]
 fn the_abletonosc_presets_keep_their_keys_and_send_whole_addresses() {
     for (name, wanted) in ABLETONOSC {
-        let place = format!("Control Surface/AbletonOSC/{name}");
-        let shipped = SHIPPED.iter().find(|preset| preset.path == place).unwrap();
-        let preset = preset_in(&file::parse(shipped.text).unwrap()).unwrap();
-        let surface = preset.device.surface_view(&preset.definitions).unwrap();
-        let events = (surface.events().iter()).map(|e| (&e.key, &e.path, &e.fields));
-        let parameters = (surface.parameters().iter()).map(|p| (&p.key, &p.path, &p.fields));
-        let mut sends = String::new();
-        for (key, path, fields) in events.chain(parameters) {
-            // Whole, so that no Path of a track or an Output can come before `/live`.
-            let crate::model::OscAddress::Absolute(address) = path else {
-                panic!("{name} {key:?}: {path:?}");
-            };
-            sends += &format!("{} {address}", key.0);
-            for field in fields {
-                sends += &format!(" {}:{:?}", field.key.0, field.value_type);
-            }
-            sends.push('\n');
-        }
+        let (preset, sends) = sent_by("AbletonOSC", name);
+        // Whole, so that no Path of a track or an Output can come before `/live`.
         assert_eq!(sends, *wanted, "{name}");
-        let to = &preset.outputs[0].output.destination;
-        assert_eq!((to.host.as_str(), to.port), ("127.0.0.1", 11000), "{name}");
-        let about = &surface.definition.description;
+        let (host, port, about) = goes_to(&preset);
+        assert_eq!((host, port), ("127.0.0.1", 11000), "{name}");
         assert!(
             about.contains("AbletonOSC"),
             "says what it was made from: {about}"
         );
+    }
+}
+
+#[test]
+fn the_resolume_presets_keep_their_keys_and_go_where_their_variables_point() {
+    for (name, target, wanted) in RESOLUME {
+        let (preset, sends) = sent_by("Resolume", name);
+        assert_eq!(sends, *wanted, "{name}");
+        let surface = preset.device.surface_view(&preset.definitions).unwrap();
+        assert_eq!(surface.instance.path.as_str(), *target, "{name}");
+        assert!(!surface.instance.send_at_play, "{name}");
+        let (host, port, about) = goes_to(&preset);
+        assert_eq!((host, port), ("127.0.0.1", 7000), "{name}");
+        assert!(about.contains("Resolume"), "{about}");
     }
 }

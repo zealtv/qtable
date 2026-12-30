@@ -29,21 +29,38 @@ type LineKeysOf<'e, M> = Box<OfText<'e, LineKeys<M>>>;
 
 /// The room an arrow takes at the end of a path field: its centre as far from the frame as a chooser's.
 const PATH_ARROW: f32 = 2.0 * super::arrow::CENTRE_INSET;
+/// How much wider a split button is than its word alone: the arrow, the line before it and the frame.
+pub(crate) const SPLIT_ARROW: f32 = PATH_ARROW + 2.0;
 
 /// What a path field may end in.
 enum PathEnd<'e, M> {
     /// The Absolute switch, and what it sends.
     Absolute(M),
-    Menu(PathMenu<'e, M>),
+    Menu(ArrowMenu<'e, String, M>),
 }
 
-/// The list a path field's arrow opens. Its rows may change by themselves while it is open.
-pub(crate) struct PathMenu<'e, M> {
-    /// Each path that may be chosen, and what its row has beside it.
-    pub rows: Vec<(String, super::picker::Extra)>,
-    /// The field's width: the list stands under all of it.
+/// The list that an arrow at the end of a control opens: a path field's, whose rows may change by
+/// themselves while it is open, or a split button's.
+pub(crate) struct ArrowMenu<'e, T, M> {
+    /// What may be chosen, and what its row has beside it.
+    pub rows: Vec<(T, super::picker::Extra)>,
+    /// The control's width: the list stands under all of it.
     pub width: f32,
-    pub on_choose: Box<dyn Fn(String) -> M + 'e>,
+    pub on_choose: Box<dyn Fn(T) -> M + 'e>,
+}
+
+/// How an arrow behaves at the end of its control.
+struct ArrowEnd {
+    enabled: bool,
+    /// Whose list it opens (`Picker::owner`).
+    owner: u64,
+    height: f32,
+    /// The rows change by themselves (`Picker::live`).
+    live: bool,
+    /// Down opens the list too.
+    down: bool,
+    /// The fill under the pointer, where the control around the arrow doesn't show it.
+    hovered: Color,
 }
 
 /// At each side of a figure drawn on a picture.
@@ -661,6 +678,17 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         control: Control<Button, Key>,
         on_press: M,
     ) -> Element<'e, M> {
+        let face = self.button_face(&control, on_press, 0.0);
+        self.finish(&control, face)
+    }
+
+    /// A button's face, with `end` px kept clear at its right.
+    fn button_face<'e, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: &Control<Button, Key>,
+        on_press: M,
+        end: f32,
+    ) -> button::Button<'e, M> {
         let looks = Looks::of(&control.kind, &self.theme, control.state);
         let (content, padding): (Element<'e, M>, [u16; 2]) = match &control.kind.face {
             // The label sits in the middle of the box, as Live's buttons set it, whatever the
@@ -737,6 +765,8 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
                 },
             ),
         };
+        let mut padding = iced::Padding::from(padding);
+        padding.right += end;
         let mut widget = button(content)
             .width(control.role.width())
             .height(control.role.height().unwrap_or(CONTROL_HEIGHT))
@@ -746,7 +776,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         if control.state.enabled {
             widget = widget.on_press(on_press);
         }
-        self.finish(&control, widget)
+        widget
     }
 
     /// One focus target for a musical time, using the numeric backend for drafts/IME.
@@ -1077,7 +1107,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         value: &str,
         on_input: impl Fn(String) -> M + 'e,
         on: (M, M),
-        menu: PathMenu<'e, M>,
+        menu: ArrowMenu<'e, String, M>,
     ) -> Element<'e, M> {
         self.path_ending(control, value, on_input, on, Some(PathEnd::Menu(menu)))
     }
@@ -1295,32 +1325,58 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         &self,
         control: &Control<PathField<S>, Key>,
         value: &str,
-        menu: PathMenu<'e, M>,
+        menu: ArrowMenu<'e, String, M>,
         looks: Looks,
         height: f32,
     ) -> Element<'e, M> {
-        let ink = looks.arrow_ink(control.state.enabled);
-        if !control.state.enabled {
-            let face = Space::new().width(PATH_ARROW).height(height);
+        let mut options = menu.rows.iter().map(|(option, _)| option);
+        let selected = options.find(|option| *option == value).cloned();
+        let end = ArrowEnd {
+            enabled: control.state.enabled,
+            owner: super::hash((control.id, &control.identity.drives, control.owner)),
+            height,
+            live: true,
+            down: false,
+            hovered: Color::TRANSPARENT,
+        };
+        self.end_arrow(menu, selected, looks, end)
+    }
+
+    /// The arrow a control ends in, and the list it opens under the whole control, whose frame is 1 px.
+    fn end_arrow<'e, T, M: ControlMessage<Key> + 'e>(
+        &self,
+        menu: ArrowMenu<'e, T, M>,
+        selected: Option<T>,
+        looks: Looks,
+        end: ArrowEnd,
+    ) -> Element<'e, M>
+    where
+        T: ToString + PartialEq + Clone + 'e,
+    {
+        let ink = looks.arrow_ink(end.enabled);
+        if !end.enabled {
+            let face = Space::new().width(PATH_ARROW).height(end.height);
             return super::arrow::over(face, PATH_ARROW, self.theme.pixels, ink);
         }
-        let PathMenu {
+        let ArrowMenu {
             rows,
             width,
             on_choose,
         } = menu;
         let (options, extras): (Vec<_>, Vec<_>) = rows.into_iter().unzip();
-        let selected = options.iter().find(|option| *option == value).cloned();
-        let owner = super::hash((control.id, &control.identity.drives, control.owner));
-        // The field shows what is chosen, and its frame is the field's.
-        let clear = move |_| pick_list::Style {
+        // The control shows what is chosen, if anything is, and its frame is the control's.
+        let clear = move |status| pick_list::Style {
             text_color: Color::TRANSPARENT,
             placeholder_color: Color::TRANSPARENT,
             handle_color: Color::TRANSPARENT,
-            background: Color::TRANSPARENT.into(),
+            background: match status {
+                pick_list::Status::Active => Color::TRANSPARENT,
+                pick_list::Status::Hovered | pick_list::Status::Opened { .. } => end.hovered,
+            }
+            .into(),
             border: Border::default(),
         };
-        let face = Picker::new(
+        let mut face = Picker::new(
             options,
             selected,
             on_choose,
@@ -1328,13 +1384,51 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
             clear,
             (looks.theme, looks.idle.accent),
         )
-        .line(height - 2.0)
+        .line(end.height - 2.0)
         .width(PATH_ARROW)
         .extras(extras)
-        .owner(owner)
-        .live()
+        .owner(end.owner)
+        .down(end.down)
         .left(width - PATH_ARROW - 1.0);
+        if end.live {
+            face = face.live();
+        }
         super::arrow::over(face, PATH_ARROW, self.theme.pixels, ink)
+    }
+
+    /// A button that does the usual thing at once, and ends in an arrow that lists the others (decided
+    /// 2026-12-30). It is `menu.width` wide, the arrow included (`SPLIT_ARROW`). One stop by keyboard:
+    /// while it is selected Return presses it and Down opens the list.
+    pub(crate) fn split_button<'e, T, M: ControlMessage<Key> + 'e>(
+        &self,
+        control: Control<Button, Key>,
+        on_press: M,
+        menu: ArrowMenu<'e, T, M>,
+    ) -> Element<'e, M>
+    where
+        T: ToString + PartialEq + Clone + 'e,
+    {
+        let looks = Looks::of(&control.kind, &self.theme, control.state);
+        let height = control.role.height().unwrap_or(CONTROL_HEIGHT);
+        let width = menu.width;
+        let end = ArrowEnd {
+            enabled: control.state.enabled,
+            owner: super::hash((control.id, &control.identity.drives, control.owner)),
+            height: height - 2.0,
+            live: false,
+            down: self.focus.has(control.id) && !self.keyboard_elsewhere,
+            hovered: looks.hovered.fill,
+        };
+        let line = container(self.rule(super::rule::Axis::Vertical, super::rule::Level::Light))
+            .height(height - 2.0);
+        let arrow = iced::widget::row![line, self.end_arrow(menu, None, looks, end)];
+        let arrow = container(arrow).padding(1).align_right(Length::Fill);
+        let word = self.button_face(&control, on_press.clone(), SPLIT_ARROW);
+        let split = iced::widget::stack![word.width(Length::Fill), arrow]
+            .width(width)
+            .height(height);
+        let split = self.help(split, control.identity.clone());
+        self.wrap_enter(control.id, control.state, split, on_press)
     }
 
     /// A path read-out: a composed message as flat text in the path inks, inset as a path

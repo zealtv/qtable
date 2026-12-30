@@ -7,8 +7,8 @@
 //! before the key goes to the widgets, once. A slider or dial has no box to give it to, so a digit
 //! nothing took opens one over it (`on_number`); its canvas takes the arrows itself (decided
 //! 2026-12-23, after Live).
-//! A selected pad or button takes Return, but not while a field has the keyboard, whatever gave it to the
-//! field: the gate tells the controls so before the key goes to them.
+//! A selected pad or button takes Return, and a split button Down, but not while a field has the keyboard,
+//! whatever gave it to the field: the gate tells the controls so before the key goes to them.
 //! A press outside the field that has the keyboard takes it away, and one that leaves the selected
 //! box and selects nothing else ends its selection, so a box that looks selected takes the keys.
 //! The field itself may never hear of that press: a `Stack` hands on nothing once something has
@@ -18,7 +18,7 @@
 //! widget hear of the second press of a double click whose first one shrank the `shrinking` area away from
 //! under the pointer (`Pointer::fell_through`).
 use super::map_layer::Shown;
-use crate::control_focus::ReturnIsTyped;
+use crate::control_focus::KeyIsTyped;
 use iced::advanced::widget::{Operation, Tree, operation::Focusable};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
 use iced::keyboard::{Event as KeyEvent, Key, Modifiers};
@@ -121,18 +121,18 @@ impl Operation for FieldFocus {
     }
 }
 
-/// Tells the controls Return presses whose the next one is.
-struct TellReturn {
+/// Tells the controls that take Return or Down whose the next one is.
+struct TellKey {
     typed: bool,
 }
-impl Operation for TellReturn {
+impl Operation for TellKey {
     fn custom(
         &mut self,
         _: Option<&iced::advanced::widget::Id>,
         _: Rectangle,
         state: &mut dyn std::any::Any,
     ) {
-        if let Some(told) = state.downcast_mut::<ReturnIsTyped>() {
+        if let Some(told) = state.downcast_mut::<KeyIsTyped>() {
             told.0 = self.typed;
         }
     }
@@ -421,17 +421,18 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
             }
             !focus.0
         });
-        let is_return = matches!(
+        use iced::keyboard::key::Named::{ArrowDown, Enter};
+        let is_told = matches!(
             event,
             Event::Keyboard(KeyEvent::KeyPressed {
-                key: Key::Named(iced::keyboard::key::Named::Enter),
+                key: Key::Named(Enter | ArrowDown),
                 ..
             })
         );
-        if is_return {
+        if is_told {
             let mut focus = FieldFocus::default();
             operate(tree, &mut focus);
-            operate(tree, &mut TellReturn { typed: focus.0 });
+            operate(tree, &mut TellKey { typed: focus.0 });
         }
         let mut look = SelectedBox::default();
         if let Some(key) = key {

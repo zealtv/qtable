@@ -92,7 +92,7 @@ pub fn view<'a>(
     let label_width = super::label_width::current(project, state.editor.label_drag);
     let context = super::event_timeline::Context {
         events_only: choice.tab == EditorTab::Events,
-        content: state.editor.content.clone(),
+        content: state.editor.shown_content(),
         lane_range: super::event_editor::lanes::range(
             &state.editor,
             key,
@@ -307,18 +307,15 @@ pub fn view<'a>(
     layout
 }
 
-/// What an empty Events or Overview says: why it is empty and how to fill it, in one sentence.
-/// Event rows come from the track's Surface devices and message lanes from the Message field
-/// below, so the ways in are typing a message, the device, or for Overview also an envelope drawn
-/// on the Envelopes tab.
+/// What an empty Events or Overview says. Events adds how to fill it: its rows come from the track's
+/// Surface devices and its message lanes from the Message field below. Overview only says that it is
+/// empty.
 pub(super) fn empty_hint(tab: EditorTab) -> &'static str {
     match tab {
         EditorTab::Events => {
             "No events yet. Type a message below, or add an event to a Control Surface on this track."
         }
-        _ => {
-            "No events or envelopes yet. Type a message below, add events to a Control Surface, or draw an envelope on the Envelopes tab."
-        }
+        _ => "No events or envelopes yet.",
     }
 }
 
@@ -352,4 +349,17 @@ pub(super) fn shown_lanes(
         model
     };
     (cached_clip, model)
+}
+
+#[cfg(test)]
+mod empty_hint_tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_overview_says_only_that_it_is_empty() {
+        assert_eq!(
+            empty_hint(EditorTab::Overview),
+            "No events or envelopes yet."
+        );
+    }
 }

@@ -533,3 +533,15 @@ fn an_expression_says_what_it_reads_once_each_and_what_it_can_give() {
         assert_eq!(argument(text).only_reads(), alone, "{text}");
     }
 }
+
+/// The example in `docs/expressions.md`.
+#[test]
+fn a_number_in_a_set_loses_its_leading_zeros_unless_quoted() {
+    for (text, sends) in [("pick(007)", i(7)), ("pick(\"007\")", s("007"))] {
+        assert_eq!(
+            sent_at(&argument(text), &Draw::default(), &[]),
+            Some(sends),
+            "{text}"
+        );
+    }
+}

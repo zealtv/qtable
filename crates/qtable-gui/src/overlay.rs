@@ -164,6 +164,7 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
                     .track(sel.track)
                     .is_some_and(|track| sel.slot < track.slots.len())
             }),
+            MenuTarget::GroupSlot => app.selection.group_slots(project).is_some(),
             MenuTarget::Argument { subject, revision } => {
                 *revision == app.engine.project_revision()
                     && crate::parameter_gesture::subject_field(app, subject).is_some()

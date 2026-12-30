@@ -1,10 +1,11 @@
 //! The line at the foot of the closed face: what a touch is, and that the line reads the message as
 //! it goes out (decided 2026-12-23).
 use super::super::capture::shipped_preset;
-use super::message::{Touched, line};
+use super::message::line;
 use super::*;
 use crate::control::path_readout::{Note, Sends};
 use crate::control_focus::View;
+use crate::device_chain::foot_line::Touched;
 use crate::drafts::ControlId;
 use crate::inspector::message_line;
 use crate::messages::Message;
@@ -53,6 +54,11 @@ pub(super) fn expand(app: &mut App, device: DeviceId, expanded: bool) {
 
 fn act(app: &mut App, action: Action) {
     let message = crate::device_chain::Action::Surface(action);
+    let _ = crate::update::update(app, Message::Device(message));
+}
+
+fn hover(app: &mut App, id: DeviceId, what: Touched, on: bool) {
+    let message = crate::device_chain::Action::Hover(id, what, on);
     let _ = crate::update::update(app, Message::Device(message));
 }
 
@@ -294,7 +300,7 @@ fn no_part_of_the_line_moves_while_a_clip_plays_its_values() {
     let volume = Touched::Entry(EntryKey("volume".into()));
     let variable = surface(&app, id).unwrap().1.variables()[0].key.clone();
     for (touched, boxes) in [(volume, 2), (Touched::Variable(variable), 1)] {
-        super::message::touch(&mut app, id, touched);
+        crate::device_chain::foot_line::touch(&mut app, id, touched);
         let mut read = Vec::new();
         for width in (0..800).step_by(3).map(|w| w as f32) {
             let mut first = None;
@@ -627,7 +633,7 @@ fn moving_pictures() {
     let folder = std::path::Path::new(&folder);
     let (mut app, id, frames) = moving();
     let volume = EntryKey("volume".into());
-    super::message::touch(&mut app, id, Touched::Entry(volume.clone()));
+    crate::device_chain::foot_line::touch(&mut app, id, Touched::Entry(volume.clone()));
     for (open, face) in [(false, "closed"), (true, "open")] {
         expand(&mut app, id, open);
         act(&mut app, Action::Select(id, volume.clone()));
@@ -662,9 +668,9 @@ fn face_pictures() {
     picture(&app, id, folder, "track-volume");
     // Volume was touched last; the pointer rests on Mute.
     let mute = Touched::Entry(EntryKey("mute".into()));
-    act(&mut app, Action::Hover(id, mute.clone(), true));
+    hover(&mut app, id, mute.clone(), true);
     picture(&app, id, folder, "track-hover");
-    act(&mut app, Action::Hover(id, mute, false));
+    hover(&mut app, id, mute, false);
     act(&mut app, Action::Fire(id, EntryKey("stop-clips".into())));
     picture(&app, id, folder, "track-stop-clips");
     let track = track_variable(&app, id);

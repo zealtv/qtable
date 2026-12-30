@@ -290,6 +290,12 @@ impl Definitions {
         self.1 = id.0;
         id
     }
+    /// Take the next id after those `other` has given out too: an earlier edition of this registry,
+    /// put back by an undo, must not give them to other definitions. A copied clip keeps the id of
+    /// the definition it played (`edit::Carried`) while an undo takes the definition away.
+    pub(crate) fn skip_issued(&mut self, other: &Definitions) {
+        self.1 = self.1.max(other.next_id().0 - 1);
+    }
     /// Definitions kept under the ids they carry, as a frozen reader hands over a set's, and for
     /// tests that build Surfaces numbered by their devices; validation checks their order.
     pub(crate) fn kept(list: impl IntoIterator<Item = DefinitionData>) -> Self {

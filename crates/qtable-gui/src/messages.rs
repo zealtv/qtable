@@ -17,6 +17,8 @@ pub(crate) enum Message {
     /// The left column's own controls: its view tabs.
     Sidebar(crate::sidebar::Action),
     CheckFieldFocus,
+    /// Whether the name open on the grid has the keyboard, in the project of this generation.
+    NameFocusChecked(u64, bool),
     /// A pointer button went down or a finger touched. Heard only by the undo gesture
     /// bookkeeping, which skips key-release boundaries while the pointer is down.
     PointerPressed,
@@ -151,6 +153,15 @@ pub(crate) enum EditMessage {
     RecolourSelected(Colour),
 }
 
+impl EditMessage {
+    /// Whether it is made on the grid, which then has the keys: by a key, a row of a menu there, or typing in
+    /// a name or a Path. Only a press on the dim part of a device's field is made in the Detail View.
+    pub(crate) fn on_grid(&self) -> bool {
+        use crate::drafts::DraftKey;
+        !matches!(self, Self::FocusField(key) if !matches!(key, DraftKey::Track(..)))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) enum FileMessage {
     New,
@@ -193,6 +204,25 @@ pub(crate) enum OutputMessage {
     ToggleBudget(TrackId),
     ToggleRefresh(TrackId),
     ToggleBundle(TrackId),
+}
+
+impl OutputMessage {
+    /// Whether it is made on the grid, which then has the keys, as `EditMessage::on_grid`: the columns, and
+    /// the Output and delay on their strips. The rest are an Output's settings in the Detail View.
+    pub(crate) fn on_grid(&self) -> bool {
+        matches!(
+            self,
+            Self::ChooseRoute(..)
+                | Self::OpenRouteDropdown(_)
+                | Self::AddOutput
+                | Self::TrackDelayChanged(..)
+                | Self::TrackDelaySubmitted(..)
+                | Self::OutputLatencyChanged(..)
+                | Self::OutputLatencySubmitted(..)
+                | Self::Ungroup(_)
+                | Self::CreateGroupAroundSelected
+        )
+    }
 }
 
 impl crate::control::widgets::ControlMessage<crate::drafts::DraftKey> for Message {

@@ -4,7 +4,7 @@ use super::pad_tests::{Rig, map_row, note, rig, words};
 use super::tests::{add_cue, send_midi};
 use super::*;
 use crate::control_focus::View;
-use crate::device_chain::surface_face::hover;
+use crate::device_chain::hover;
 use crate::drafts::ControlId;
 use crate::inspector::message_line;
 use iced::keyboard::{Key, key::Named};
@@ -315,7 +315,7 @@ fn a_device_whose_sends_go_nowhere_is_not_said_to_send() {
         rig.move_to(at);
         let app = &mut rig.window.app;
         let entry = Touched::Entry(EntryKey("opacity".into()));
-        message::touch(app, surface, entry);
+        crate::device_chain::foot_line::touch(app, surface, entry);
         let said = |app: &App| {
             let sends = message::line(app, surface).expect("the entry").1.sends;
             sends != crate::control::path_readout::Sends::Never
@@ -541,8 +541,8 @@ fn an_empty_device_opens_ready_for_its_first_row() {
             "Message"
         ]
     );
-    let fold = crate::device_chain::surface_face::Action::Fold(rig.id);
-    let task = crate::device_chain::surface_face::update(&mut rig.window.app, fold);
+    let fold = crate::device_chain::Action::Fold(rig.id);
+    let task = crate::device_chain::update(&mut rig.window.app, fold);
     rig.window.task(task);
     let shown = words(&rig.window.app, rig.id);
     assert_eq!(

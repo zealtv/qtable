@@ -85,6 +85,10 @@ fn clicks_and_focus_keys_move_the_active_region() {
     let _ = update(&mut app, Message::SetFocus(Focus::Browser));
     assert_eq!(app.focus, Focus::Browser);
     let _ = update(&mut app, Message::Edit(EditMessage::AddScene));
+    assert_eq!(app.focus, Focus::Grid);
+    let device = crate::drafts::DraftKey::Monitor(qtable_engine::model::DeviceId(1));
+    let field = Message::Edit(EditMessage::FocusField(device));
+    let _ = update(&mut app, field);
     assert_eq!(app.focus, Focus::Detail);
     let track = app.project().tracks[0].id;
     let _ = update(&mut app, Message::Grid(grid::Action::Select(track, 0)));

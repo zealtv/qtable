@@ -107,6 +107,18 @@ fn arm_c_with_generator(delay_ms: f64, bundle: bool) -> Project {
 /// What one stream packet may cost any other send: its datagram and the pass that sent it.
 const ONE_PACKET: Duration = Duration::from_micros(18 + 2);
 
+/// Whether `hit` is the one straight behind the plan a command makes the worker run again, and no later
+/// than that plan explains: it was due too late for the command to wait for it, nothing went between them,
+/// and it went by the instant the command and its plan ended (accepted 2026-12-30; 82 us at most).
+fn straight_behind_a_plan(commands: &[Applied], sent: &[Sent], hit: &Sent) -> bool {
+    commands.iter().filter(|c| !c.fire).any(|command| {
+        let planned = command.applied + PASS + PLAN;
+        let between = |other: &Sent| other.at >= command.applied && other.at < hit.at;
+        let unprotected = hit.due > command.arrived + commands::COMMAND_WAIT;
+        unprotected && hit.due >= command.applied && hit.at <= planned && !sent.iter().any(between)
+    })
+}
+
 /// Run the project twice, without and with the stream's load, posting the same commands, and
 /// return both runs, quiet first, having checked that no clip event is later with it by more than a pass (the rig's step phase; the
 /// clearance keeps a stream packet from ever standing in front of one), and that no command waits
@@ -207,7 +219,8 @@ fn keeps_its_time(
     // packet. A fire's hit is stamped from its arrival, which a stream packet on the wire at its
     // posting may put up to a packet later (the bound below), so a hit can stand in front of a clip
     // event in one run and not the other: a clip event later than that is allowed only behind a
-    // manual hit on the wire when it fell due.
+    // manual hit on the wire when it fell due. So it is a command that the stream moved into the gap
+    // before the event: that one waits behind the command's plan.
     let hit_in_the_way = |due: Instant, at: Instant| {
         l_hits
             .iter()
@@ -226,7 +239,9 @@ fn keeps_its_time(
         );
         let (q_late, l_late) = (q.at - q.due, l.at - l.due);
         prop_assert!(
-            l_late <= q_late + PASS || hit_in_the_way(l.due, l.at),
+            l_late <= q_late + PASS
+                || hit_in_the_way(l.due, l.at)
+                || straight_behind_a_plan(&loaded.log, &loaded.sent, l),
             "a clip event due {:?} went {:?} late with the stream, {:?} without",
             q.due - quiet.start,
             l_late,
@@ -383,6 +398,48 @@ fn a_command_posted_just_before_a_frame_tick_waits_no_longer_with_a_stream() {
             command.applied - frame.end
         );
     }
+}
+
+/// A failing input of `commands_keep_their_pass` (2026-12-30, "went 54us late with the stream"). The
+/// stream's packet moves a command's arrival by 17 us, so its 2 ms end between the third and the fourth of
+/// four hits due within 0.3 ms: it starts there, and the fourth waits behind the plan after it.
+#[test]
+fn a_command_moved_into_a_cluster_delays_the_next_hit_by_its_plan_alone() {
+    let load = Load {
+        period: Duration::from_nanos(30_303_030),
+        messages: 9,
+        events_every: 1,
+        first: MS(2),
+    };
+    let (_, loaded) =
+        keeps_its_pass(arm_c_with_generator(0.0, false), load, &[US(123_357)]).unwrap();
+    let command = loaded.log[0];
+    let behind = |hit: &&Sent| straight_behind_a_plan(&loaded.log, &loaded.sent, hit);
+    let hits: Vec<_> = loaded.sent.iter().filter(behind).collect();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].at, command.applied + PASS + PLAN);
+
+    // The allowance is no wider: not for a hit any later, nor for one already due when the command
+    // started, nor for the next hit after one that went.
+    let allowed = |change: &dyn Fn(&mut Sent), others: &[Sent]| {
+        let mut hit = *hits[0];
+        change(&mut hit);
+        straight_behind_a_plan(&loaded.log, others, &hit)
+    };
+    let none = |_: &mut Sent| {};
+    assert!(allowed(&none, &[]));
+    assert!(!allowed(&|hit| hit.at += Duration::from_nanos(1), &[]));
+    assert!(!allowed(
+        &|hit| hit.due = command.applied - Duration::from_nanos(1),
+        &[]
+    ));
+    // Nor for one the command should have waited for: due no more than 2 ms after its arrival.
+    let mut sooner = command;
+    sooner.arrived = hits[0].due - commands::COMMAND_WAIT;
+    assert!(!straight_behind_a_plan(&[sooner], &[], hits[0]));
+    let mut before = *hits[0];
+    before.at -= US(1);
+    assert!(!allowed(&none, &[before]));
 }
 
 /// A failing input of `frames_and_manual_hits_keep_their_time` (2026-12-03, at 2000 cases): a fire posted 2 ms before a sixteenth's clip events waits in `Hold` until they go, and

@@ -816,6 +816,32 @@ fn the_format_20_fixture_of_an_import_keeps_what_the_receiver_sent() {
     assert_eq!(kept.root.contents().unwrap().len(), 3);
 }
 
+/// Decided 2026-12-30: nothing trimmed to the part picked, nothing packed.
+#[test]
+fn an_import_of_one_part_keeps_the_whole_reply_as_readable_text() {
+    let (_stub, fetched) = serve("import/bopos-like");
+    let mut project = fleet();
+    let strings = names(&project, &["Strings"])[0];
+    let plan = oscquery::plan(&project, &fetched, &request(&[(strings, "/strings")])).unwrap();
+    edit::apply(&mut project, plan.edit).unwrap();
+    let definition = project.definitions.iter().next().unwrap();
+    let snapshot = (definition.source.as_ref())
+        .and_then(|source| source.snapshot.as_deref())
+        .unwrap();
+    assert_eq!(snapshot.pick.as_str(), "/strings");
+    assert_eq!(snapshot.tree, fetched.tree_text);
+    assert!(
+        snapshot.tree.contains("/brass"),
+        "a part that wasn't picked"
+    );
+    let file = temp("whole-reply");
+    file::save(&file, &project).unwrap();
+    let saved = fs::read_to_string(&file).unwrap();
+    let _ = fs::remove_file(&file);
+    let nodes = |text: &str| text.matches("FULL_PATH").count();
+    assert_eq!(nodes(&saved), nodes(&fetched.tree_text));
+}
+
 /// Three seats of one shape, each reporting its own values: `/0` is picked as the template.
 fn seats() -> (Stub, Fetched) {
     let seat = |at: &str, gain: &str, level: &str, top: u8, mode: &str, vals: &str| {

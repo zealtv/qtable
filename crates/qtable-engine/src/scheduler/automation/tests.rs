@@ -237,6 +237,42 @@ fn point_edits_keep_the_old_curve_until_each_outputs_delay_passes() {
     );
 }
 
+/// A clip's first envelope, drawn or captured long after its launch, starts at the edit as any
+/// other edit does: a delayed output is still sending the beats before it, where the clip had none.
+#[test]
+fn a_playing_clips_first_envelope_keeps_what_came_before_it_until_the_delay_passes() {
+    let (mut p, c, _, now, key) = setup(200.0, true);
+    let with = (*p.project).clone();
+    let mut without = with.clone();
+    let clip = without.tracks[0].slots[0].clip.as_mut().unwrap();
+    clip.lanes.retain(|lane| lane.envelope().is_none());
+    p.update_project(without, &c, now).unwrap();
+    let mut a = super::Automation::default();
+    a.sync(&p, &c, now);
+    // Another change while it plays, whose state the delayed output still reads.
+    a.sync(&p, &c, now + Duration::from_millis(3900));
+    let change = now + Duration::from_millis(4125);
+    p.update_project(with, &c, change).unwrap();
+    a.sync(&p, &c, change);
+    let starts: Vec<_> = a.history.iter().map(|state| state.at - now).collect();
+    assert_eq!(starts, [3900, 4125].map(Duration::from_millis));
+    let sent = |ms| a.sample(&key.parameter, change + Duration::from_millis(ms), 200.0);
+    assert!(
+        sent(199).is_none(),
+        "a beat before the edit had no envelope"
+    );
+    assert!(
+        (value(
+            &a,
+            &key.parameter,
+            change + Duration::from_millis(200),
+            200.0
+        ) - 0.25)
+            .abs()
+            < 1e-6
+    );
+}
+
 #[test]
 fn history_retains_only_the_delay_window_and_one_preceding_state() {
     let (p, c, mut a, now, _) = setup(200.0, true);

@@ -2,6 +2,8 @@
 //! Every change is one `EditSurface`, so nothing here owns
 //! model state; the entry selection is GUI state on the chain (`State::entry`).
 use crate::app::App;
+use crate::device_chain::foot_line::{self, Touched};
+use crate::device_chain::reorder;
 use crate::drafts::{DefinitionField, DraftKey, SurfaceField};
 use iced::Task;
 use qtable_engine::edit::{DefinitionEdit, EditReport, ProjectEdit, SurfaceEdit};
@@ -18,12 +20,11 @@ pub(crate) mod display;
 pub(crate) mod entry_menu;
 mod grid;
 mod groups;
-pub(in crate::device_chain) mod hover;
+pub(in crate::device_chain) mod landings;
 mod marks;
 pub(crate) mod message;
 mod overview;
 mod panel;
-pub(super) mod reorder;
 pub(crate) mod shared;
 pub(crate) use collapsed::{FaceField, check_exact, reset_face};
 pub(super) use collapsed::{column_count, width};
@@ -37,7 +38,6 @@ pub(super) use view::{open_width, view};
 
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
-    Fold(DeviceId),
     Value(FaceField, f64, bool),
     Exact(FaceField, String),
     CommitExact(FaceField),
@@ -74,8 +74,6 @@ pub(crate) enum Action {
     /// The second press of a double click there: `Grab`, and a field in place of the name if the
     /// pointer is released where it is. A tap and then a drag still drags.
     GrabAgain(DeviceId, EntryKey),
-    /// The pointer came onto a module of the closed face, or left it (`hover`).
-    Hover(DeviceId, message::Touched, bool),
     /// A press on a VARIABLES cell's title while expanded: selects the variable.
     SelectVariable(DeviceId, VariableKey),
     /// + Var: declare a variable and place it at the end of the Target Path.
@@ -95,6 +93,8 @@ pub(crate) enum Action {
     SendAtPlay(DeviceId, bool),
     /// Add an event, or a parameter when `true`.
     Add(DeviceId, bool),
+    /// Add a parameter that has this control.
+    AddWith(DeviceId, definitions::ControlChoice),
     Draft(DraftKey, String),
     Submit(DraftKey),
     ToggleAbsolute(DeviceId),
@@ -392,8 +392,8 @@ pub(super) fn clear_entry(app: &mut App, id: DeviceId) {
 pub(super) fn reconcile(app: &mut App) {
     collapsed::reconcile(app);
     message::reconcile(app);
-    hover::reconcile(app);
-    reorder::reconcile(app);
+    crate::device_chain::hover::reconcile(app);
+    landings::reconcile(app);
     let ids: Vec<_> = app.device_chain.entry.keys().copied().collect();
     for id in ids {
         if selected(app, id).is_none() {
@@ -584,12 +584,38 @@ fn free_path(surface: SurfaceView<'_>, base: &str) -> String {
     path
 }
 
-/// The buttons that add an event or a parameter. The new entry opens on its own path with the stand-in
-/// one selected, since its path is the first thing to type (decided 2026-12-23).
+/// The buttons that add an event or a parameter.
 fn add(app: &mut App, id: DeviceId, parameter: bool) -> Task<crate::messages::Message> {
-    let Some((_, surface)) = surface(app, id) else {
+    match add_entry(app, id, parameter) {
+        Some(key) => open_new(app, id, key),
+        None => Task::none(),
+    }
+}
+
+/// The list of + Param: a parameter that has the control `choice`. Both edits go out for the one press, so they
+/// are one undo step (`gesture_steps`).
+fn add_with(
+    app: &mut App,
+    id: DeviceId,
+    choice: definitions::ControlChoice,
+) -> Task<crate::messages::Message> {
+    let Some(key) = add_entry(app, id, true) else {
         return Task::none();
     };
+    let found = surface(app, id).and_then(|(_, t)| entry(t, &key));
+    let edit = found
+        .and_then(|found| entry_fields(&found).first())
+        .and_then(|field| definitions::first_control(app, id, &key, field, choice))
+        .and_then(|edit| define(app, id, edit));
+    if let Some(edit) = edit {
+        run(app, edit);
+    }
+    open_new(app, id, key)
+}
+
+/// Adds an event, or a parameter, on a free path.
+fn add_entry(app: &mut App, id: DeviceId, parameter: bool) -> Option<EntryKey> {
+    let (_, surface) = surface(app, id)?;
     let before = surface_keys(app, id);
     let path = OscAddress::Relative(free_path(
         surface,
@@ -606,15 +632,14 @@ fn add(app: &mut App, id: DeviceId, parameter: bool) -> Task<crate::messages::Me
             name: String::new(),
         }
     };
-    if define(app, id, kind).and_then(|e| run(app, e)).is_none() {
-        return Task::none();
-    }
-    let added = surface_keys(app, id)
-        .into_iter()
-        .find(|k| !before.contains(k));
-    let Some(key) = added else {
-        return Task::none();
-    };
+    define(app, id, kind).and_then(|e| run(app, e))?;
+    let keys = surface_keys(app, id);
+    keys.into_iter().find(|k| !before.contains(k))
+}
+
+/// Opens a new entry on its own path with the stand-in one selected, since its path is the first thing to
+/// type (decided 2026-12-23).
+fn open_new(app: &mut App, id: DeviceId, key: EntryKey) -> Task<crate::messages::Message> {
     select_entry(app, id, key);
     app.device_chain.part.insert(id, display::Part::Own);
     let path = DraftKey::Surface(id, SurfaceField::EntryPath).input_id();
@@ -728,21 +753,6 @@ pub(crate) fn commit_exact(app: &mut App) {
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Message> {
     match action {
-        Action::Fold(id) => {
-            if let Some((_, device)) = app.project().device(id) {
-                let expanded = !device.expanded;
-                let fold = ProjectEdit::SetDeviceExpanded {
-                    device: id,
-                    expanded,
-                };
-                if run(app, fold).is_some() {
-                    crate::browser::request_editor_reveal(app, id, expanded);
-                }
-                collapsed::reset_face(app);
-                app.control_focus.clear();
-                return super::triggers_face::folded(app, id);
-            }
-        }
         Action::Value(field, value, release) => collapsed::value(app, field, value, release),
         Action::Place(field, set, release) => xy::place(app, field, set, release),
         Action::Span(field, set, release) => span::play(app, field, set, release),
@@ -776,8 +786,8 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
             app.selection.device_anchor = Some(field.device);
             crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
             select_argument(app, field.device, &field.entry, &field.field);
-            let touched = message::Touched::of(&field.entry, &field.field);
-            message::touch(app, field.device, touched);
+            let touched = Touched::of(&field.entry, &field.field);
+            foot_line::touch(app, field.device, touched);
             app.device_chain.face.exact = Some((field, text));
             app.device_chain.face.error = false;
             // Exact entry already contains the character that opened it. Continue typing at
@@ -805,14 +815,13 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
         }
         Action::Fire(id, key) => collapsed::fire(app, id, key),
         Action::Select(id, key) => select_entry(app, id, key),
-        Action::Grab(id, key) => reorder::grab(app, id, key),
+        Action::Grab(id, key) => landings::grab(app, id, key),
         Action::GrabAgain(id, key) => {
-            reorder::grab(app, id, key);
+            landings::grab(app, id, key);
             reorder::rename_on_release(app);
         }
-        Action::Hover(id, what, on) => hover::moved(app, id, what, on),
         Action::ReorderOver(landing) => reorder::over(app, landing),
-        Action::ReorderDrop => reorder::drop(app),
+        Action::ReorderDrop => landings::drop(app),
         Action::ReorderCancel => reorder::cancel(app),
         Action::SelectPart(id, part) => select_part(app, id, part),
         Action::Remove(id) => {
@@ -832,6 +841,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<crate::messages::Mes
             remove_entry(app, id, key);
         }
         Action::Add(id, parameter) => return add(app, id, parameter),
+        Action::AddWith(id, choice) => return add_with(app, id, choice),
         Action::AddVariable(id) => add_variable(app, id),
         Action::TakeOutOfPath(id, key) => {
             take_out_of_path(app, id, key);
@@ -1062,6 +1072,8 @@ fn submit_variable(app: &mut App, key: DraftKey, id: DeviceId, field: SurfaceFie
     }
 }
 
+#[cfg(test)]
+mod add_tests;
 #[cfg(test)]
 mod argument_variable_tests;
 #[cfg(test)]

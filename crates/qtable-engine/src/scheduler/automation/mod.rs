@@ -567,11 +567,15 @@ impl Automation {
         // instant, so the state that holds its drivers starts on that tick: else the launch's
         // exact jump, due on its launch beat, reads a state from before the launch, finds no
         // driver, and a value equal to the last one sent never goes (found 2026-12-15). Only a
-        // voice this sync adds can move it, by less than a tick; a state an earlier command
-        // left inside that tick gives way to this one, which holds its project too.
+        // voice this sync adds can move it, and only within its launch's tick: one that has played
+        // for long is new here too when its clip gains its first envelope, and that edit starts
+        // now. A state an earlier command left inside the tick gives way to this one, which holds
+        // its project too.
+        let tick = clock.beat_at(at);
         let at = sources
             .iter()
             .filter(|source| !self.sources.iter().any(|old| old.voice == source.voice))
+            .filter(|source| tick == Some(source.launch))
             .filter_map(|source| clock.instant_at(source.launch))
             .filter(|&start| start < at)
             .fold(at, Instant::min);

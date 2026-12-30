@@ -6,9 +6,9 @@ fn assert_height(sizes: &Sizes, expected: f32) {
     assert!((height - expected).abs() < 0.01, "{height} != {expected}");
 }
 
-/// The default window's Detail View share (2 of 5 parts below the chrome), where a first drag
+/// The default window's Detail View share (2 of 5 parts below the bars), where a first drag
 /// starts now that it is over the minimum, plus the 10 px the tests drag it up.
-const DRAGGED_UP_10: f32 = 0.4 * (768.0 - WINDOW_CHROME_HEIGHT) + 10.0;
+const DRAGGED_UP_10: f32 = 0.4 * (768.0 - SHARE_CHROME_HEIGHT) + 10.0;
 
 fn at(x: f32, y: f32) -> Point {
     Point::new(x, y)
@@ -35,8 +35,8 @@ fn dragging_the_detail_divider_up_heightens_the_detail_view() {
     let mut sizes = Sizes::default();
     sizes.begin(Divider::Detail, at(500.0, 400.0));
     sizes.drag_to(at(520.0, 380.0));
-    // A first drag starts from what is shown: the default share, 2/5 of the 678 px below the
-    // chrome, which is over the Detail View's minimum.
+    // A first drag starts from what is shown: the default share, 2/5 of the 700 px below the
+    // bars, which is over the Detail View's minimum.
     assert_height(&sizes, DRAGGED_UP_10 + 10.0);
     assert_eq!(sizes.browser_width(), 220.0);
 }
@@ -166,7 +166,7 @@ fn selecting_devices_cancels_a_clip_drag_and_restores_its_height_on_return() {
 #[test]
 fn a_short_window_keeps_the_grid_minimum_even_at_the_default_share() {
     let mut sizes = Sizes::default();
-    // The default window's share (2 of 5 parts of 678 pt) is over the minimum, so it shows.
+    // The default window's share (2 of 5 parts of 700 pt) is over the minimum, so it shows.
     assert_eq!(sizes.shown_detail_height(false), None);
     // A shorter window raises the share to the minimum.
     sizes.resize_window(Size::new(1024.0, 600.0));

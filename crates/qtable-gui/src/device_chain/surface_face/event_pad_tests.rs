@@ -26,7 +26,7 @@ fn event(arguments: usize, expanded: bool) -> (App, DeviceId, EntryKey) {
     }
     act(&mut app, Action::Add(id, false));
     if !expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
         app.device_chain.entry.clear();
     }
     (app, id, entry)

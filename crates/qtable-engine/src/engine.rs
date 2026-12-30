@@ -204,7 +204,7 @@ pub struct Snapshot {
     pub global_quantisation: GlobalQuantisation,
     /// Track stop boundaries in musical time; empty after dispatch.
     pub pending_stops: Vec<(TrackId, BeatTime)>,
-    /// Empty slots whose stop buttons are pending, resolved against current scene order.
+    /// Slots whose stop squares are pending (empty ones, and deactivated clips'), resolved against current scene order.
     pub pending_stop_slots: Vec<(TrackId, usize)>,
     /// Most recently accepted scene trigger; independent of clip playback.
     pub last_triggered_scene: Option<SceneId>,

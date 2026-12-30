@@ -1,17 +1,20 @@
 //! Fast-forward voices past sends that are already too late to be worth sending, so a stall costs one cursor
 //! jump per output rather than one planned packet per missed event.
 use super::packets::PlannedHit;
+use super::values::Values;
 use super::*;
-use crate::model::Chance;
+use crate::model::{Chance, HitRef};
 
-/// The most missed hits whose chances are drawn one by one to count what a stall dropped; a longer
-/// stall (a machine that slept) counts them by their percentages, so it still costs one step.
+/// The most missed hits asked one by one whether they would have gone (their chances, and a Device
+/// On that changed among them) to count what a stall dropped. A longer stall (a machine that slept)
+/// counts them by their percentages and by Device On at the last of them, so it still costs one step.
 const MOST_DRAWN: u64 = 4096;
 
 impl Planner {
     /// Move each voice's cursor past the sends whose deadline lies more than
     /// `bound` before `now`: the ones the worker would plan and then drop.
-    /// Returns how many sends were skipped, for the dropped-sends report.
+    /// Returns how many sends were skipped, for the dropped-sends report. `values` answers Device
+    /// On: a hit on a device that is off at its beat would have sent nothing, so it counts for none.
     ///
     /// Skips nothing for a voice that has pending tempo-change deadlines, no
     /// output, or a clock that can no longer map that instant to a beat.
@@ -20,6 +23,7 @@ impl Planner {
         clock: &impl TempoClock,
         now: Instant,
         bound: Duration,
+        values: &Values,
     ) -> u64 {
         let Some(stale_before) = now.checked_sub(bound) else {
             return 0;
@@ -46,7 +50,7 @@ impl Planner {
                 if target > cursor {
                     let track = self.voices[index].track;
                     let count = self
-                        .missed_messages(voice, cursor..target, clock)
+                        .missed_messages(voice, cursor..target, clock, values)
                         .unwrap_or(target - cursor);
                     skipped += count;
                     self.voices[index].output_cursors.insert(*output, target);
@@ -72,17 +76,40 @@ impl Planner {
     }
 
     /// How many messages the hits of `voice` at `cursors` would have sent through one output. A
-    /// hit its chance passes over, and a line that names nothing on its track, would have sent
-    /// none.
+    /// hit its chance passes over, one whose device is off at its beat, and a line that names
+    /// nothing on its track, would have sent none.
     fn missed_messages(
         &self,
         voice: &Voice,
         cursors: std::ops::Range<u64>,
         clock: &impl TempoClock,
+        values: &Values,
     ) -> Option<u64> {
         let track = self.project.track(voice.track)?;
         let clip = track.clip(voice.slot)?;
         let timeline = voice.timeline(clip);
+        let device = |index: usize| match &clip.events[index].definition {
+            HitRef::Event(event) => Some(event.device),
+            HitRef::Message(_) => None,
+        };
+        let instant = |cursor| {
+            let (_, beat) = timeline.event_at(clip, &voice.order, cursor)?;
+            clock.instant_at(beat)
+        };
+        let ends = [cursors.start, cursors.end - 1].map(instant);
+        // What the worker asks as a hit goes, at the hit's own beat.
+        let on = |index: usize, at: Option<Instant>| {
+            device(index)
+                .zip(at)
+                .is_none_or(|(device, at)| values.device_on(track.id, device, at, 0.0))
+        };
+        // Moved by hand alone, and the same at both ends: one answer for them all.
+        let steady = |index: usize| {
+            device(index).is_none_or(|device| {
+                let [first, last] = ends.map(|at| values.switched_by_hand(track.id, device, at?));
+                first.is_some() && first == last
+            })
+        };
         let chance = |index: usize| clip.events[index].chance;
         let messages = |index: usize| {
             track.hit_message_count(
@@ -93,7 +120,7 @@ impl Planner {
         };
         let may_miss = |chance: Chance| chance != Chance::ALWAYS && chance != Chance::NEVER;
         if cursors.end - cursors.start <= MOST_DRAWN
-            && clip.events.iter().any(|event| may_miss(event.chance))
+            && (0..clip.events.len()).any(|index| may_miss(chance(index)) || !steady(index))
         {
             let sent = |cursor| {
                 let (index, beat) = timeline.event_at(clip, &voice.order, cursor)?;
@@ -104,17 +131,21 @@ impl Planner {
                     index,
                     beat,
                 };
-                let fires = chance(index).is_always()
-                    || self
-                        .draw_of(&hit, clock)
-                        .fires(chance(index), &hit.event().definition);
+                let fires = on(index, clock.instant_at(beat))
+                    && (chance(index).is_always()
+                        || self
+                            .draw_of(&hit, clock)
+                            .fires(chance(index), &hit.event().definition));
                 fires.then(|| messages(index))
             };
             return Some(cursors.filter_map(sent).sum());
         }
         // Weighed by the percentage: exact for a hit that always or never fires, and what the
         // others send on average.
-        let weight = |index: usize| messages(index) * u64::from(chance(index).percent());
+        let weight = |index: usize| match on(index, ends[1]) {
+            true => messages(index) * u64::from(chance(index).percent()),
+            false => 0,
+        };
         let before = |cursor| timeline.weight_before(clip, &voice.order, cursor, &weight);
         Some(before(cursors.end).saturating_sub(before(cursors.start)) / 100)
     }

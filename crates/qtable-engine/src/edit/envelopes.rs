@@ -201,19 +201,32 @@ fn conform_values(
     }
 }
 
+/// The values of the path variable that `target` on `track` moves (an argument of `TARGET_PATH`), in
+/// `before` and in `after`, where the two differ. None for any other argument, and where a side lacks
+/// it.
+pub(super) fn changed_values<'a>(
+    before: &'a Project,
+    after: &'a Project,
+    track: TrackId,
+    (device, parameter, field): (DeviceRef, &ParameterKey, &FieldKey),
+) -> Option<(&'a VariableValues, &'a VariableValues)> {
+    if parameter.0 != TARGET_PATH {
+        return None;
+    }
+    let DeviceRef::Chain(device) = device;
+    let values = |project: &'a Project| {
+        let device = project.track(track)?.device(device)?;
+        let mut variables = device.path_variables().iter();
+        Some(&variables.find(|v| v.key.0 == field.0)?.values)
+    };
+    let (old, new) = (values(before)?, values(after)?);
+    (old != new).then_some((old, new))
+}
+
 /// A lane on a path variable (`TARGET_PATH`) whose set of values changed: each point keeps its
 /// value where the new set holds it, else reads to the nearest step of the new set. A lane whose
 /// variable went is removed by `conform` with every other lane whose argument went.
 fn conform_variable_lanes(before: &Project, project: &mut Project, report: &mut EditReport) {
-    let variable = |project: &Project, track: TrackId, target: &ArgumentRef| {
-        let DeviceRef::Chain(device) = target.device;
-        if target.parameter.0 != TARGET_PATH {
-            return None;
-        }
-        let device = project.track(track)?.device(device)?;
-        let mut variables = device.path_variables().iter();
-        variables.find(|v| v.key.0 == target.field.0).cloned()
-    };
     let mut changes = Vec::new();
     for track in &project.tracks {
         for (slot, clip) in track.slots.iter().enumerate() {
@@ -222,12 +235,10 @@ fn conform_variable_lanes(before: &Project, project: &mut Project, report: &mut 
                 let Some(envelope) = envelope.envelope() else {
                     continue;
                 };
-                if let (Some(old), Some(new)) = (
-                    variable(before, track.id, &envelope.target),
-                    variable(project, track.id, &envelope.target),
-                ) && old.values != new.values
-                {
-                    changes.push((track.id, slot, lane, old.values, new.values));
+                let target = &envelope.target;
+                let target = (target.device, &target.parameter, &target.field);
+                if let Some((old, new)) = changed_values(before, project, track.id, target) {
+                    changes.push((track.id, slot, lane, old.clone(), new.clone()));
                 }
             }
         }

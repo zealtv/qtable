@@ -1056,16 +1056,21 @@ pub(super) fn track_preset(app: &mut App, track: TrackId) -> DeviceId {
     shipped_preset(app, track, "Track")
 }
 
-/// The shipped AbletonOSC preset called `name`, loaded on `track` as the Browser loads it, its
-/// Output then turned away from Live.
+/// The shipped AbletonOSC preset called `name`, as `shipped_in` loads it.
 pub(super) fn shipped_preset(app: &mut App, track: TrackId, name: &str) -> DeviceId {
+    shipped_in(app, track, ("AbletonOSC", name))
+}
+
+/// The shipped preset at `folder` and `name`, loaded on `track` as the Browser loads it, its Output then
+/// turned away from the receiver it is for.
+pub(crate) fn shipped_in(app: &mut App, track: TrackId, (folder, name): (&str, &str)) -> DeviceId {
     let library = qtable_engine::library::scan(None);
     let shipped = library
         .devices
         .iter()
         .flat_map(|(_, folder)| &folder.folders);
     let preset = shipped
-        .filter(|folder| folder.name == "AbletonOSC")
+        .filter(|shipped| shipped.name == folder)
         .flat_map(|folder| &folder.presets)
         .find(|preset| preset.name == name)
         .expect("it ships");
@@ -1075,7 +1080,7 @@ pub(super) fn shipped_preset(app: &mut App, track: TrackId, name: &str) -> Devic
         at: None,
     };
     crate::edit_actions::run_edit(app, Command::Edit(edit));
-    crate::capture::turn_from_live(app);
+    crate::capture::turn_from_receivers(app);
     reconcile(app);
     let device = app.project().track(track).unwrap().devices.last().unwrap();
     device.id
@@ -1400,7 +1405,8 @@ fn capture_path_variables(app: &mut App, track: TrackId, view: &str) {
 /// `angle`, then BG's `start`, `stop`, `gain`, expanded on the shown track and shared by a Surface
 /// on the second track. `angle` is dragged above TILT's `gain`; `-drop` releases it there.
 fn capture_reorder(app: &mut App, track: TrackId, view: &str) {
-    use super::surface_face::{self, Action as Face, reorder};
+    use super::reorder;
+    use super::surface_face::{self, Action as Face};
     use qtable_engine::edit::{DefinitionEdit, SurfaceEdit};
     use qtable_engine::model::{DeviceRef, FieldType, OscAddress, ParameterKey, ParameterRef};
     let add_surface = |app: &mut App, track: TrackId| {
@@ -1587,8 +1593,8 @@ fn hold_reorder(app: &mut App) {
             .map(|p| p.key.clone())
     };
     if let (Some(angle), Some(gain)) = (key("/all/tilt/angle"), key("/all/tilt/gain")) {
-        let mut drag = super::surface_face::reorder::Drag::held(device, angle);
-        drag.over = Some(super::surface_face::reorder::Landing {
+        let mut drag = super::reorder::Drag::held(device, angle);
+        drag.over = Some(super::reorder::Landing {
             beside: gain,
             after: false,
         });

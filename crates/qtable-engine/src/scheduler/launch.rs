@@ -137,7 +137,10 @@ impl Planner {
         now: Instant,
     ) -> io::Result<Vec<TrackId>> {
         let immediate = self.launch_scene_from(LaunchOrigin::Manual, scene, clock, now)?;
-        self.adopt_transport_change(clock);
+        // A launch by hand replaces whatever waited.
+        if let Some(change) = self.transport_change.take() {
+            clock.schedule(change);
+        }
         Ok(immediate)
     }
 
@@ -284,7 +287,8 @@ impl Planner {
             self.stop_at(track, beat, Some(now));
             return Ok(had_voice);
         }
-        // Repeated stop requests retain their original pending boundary.
+        // Repeated stop requests retain their original pending boundary. A stop that a deactivated
+        // clip left is no request: this one is the first.
         let boundary = follow::grid_boundary(
             LaunchOrigin::Manual,
             self.project.global_quantisation,
@@ -292,13 +296,10 @@ impl Planner {
             clock,
         )
         .map_err(|e| invalid(&e.to_string()))?;
-        self.stops
-            .entry(track)
-            .and_modify(|stop| stop.scene = scene)
-            .or_insert(PendingStop {
-                beat: boundary,
-                scene,
-            });
+        let earlier = self.stops.get(&track).filter(|stop| !stop.left);
+        let beat = earlier.map_or(boundary, |stop| stop.beat);
+        let left = false;
+        self.stops.insert(track, PendingStop { beat, scene, left });
         self.clean_deadlines();
         Ok(false)
     }

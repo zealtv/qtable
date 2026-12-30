@@ -141,7 +141,8 @@ picks, and what lies beneath it stays.
 
 **With a variable.** Write a name in braces: `/{t}`. The device now has a control called `t`, with **Values** beneath the rows to say
 what it may be: `0..3`, or a list of names such as `left, right, strings`. A clip's lane steps it, and so does a knob or a key. So one track can play
-`/0`, then `/1`, then `/2`.
+`/0`, then `/1`, then `/2`. Change the Values later, and the knob keeps the ones it was set to; if none of
+them is left, it covers the whole new list, the same way round.
 
 Stepping `t` sends nothing by itself. Each message goes to the address that `t` holds at its own beat.
 
@@ -230,6 +231,7 @@ Changes Only off. In MIDI Map Mode or Key Map Mode, click the pad, then press th
 
 - It remembers what has passed it, so put it on the output if you want everything that goes there.
 - It says values, not hits. A message typed in a clip isn't among them.
+- It gives way to what you are playing. Clips, pads, launches and knobs go first, and it starts at most about 20 ms after you press it.
 - It says only addresses your set still uses. Change a track's Path, or a Send As, and each value it remembers goes to the new
   address, whether a clip or your hand moved it last. Nothing goes to the old one.
 - An address that is only not in use at the moment counts as used. With `/{t}` in Send As it says `/0`, `/1` and `/2`, wherever `t`

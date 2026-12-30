@@ -200,7 +200,10 @@ fn fanout_catchup_skips_backlog_per_output_and_reports_packet_count() {
         .iter()
         .filter(|(_, at, _)| *at < now - bound)
         .count();
-    assert_eq!(p.skip_stale_sends(&clock, now, bound), expected as u64);
+    assert_eq!(
+        p.skip_stale_sends(&clock, now, bound, &Default::default()),
+        expected as u64
+    );
     let remaining = sends(&p.plan(&clock, now));
     assert!(!remaining.is_empty());
     assert!(remaining.iter().all(|(_, at, _)| *at >= now - bound));

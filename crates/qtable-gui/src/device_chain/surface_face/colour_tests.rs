@@ -43,7 +43,7 @@ fn arguments(names: &[&str]) -> Glow {
         act(&mut app, Action::Submit(key));
     }
     if app.project().device(id).unwrap().1.expanded {
-        act(&mut app, Action::Fold(id));
+        crate::device_chain::press_fold(&mut app, id);
     }
     crate::gesture_steps::boundary(&mut app);
     Glow {
@@ -842,7 +842,7 @@ fn the_control_menu_offers_a_whole_colour_its_two_sizes_only() {
 fn the_editor_of_a_whole_colour_says_what_it_sends() {
     for (value_type, digits) in [(FieldType::Colour, false), (FieldType::String, true)] {
         let mut glow = whole(value_type, ColourSize::Swatch);
-        act(&mut glow.window.app, Action::Fold(glow.id));
+        crate::device_chain::press_fold(&mut glow.window.app, glow.id);
         let part = super::super::display::Part::Argument(glow.fields().1[0].key.clone());
         act(&mut glow.window.app, Action::SelectPart(glow.id, part));
         let mut widget = crate::view::view(&glow.window.app);
@@ -1219,7 +1219,7 @@ fn the_control_menu_offers_both_sizes_and_the_model_adds_alpha() {
 fn the_model_leaves_remove_its_width() {
     let names = [&RGB[..], &["dimmer"]].concat();
     let mut glow = glow(ColourSize::Swatch, ColourModel::Rgb, 3, &names);
-    act(&mut glow.window.app, Action::Fold(glow.id));
+    crate::device_chain::press_fold(&mut glow.window.app, glow.id);
     let widths = [3, 0, 2].map(|at| {
         let part = super::super::display::Part::Argument(glow.fields().1[at].key.clone());
         act(&mut glow.window.app, Action::SelectPart(glow.id, part));
@@ -1340,7 +1340,7 @@ fn colour_pictures() {
                     act(&mut rows.window.app, Action::Add(id, true));
                 }
                 if rows.window.app.project().device(id).unwrap().1.expanded {
-                    act(&mut rows.window.app, Action::Fold(id));
+                    crate::device_chain::press_fold(&mut rows.window.app, id);
                 }
                 draw(&mut rows, &format!("row-{}", names.len()));
             }
@@ -1349,7 +1349,7 @@ fn colour_pictures() {
                 let mut beside = glow(size, ColourModel::Rgb, 3, &names);
                 pick(&mut beside, PickedColour::new(190.0, 1.0, 1.0));
                 draw(&mut beside, &format!("beside-{}", others.len()));
-                act(&mut beside.window.app, Action::Fold(beside.id));
+                crate::device_chain::press_fold(&mut beside.window.app, beside.id);
                 for at in [0, 1, 3] {
                     let key = beside.fields().1[at].key.clone();
                     let part = super::super::display::Part::Argument(key);
