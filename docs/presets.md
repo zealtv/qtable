@@ -28,6 +28,8 @@ Open the Browser (⌥⌘B). ▶ beside a device, or the Right arrow, opens its f
 - drag the preset onto a track, or to a place in a track's chain;
 - or select a track, and double-click the preset or press Return.
 
+On a Mac with `qtable.app` installed, you can also double-click a `.qpreset` file in Finder, wherever it is. It goes on a track of its own in the set that is open: the empty track of a new set you haven't changed, otherwise a new track at the end. Several at once get a track each. The file stays where it is, and isn't added to your library.
+
 One undo takes it back. You get a copy: changing the device later doesn't change the file, and changing the file doesn't change devices you already loaded.
 
 **Where it sends.** For each Output the preset names, qtable uses your set's Output with that name. If there is none, but the track already sends to Main and Main has the same host and port, Main does the job and nothing is added, so nothing is sent twice. Otherwise it uses an Output with the same host and port, and if there is none of those either, it adds the preset's own. The track keeps any Outputs it already had, unless it follows its group: then it takes the preset's Output alone, and stops sending where the group does. A grouped track that Main already covers goes on following its group. An Output that was already in your set keeps its settings, its Path included, and that Path goes in front of the preset's relative addresses. The status bar names the Output: "Loaded bopOS › Seat on Kick: 2 entries, sending to bopOS (127.0.0.1:9001)".
@@ -109,4 +111,4 @@ qtable isn't affiliated with Resolume.
 
 ## Editing the file
 
-A `.qpreset` is a small set, in the same text format as any other ([file-format.md](file-format.md)). **Open** takes one, and **Save** writes it back to the same file. The Browser offers the first device on the first track and ignores anything else in the file.
+A `.qpreset` is a small set, in the same text format as any other ([file-format.md](file-format.md)). The **Open** button takes one, and **Save** writes it back to the same file. The Browser offers the first device on the first track and ignores anything else in the file.

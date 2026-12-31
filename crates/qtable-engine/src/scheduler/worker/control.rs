@@ -77,6 +77,25 @@ impl Worker {
         }
         Ok(command)
     }
+    /// Press each row marked to fire on a stop, for the tracks that played as `moment` came and have
+    /// stopped, at `at`. True when one of them wrote.
+    pub(super) fn fire_stopped(&mut self, moment: Option<on_stop::Moment>, at: Instant) -> bool {
+        let mut wrote = false;
+        for (track, event) in self.on_stop.stopped(&self.planner, moment) {
+            let io = commands::FireIo {
+                tx: &mut self.io.tx,
+                reaper: &self.io.reaper,
+                oneshots: &mut self.oneshots,
+                activity: &self.io.activity,
+                // Nobody pressed it, so nothing else lights it.
+                lights: Some(Instant::now()),
+            };
+            let playback = (&self.planner, &self.clock);
+            wrote |= commands::fire((track, &event), at, playback, &mut self.stages, io);
+        }
+        wrote
+    }
+
     pub(super) fn on_command(&mut self, envelope: Envelope, arrived: Instant) -> bool {
         #[cfg(feature = "dev-hooks")]
         let measure = matches!(
@@ -109,6 +128,12 @@ impl Worker {
             "a command applied under a held bundle"
         );
         let sounding = (!values_only).then(|| self.planner.sounding_tracks());
+        let moment = (!values_only)
+            .then(|| {
+                self.on_stop
+                    .at_command(&self.planner, &self.clock, effective)
+            })
+            .flatten();
         #[cfg(feature = "dev-hooks")]
         let applied = Instant::now();
         let io = commands::Io {
@@ -130,6 +155,7 @@ impl Worker {
         ) {
             return false;
         }
+        self.fire_stopped(moment, effective);
         // The generator thread learns what the command changed: streams built, rebuilt or gone,
         // run clocks, values. Nothing while no generator device exists.
         self.generators.sync(

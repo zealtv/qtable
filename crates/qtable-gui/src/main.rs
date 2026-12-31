@@ -11,6 +11,8 @@ use qtable_engine::engine::Engine;
 use std::sync::{Arc, Mutex};
 
 mod app;
+#[cfg(target_os = "macos")]
+mod app_delegate;
 mod block_lines;
 mod browser;
 mod capture;
@@ -37,6 +39,7 @@ mod focus;
 mod gesture_clock;
 mod gesture_steps;
 mod grid;
+mod handed;
 mod header_actions;
 mod info;
 mod inspector;
@@ -119,6 +122,7 @@ fn main() -> iced::Result {
     let zoom = remote::saved_zoom();
     iced::application(
         move || {
+            handed::install();
             let mut app = App::new(
                 // The boot closure runs once; no other thread can poison this mutex.
                 engine
@@ -202,6 +206,7 @@ fn subscription(app: &App) -> Subscription<Message> {
         iced::window::close_requests()
             .map(|value| Message::Files(FileMessage::CloseRequested(value))),
         quit::requests(),
+        handed::requests(),
         iced::event::listen_with(|event, status, _| window_event(event, status)),
         iced::keyboard::listen().map(|event| match event {
             iced::keyboard::Event::ModifiersChanged(modifiers)

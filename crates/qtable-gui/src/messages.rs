@@ -3,7 +3,7 @@ use crate::drafts::DraftKey;
 use crate::files::Intent;
 use crate::files::SaveStamp;
 use crate::{grid, inspector};
-use qtable_engine::model::{Colour, Project, SceneId, TrackId};
+use qtable_engine::model::{Colour, SceneId, TrackId};
 use rfd::MessageDialogResult;
 use std::path::PathBuf;
 
@@ -173,8 +173,14 @@ pub(crate) enum FileMessage {
     QuitRequested,
     DiscardChoice(Intent, MessageDialogResult),
     OpenPicked(Option<PathBuf>),
+    /// macOS hands over files to open (`handed`).
+    Handed(Vec<PathBuf>),
+    /// Take the next hand-over.
+    TakeHanded,
+    /// What its files held.
+    HandedRead(crate::handed::Read),
     SavePicked(Option<PathBuf>, Option<Intent>),
-    ProjectLoaded(Result<(PathBuf, Box<Project>), String>),
+    ProjectLoaded(crate::files::NewSet),
     ProjectSaved(Result<PathBuf, String>, SaveStamp, Option<Intent>),
 }
 

@@ -451,7 +451,21 @@ impl NewDevice {
     }
 }
 
+/// The highest device id a set has given out, held or not. Bookkeeping, as the counter of
+/// `Definitions` is: never stored, and equal to any other. A loaded set starts after the highest
+/// id it holds.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IssuedDevices(u64);
+
+impl PartialEq for IssuedDevices {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
 impl Project {
+    /// The id for a new device: after the highest held and the highest ever given out here, so
+    /// that a device that went doesn't free its id. A copied clip still names the device it played.
     pub fn next_device_id(&self) -> DeviceId {
         DeviceId(
             self.tracks
@@ -462,8 +476,16 @@ impl Project {
                 .map(|device| device.id.0)
                 .max()
                 .unwrap_or(0)
+                .max(self.issued_devices.0)
                 + 1,
         )
+    }
+
+    /// Take the next device id after those `other` has given out too: the set before an edit, or
+    /// the one an undo or a redo replaces.
+    pub(crate) fn skip_issued_devices(&mut self, other: &Project) {
+        let issued = other.next_device_id().0 - 1;
+        self.issued_devices.0 = self.issued_devices.0.max(issued);
     }
 
     pub fn device(&self, id: DeviceId) -> Option<(&Track, &Device)> {

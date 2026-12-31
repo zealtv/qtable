@@ -8,6 +8,9 @@
 //! - `discovery`: as `empty`, but the network search runs, so servers advertising `_oscjson._tcp`
 //!   (bopOS, when it is running) appear as rows; every other step silences the search so a capture
 //!   of the stub doesn't depend on what else is on the network;
+//! - `apps`: the stub added, and beside it an app that takes OSC and serves no namespace (made up here,
+//!   not on the network), its row chosen with the Info View on it;
+//! - `app-menu`: as `apps`, with the menu a right-click on that row opens;
 //! - `open`: the stub added and fetched, `/strings` and `/strings/p` opened, and the dim row
 //!   `/strings/p/wide` chosen with its reason in the Info View;
 //! - `server`: as `open`, with the server's row chosen and its grouped notices in the Info View;
@@ -99,6 +102,10 @@ pub(crate) fn apply(app: &mut App) {
     let (id, url) = (server.id, server.url.clone());
     let serial = app.receivers.serial;
     send(app, Action::Fetched(id, serial, fetch_now(&url)));
+    if matches!(step.as_str(), "apps" | "app-menu" | "app-drag") {
+        show_app(app, step == "app-menu");
+        return;
+    }
     let open = std::env::var("QTABLE_CAPTURE_RECEIVER_OPEN")
         .unwrap_or_else(|_| "/strings,/strings/p".to_owned());
     for address in open.split(',') {
@@ -180,6 +187,52 @@ pub(crate) fn apply(app: &mut App) {
     }
 }
 
+/// An app beside the stub's row, chosen, with its menu open when `menu`.
+fn show_app(app: &mut App, menu: bool) {
+    let address = std::net::Ipv4Addr::LOCALHOST;
+    let known = &apps::KNOWN[0];
+    let name = "Studio Mac - Video Mixer";
+    let found = discovery::Found {
+        fullname: format!("{name}.{}", known.service),
+        name: name.to_owned(),
+        address,
+        advertised: vec![address],
+        port: 7700,
+    };
+    // The stub's tree closed, so the two rows stand together.
+    if let Some(id) = app.receivers.servers().first().map(|server| server.id) {
+        app.receivers.show(id, false);
+    }
+    send(app, Action::Discovered(discovery::Event::App(known, found)));
+    let Some(id) = app.receivers.apps().next().map(|osc| osc.id.clone()) else {
+        return;
+    };
+    let info = if menu {
+        app.cursor = iced::Point::new(120.0, 312.0);
+        send(app, Action::AppMenu(id.clone()));
+        Id::ReceiverAddOutput
+    } else {
+        app.browser.selected = Some(Item::App(id.clone()));
+        Id::ReceiverApp
+    };
+    app.info.show(info, Subject::ReceiverApp(id));
+}
+
+/// The same beside a server found and not fetched, for a picture that asks nothing of a stub.
+#[cfg(test)]
+pub(crate) fn show_beside_a_server(app: &mut App, menu: bool) {
+    let address = std::net::Ipv4Addr::LOCALHOST;
+    let found = discovery::Found {
+        fullname: format!("bopOS.{}", discovery::SERVICE),
+        name: "bopOS".to_owned(),
+        address,
+        advertised: vec![address],
+        port: 5552,
+    };
+    send(app, Action::Discovered(discovery::Event::Found(found)));
+    show_app(app, menu);
+}
+
 /// The kind of import a step or `QTABLE_CAPTURE_RECEIVER_ITEM` names.
 fn kind(name: &str) -> ImportKind {
     match name {
@@ -193,6 +246,7 @@ fn kind(name: &str) -> ImportKind {
 pub(crate) fn held(app: &App) -> Option<Item> {
     match step().as_deref() {
         Some("drag") => node(app, &chosen("/strings")).map(Item::Node),
+        Some("app-drag") => app.browser.selected.clone(),
         _ => None,
     }
 }

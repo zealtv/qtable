@@ -99,6 +99,7 @@ impl Project29 {
             mappings: super::v30::RemoteMapping30::upgrade_all(self.mappings),
             definitions: self.definitions.upgrade(),
             lane_label_width: self.lane_label_width,
+            issued_devices: Default::default(),
         }
     }
 }
@@ -207,7 +208,7 @@ enum DeviceKind29 {
     Surface(SurfaceDevice29),
     Monitor(MonitorDevice),
     Particles(Box<ParticlesDevice>),
-    Triggers(TriggersDevice),
+    Triggers(super::v32::TriggersDevice32),
     #[cfg(feature = "test-kinds")]
     Probe(ProbeDevice),
     #[cfg(feature = "test-kinds")]
@@ -225,7 +226,7 @@ impl Device29 {
                 DeviceKind29::Surface(surface) => DeviceKind::Surface(surface.upgrade()),
                 DeviceKind29::Monitor(monitor) => DeviceKind::Monitor(monitor),
                 DeviceKind29::Particles(particles) => DeviceKind::Particles(particles),
-                DeviceKind29::Triggers(triggers) => DeviceKind::Triggers(triggers),
+                DeviceKind29::Triggers(triggers) => DeviceKind::Triggers(triggers.upgrade()),
                 #[cfg(feature = "test-kinds")]
                 DeviceKind29::Probe(probe) => DeviceKind::Probe(probe),
                 #[cfg(feature = "test-kinds")]

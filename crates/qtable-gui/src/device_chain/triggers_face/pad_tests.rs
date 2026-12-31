@@ -543,6 +543,90 @@ fn rename_and_delete_take_the_row_that_was_right_clicked() {
     }
 }
 
+/// Fire on Stop stands under Rename and Delete, ticked while it is on, and is one step each way.
+#[test]
+fn fire_on_stop_in_a_rows_menu_marks_that_row() {
+    for expanded in [false, true] {
+        let mut rig = rig(expanded);
+        let marks = |rig: &Rig| -> Vec<bool> {
+            let (_, list, _) = list(&rig.window.app, rig.id).unwrap();
+            list.entries.iter().map(|row| row.on_stop).collect()
+        };
+        let offered = |rig: &Rig| -> Vec<(&str, bool)> {
+            (menu_rows(&rig.window.app, rig.id, &rig.keys[1]).into_iter())
+                .map(|entry| match entry {
+                    Entry::Command { label, checked, .. } => (label, checked),
+                    _ => unreachable!(),
+                })
+                .collect()
+        };
+        let menu = |on| [("Rename", false), ("Delete", false), ("Fire on Stop", on)];
+        assert_eq!(offered(&rig), menu(false));
+        for on in [true, false] {
+            let at = rig.pad(1).center();
+            rig.window.choose_in_menu(at, "Fire on Stop");
+            assert_eq!(marks(&rig), [false, on, false]);
+            assert_eq!(offered(&rig), menu(on));
+        }
+        rig.window.undo();
+        assert_eq!(marks(&rig), [false, true, false], "one step");
+        rig.window.undo();
+        assert_eq!(marks(&rig), [false; 3], "one step");
+        assert_eq!(rig.sent(), [""; 0], "nothing fired");
+    }
+}
+
+/// The mark shows at the row's right, open and closed, and nothing else in the window changes with it. It
+/// takes nothing of the note beside it.
+#[test]
+fn a_row_that_fires_on_a_stop_shows_a_mark_at_its_right() {
+    for (expanded, mapped) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut rig = rig(expanded);
+        if mapped {
+            let control = ControlRef::Event {
+                track: list(&rig.window.app, rig.id).unwrap().0,
+                event: EventRef {
+                    device: rig.id,
+                    key: rig.keys[1].clone(),
+                },
+            };
+            let source = Source::Key(KeySource {
+                key: KeyName("q".into()),
+            });
+            let (min, max) = (0.0, 1.0);
+            let add = MappingEdit::Add {
+                source,
+                control,
+                min,
+                max,
+            };
+            let add = Command::Edit(ProjectEdit::EditMapping(add));
+            assert!(crate::edit_actions::run_edit(&mut rig.window.app, add));
+        }
+        let width = rig.window.size().width as usize;
+        let before = rig.window.pixels();
+        let (id, row, on) = (rig.id, rig.keys[1].clone(), true);
+        let _ = update(&mut rig.window.app, Action::OnStop(id, row, on));
+        let after = rig.window.pixels();
+        let pad = rig.pad(1);
+        let row_width = if expanded {
+            detail::TRIGGERS_EXPANDED_WIDTH
+        } else {
+            detail::TRIGGERS_WIDTH
+        };
+        let changed: Vec<_> = (before.chunks(4).zip(after.chunks(4)).enumerate())
+            .filter(|(_, (a, b))| a != b)
+            .map(|(at, _)| ((at % width) as f32, (at / width) as f32))
+            .collect();
+        assert!((20..=64).contains(&changed.len()), "{}", changed.len());
+        for (x, y) in changed {
+            assert!(pad.y <= y && y < pad.y + pad.height, "{y} in {pad:?}");
+            let from_right = pad.x + row_width - x;
+            assert!((0.0..=60.0).contains(&from_right), "{from_right}");
+        }
+    }
+}
+
 #[test]
 fn delete_in_the_devices_menu_removes_the_device_and_the_key_the_selected_row() {
     let mut rig = rig(true);

@@ -1118,7 +1118,7 @@ impl Sim {
         };
         let reads = follows.is_some() || refers.iter().any(Option::is_some);
         if reads
-            && let Some(beat) = self.planner.planned_hit(event).map(|hit| hit.beat)
+            && let Some(beat) = self.planner.planned_hit(event).map(|hit| hit.place.beat)
             && self.ran.contains(&(event.voice, beat))
             && self.carries.of(&self.planner, event).is_none()
         {

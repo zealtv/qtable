@@ -994,3 +994,49 @@ fn plan_cost_while_a_scene_change_waits() {
         );
     }
 }
+
+/// Median microseconds per `plan()` with a clip on each of 8 tracks that launches itself again every
+/// 1/16, by how early the tracks send. A follow action is carried out as far ahead as its track sends, so
+/// at 1000 ms eight clips a track wait their turn. Printed for reference.
+#[test]
+fn chain_plan_cost_by_lead() {
+    for early in [0.0, 100.0, 1000.0] {
+        let mut project = large_project();
+        for track in project.tracks.iter_mut().filter(|t| !t.is_group()) {
+            track.delay_ms = -early;
+            let clip = track.slots[0].clip.as_mut().unwrap();
+            (clip.end, clip.loop_end) = (BeatTime(240), BeatTime(240));
+            clip.events.truncate(3);
+            clip.follow_actions.actions.enabled = true;
+            clip.follow_actions.actions.action_a = FollowAction::PlayAgain;
+            clip.follow_actions.linked = true;
+        }
+        let mut planner = Planner::new(project, Duration::from_millis(12)).unwrap();
+        for track in 1..=8 {
+            planner.launch_at(TrackId(track), 0, BeatTime(0)).unwrap();
+        }
+        let start = Instant::now();
+        let mut clock = InternalClock::default();
+        clock.play(start);
+        let (mut samples, mut voices, mut planned_len) = (Vec::new(), 0, 0);
+        // Some seconds of playback, planned as the worker does: once nothing planned is left.
+        let mut now = start;
+        while now < start + Duration::from_secs(if cfg!(debug_assertions) { 2 } else { 20 }) {
+            let t = Instant::now();
+            let planned = planner.plan(&clock, now);
+            samples.push(t.elapsed().as_secs_f64() * 1e6);
+            planned_len = planned_len.max(planned.len());
+            for event in &planned {
+                now = now.max(event.at);
+                planner.consume(event);
+                voices = voices.max(planner.voices.len());
+            }
+            now += Duration::from_millis(1);
+        }
+        let (median, max) = median_max(&mut samples);
+        println!(
+            "plan_cost chains, {early} ms early ({voices} voices, {planned_len} events): median {median:.1} us, max {max:.1} us"
+        );
+        assert!(voices <= 8 * (early as usize / 125 + 3), "{voices} voices");
+    }
+}

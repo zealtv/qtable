@@ -29,7 +29,9 @@ use iced::{Element, Task};
 use qtable_engine::edit::{Preset, ProjectEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::library::{self, Library, PresetFile, PresetFolder, PresetSource};
-use qtable_engine::model::{ChainGap, DeviceId, DeviceKind, NewDevice, OscAddress, TrackId};
+use qtable_engine::model::{
+    ChainGap, DeviceId, DeviceKind, NewDevice, OscAddress, Project, TrackId,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -220,7 +222,7 @@ impl State {
             Item::Device(kind) => self.top(*kind).is_some(),
             Item::Folder(place) => self.folder(place).is_some(),
             Item::Preset(place) => self.preset(place).is_some(),
-            Item::Node(_) => false,
+            Item::Node(_) | Item::App(_) => false,
         }
     }
 
@@ -230,7 +232,7 @@ impl State {
         let place = match item {
             Item::Device(kind) => Place::top(*kind),
             Item::Folder(place) => place.clone(),
-            Item::Preset(_) | Item::Node(_) => return None,
+            Item::Preset(_) | Item::Node(_) | Item::App(_) => return None,
         };
         // A folder always has its ▶, so an empty one still reads as a folder.
         self.folder(&place)
@@ -296,7 +298,7 @@ impl State {
                 PresetSource::User(path) => Some(Shown::item(path.clone())),
                 PresetSource::Shipped(_) => None,
             },
-            Item::Node(_) => None,
+            Item::Node(_) | Item::App(_) => None,
         }
     }
 }
@@ -621,7 +623,7 @@ fn loaded(app: &mut App, load: Load, read: Read) {
     let (track, at) = match target {
         DropTarget::Column(track) => (track, None),
         DropTarget::Chain { track, before } => (track, Some(before)),
-        DropTarget::Empty => return,
+        DropTarget::Empty | DropTarget::Outputs => return,
     };
     let there = app.project().track(track).is_some_and(|track| {
         (at.flatten()).is_none_or(|before| track.devices.iter().any(|d| d.id == before))
@@ -631,21 +633,59 @@ fn loaded(app: &mut App, load: Load, read: Read) {
         app.status.show_error(cannot_load(&place, why));
         return;
     }
-    let found = preset.outputs_in(app.project(), track);
-    let before = devices_of(app, track);
-    let edit = ProjectEdit::LoadPreset {
-        track,
-        preset: Box::new((*preset).clone()),
-        at: at.map(ChainGap::before),
+    let at = at.map(ChainGap::before);
+    if let Ok(said) = put(app, &place.label(), &preset, Onto::Track { track, at }) {
+        app.status.show(said, Severity::Notice);
+    }
+}
+
+/// Where a preset goes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Onto {
+    /// The end of the track's chain, or a place in it.
+    Track {
+        track: TrackId,
+        at: Option<ChainGap>,
+    },
+    /// A track of its own, added at the end.
+    NewTrack,
+}
+
+/// Put `preset` on a track as one undo step, and select it. What the status bar should then say;
+/// or why it was refused, which it says already, with nothing changed.
+pub(crate) fn put(
+    app: &mut App,
+    label: &str,
+    preset: &Preset,
+    onto: Onto,
+) -> Result<String, String> {
+    let boxed = Box::new(preset.clone());
+    let (onto, edit) = match onto {
+        Onto::Track { track, at } => {
+            let preset = boxed;
+            (Some(track), ProjectEdit::LoadPreset { track, preset, at })
+        }
+        Onto::NewTrack => {
+            let (name, preset) = (crate::edit_actions::next_track_name(app), boxed);
+            (None, ProjectEdit::LoadPresetOnNewTrack { name, preset })
+        }
     };
+    let found = preset.outputs_in(app.project(), onto);
+    let before = onto.map_or_else(Vec::new, |track| devices_of(app, track));
     let outputs = app.project().outputs.len();
     // A step of its own, whatever is under the pointer or the keys when the file comes.
     let placed = crate::gesture_steps::isolated(app, |app| {
         crate::edit_actions::run_edit(app, Command::Edit(edit))
     });
     if !placed {
-        return;
+        let mut why = app.status.message().unwrap_or_default().to_owned();
+        if onto.is_none() {
+            why = format!("Can't load {label}: {why}");
+            app.status.show_error(why.clone());
+        }
+        return Err(why);
     }
+    let track = onto.unwrap_or_else(|| last_track(app.project()));
     let project = app.project();
     // The Outputs it added come last, in the order the preset names them.
     let mut added = project.outputs[outputs..].iter().map(|output| output.id);
@@ -661,8 +701,8 @@ fn loaded(app: &mut App, load: Load, read: Read) {
         .track(track)
         .map(|track| track.name.clone())
         .unwrap_or_default();
-    let mut text = format!("Loaded {} on {name}", place.label());
-    if let Some(entries) = entries(&preset) {
+    let mut text = format!("Loaded {label} on {name}");
+    if let Some(entries) = entries(preset) {
         text.push_str(&format!(": {entries}"));
     }
     if !sending.is_empty() {
@@ -674,7 +714,12 @@ fn loaded(app: &mut App, load: Load, read: Read) {
     {
         super::select_device(app, track, device);
     }
-    app.status.show(text, Severity::Notice);
+    Ok(text)
+}
+
+/// The track an edit just added.
+fn last_track(project: &Project) -> TrackId {
+    project.tracks.last().expect("one was just added").id
 }
 
 fn devices_of(app: &App, track: TrackId) -> Vec<DeviceId> {
@@ -850,7 +895,7 @@ fn row(app: &App, item: Item, depth: usize) -> Element<'_, Message> {
             place.name().to_owned(),
             Some((Id::Preset, Subject::Preset(place.clone()))),
         ),
-        Item::Node(_) => unreachable!("a receiver's row is its section's"),
+        Item::Node(_) | Item::App(_) => unreachable!("a receiver's row is its section's"),
     };
     let dim = match &item {
         Item::Preset(place) => matches!(app.presets.known(place), Some(Err(_))),

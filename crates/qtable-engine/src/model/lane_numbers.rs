@@ -268,6 +268,27 @@ impl Track {
         }
     }
 
+    /// What the lane on `target` goes by: its argument's name, but the one lane of a control that
+    /// takes several goes by the parameter's, with the arguments' own where it doesn't take them
+    /// all. None where the argument isn't on this track.
+    pub fn lane_name(&self, definitions: &Definitions, target: &ArgumentRef) -> Option<String> {
+        let info = self.argument_info(definitions, target)?;
+        let whole = self.lane_numbers(definitions, target).ok();
+        let Some(lane) = whole.filter(|lane| lane.kind.is_some()) else {
+            return Some(info.name());
+        };
+        let fields = info.parameter.fields.iter();
+        let fields = fields.filter(|field| field.variable.is_none());
+        let (taken, rest): (Vec<_>, Vec<_>) =
+            fields.partition(|field| lane.arguments.iter().any(|a| a.field == *field.key));
+        let mut name = info.parameter.name.to_string();
+        for field in taken.iter().filter(|_| !rest.is_empty()) {
+            name.push(' ');
+            name.push_str(&field.name);
+        }
+        Some(name)
+    }
+
     /// What a lane on `target` holds. An error where no lane can stand there: the argument isn't
     /// on this track or has no control of its own, or a joint control with one lane takes it and
     /// that lane is on its first argument.

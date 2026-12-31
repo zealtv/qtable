@@ -14,10 +14,13 @@ pub enum TriggersEdit {
         before: Option<EntryKey>,
         rows: Vec<NewTriggerRow>,
     },
-    /// Type a row's message again (`/id 3`, `abs /lx/blackout`). Its key and name stay.
+    /// Type a row's message again (`/id 3`, `abs /lx/blackout`). Its key, its name and whether it
+    /// fires on a stop stay.
     Change { row: EntryKey, text: String },
     /// Name a row; an empty name shows its message.
     Rename { row: EntryKey, name: String },
+    /// Say whether a row fires when its track stops playing, as well as when it is asked to.
+    SetOnStop { row: EntryKey, on: bool },
     /// Move a row before the row `before` (to the end when None).
     Move {
         row: EntryKey,
@@ -105,8 +108,9 @@ pub(super) fn apply(
         TriggersEdit::Change { row, text } => {
             let at = known(&row)?;
             let name = triggers.entries[at].name.clone();
-            let parsed = TriggerRow::parse(row, name, &text)
+            let mut parsed = TriggerRow::parse(row, name, &text)
                 .map_err(|e| messages::explain(project, track, &text, e))?;
+            parsed.on_stop = triggers.entries[at].on_stop;
             // A row already reading what its track doesn't have may be retyped around it.
             let kept = messages::Kept::of(project, track, &triggers.entries[at].block);
             if messages::check_references(project, track, &text, &parsed.block, &kept)? {
@@ -118,6 +122,10 @@ pub(super) fn apply(
         TriggersEdit::Rename { row, name } => {
             let at = known(&row)?;
             triggers_mut(project, device)?.entries[at].name = name;
+        }
+        TriggersEdit::SetOnStop { row, on } => {
+            let at = known(&row)?;
+            triggers_mut(project, device)?.entries[at].on_stop = on;
         }
         TriggersEdit::Move { row, before } => {
             let from = known(&row)?;

@@ -16,6 +16,9 @@ the receiver afterwards: no WebSocket, `LISTEN` or `PATH_*` messages. To pick up
   Receivers (qtable uses the service's lowest IPv4 address and its port, or `127.0.0.1` when one of the
   addresses is the computer's own; a service with only IPv6, or port 0, shows nothing). A person can also type `host:port`, or a URL with a path to read only that part of the tree.
   `qtable import <set> <url>` does the same from the command line.
+  If you also announce plain OSC (`_osc._udp`), give both services the same instance name, so that Receivers shows
+  you once, as the row that opens. Under two names you show twice until your namespace is read; then `HOST_INFO`'s
+  `OSC_PORT` tells qtable the two are one.
 - **Asking.** `GET <path>` for the tree, and `GET /?HOST_INFO`. Plain `http://` only: no TLS, redirects,
   compression or keep-alive. The tree must answer `200` within 10 seconds, with at most 8 MiB and JSON nested no deeper than
   about 30 levels of nodes (`HOST_INFO` has the same limits). A failed `HOST_INFO` still imports the tree, but

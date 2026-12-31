@@ -436,11 +436,14 @@ impl Worker {
             | PlannedAction::Follow { .. }
             | PlannedAction::SceneFollow { .. } => {}
         }
-        let adopted = self.consume(&event);
-        if !matches!(
+        if matches!(
             event.action,
             PlannedAction::Send { .. } | PlannedAction::Automate { .. } | PlannedAction::Run { .. }
         ) {
+            self.consume(&event);
+        } else {
+            let moment = self.on_stop.at_event(&self.planner, &event);
+            let adopted = self.consume(&event);
             marks::mark(match event.action {
                 PlannedAction::TrackSilent(_) => "consumed.silent",
                 PlannedAction::StopTrack(_) => "consumed.stop",
@@ -457,12 +460,19 @@ impl Worker {
             // ~2 ms each with 256 driven fields (the launch timing investigation).
             // A scene follow action that changed the tempo or signature moves every
             // envelope's beats from its instant on, so it always syncs.
+            let at = self.effective_floor.sync_at(&event);
             if adopted
                 || self
                     .stages
-                    .automation_changes(&self.planner, &self.clock, event.at)
+                    .automation_changes(&self.planner, &self.clock, at)
             {
-                self.sync_automation(event.at);
+                self.sync_automation(at);
+            }
+            // After the sync, so a row reads and writes the values as the stop left them.
+            if self.fire_stopped(moment, event.at) {
+                self.carries.forget_rehearsals();
+                self.generators
+                    .publish(self.stages.values(), &self.io.reaper);
             }
             self.publisher.mark_dirty();
         }

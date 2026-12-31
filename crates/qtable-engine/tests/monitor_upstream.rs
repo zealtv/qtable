@@ -212,13 +212,13 @@ fn a_monitor_between_two_sources_shows_the_left_one_and_the_clips_own_messages()
     assert_eq!(table(&engine, LAST), ["/own", "/row", "/target"]);
 }
 
-/// A deleted device's messages stay in every Monitor until its id is given out again; the device
-/// that takes the id starts with no rows, and so does one an undo brings back.
+/// A deleted device's messages stay in every Monitor. A new device never takes its id, so they
+/// don't pass for the new one's; a device an undo brings back starts with no rows.
 #[test]
 fn a_new_device_never_takes_over_a_deleted_devices_rows() {
     let receiver = TestReceiver::bind().unwrap();
     let mut set = project(receiver.addr().port());
-    // The list holds the highest id, so the next device made after it goes takes that id.
+    // The list holds the highest id, which the next device made would take were ids given out again.
     const HIGH: DeviceId = DeviceId(11);
     set[TRACK].devices[0].id = HIGH;
     for event in &mut set[TRACK].slots[0].clip.as_mut().unwrap().events {
@@ -280,14 +280,19 @@ fn a_new_device_never_takes_over_a_deleted_devices_rows() {
             at: Some(ChainGap::Before(BETWEEN)),
         },
     );
-    assert_eq!(chain(&engine)[0], HIGH, "the id is given out again");
-    assert_eq!(table(&engine, LAST), ["/target"]);
-    assert_eq!(log(&engine, LAST), ["/target"]);
+    assert_ne!(chain(&engine)[0], HIGH, "the id is not given out again");
+    assert_eq!(
+        table(&engine, LAST),
+        ["/row", "/target"],
+        "they are still the deleted device's"
+    );
 
     // Undone twice, the old list is back, and shows only what it sends from here.
     engine.execute(Command::Undo).unwrap();
     engine.execute(Command::Undo).unwrap();
     assert_eq!(chain(&engine)[0], HIGH);
+    assert_eq!(table(&engine, LAST), ["/target"]);
+    assert_eq!(log(&engine, LAST), ["/target"]);
     fire(&mut engine);
     until(&engine, |e| table(e, LAST).len() == 2);
     assert_eq!(table(&engine, LAST), ["/row", "/target"]);

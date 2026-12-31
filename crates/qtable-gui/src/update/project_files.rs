@@ -1,12 +1,11 @@
 //! Files messages, routed as a complete typed domain.
 use crate::app::App;
 use crate::files::{
-    DiscardAction, Intent, continue_intent, discard_action, finish_save, quit_requested,
-    request_intent, save_to, start_save,
+    DiscardAction, Intent, continue_intent, discard_action, finish_save, open_set, quit_requested,
+    read_set, request_intent, save_to, start_save,
 };
 use crate::messages::{FileMessage, Message};
 use iced::Task;
-use qtable_engine::engine::Command;
 
 pub(super) fn update(app: &mut App, message: FileMessage) -> Task<Message> {
     match message {
@@ -29,13 +28,10 @@ pub(super) fn update(app: &mut App, message: FileMessage) -> Task<Message> {
         }
         FileMessage::OpenPicked(Some(path)) => {
             app.file_work.panel = false;
-            return Task::perform(
-                async move {
-                    let result = qtable_engine::file::load(&path).map_err(|e| e.to_string());
-                    result.map(|project| (path, Box::new(project)))
-                },
-                |result| Message::Files(FileMessage::ProjectLoaded(result)),
-            );
+            app.file_work.loading = true;
+            return Task::perform(async move { read_set(path) }, |set| {
+                Message::Files(FileMessage::ProjectLoaded(set))
+            });
         }
         FileMessage::OpenPicked(None) => app.file_work.panel = false,
         FileMessage::SavePicked(path, after) => {
@@ -47,16 +43,13 @@ pub(super) fn update(app: &mut App, message: FileMessage) -> Task<Message> {
                 app.file_intent_pending = false;
             }
         }
-        FileMessage::ProjectLoaded(result) => match result {
-            Ok((path, project)) => match app.engine.execute(Command::LoadProject(*project)) {
-                Ok(_) => {
-                    app.reset_for_project();
-                    app.path = Some(path);
-                }
-                Err(error) => app.status.show_error(error.to_string()),
-            },
-            Err(error) => app.status.show_error(error),
-        },
+        FileMessage::ProjectLoaded(set) => {
+            app.file_work.loading = false;
+            open_set(app, set);
+        }
+        FileMessage::Handed(files) => return crate::handed::arrived(app, files),
+        FileMessage::TakeHanded => return crate::handed::take(app),
+        FileMessage::HandedRead(read) => crate::handed::place(app, read),
         FileMessage::ProjectSaved(result, stamp, after) => {
             return finish_save(app, result, stamp, after);
         }

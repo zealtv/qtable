@@ -45,7 +45,7 @@ struct LaneDriver {
     slot: usize,
     lane: usize,
     launch: BeatTime,
-    origin: BeatTime,
+    origin: super::timeline::Origin,
     continuation: Option<super::timeline::Continuation>,
     end: Option<BeatTime>,
     /// The lane's points made ready to read, once per state rebuild.
@@ -336,6 +336,19 @@ impl State {
     }
 }
 
+/// The lists of values of the path variable `field` moves, in `before` and in `after`, where they
+/// differ. None for any other argument.
+fn changed_lists<'a>(
+    before: &'a Project,
+    after: &'a Project,
+    field: &FieldRef,
+) -> Option<(&'a VariableValues, &'a VariableValues)> {
+    let ParameterRef { track, device, key } = &field.parameter;
+    let was = before.path_values(*track, *device, key, &field.field)?;
+    let now = after.path_values(*track, *device, key, &field.field)?;
+    (was != now).then_some((was, now))
+}
+
 /// One envelope lane of a voice, as a sync turns it into a driver.
 #[derive(Clone, Debug, PartialEq)]
 struct Source {
@@ -344,7 +357,7 @@ struct Source {
     slot: usize,
     lane: usize,
     launch: BeatTime,
-    origin: BeatTime,
+    origin: super::timeline::Origin,
     continuation: Option<super::timeline::Continuation>,
     end: Option<BeatTime>,
 }
@@ -473,16 +486,26 @@ impl Automation {
                 let Some(current) = project.field(key) else {
                     continue;
                 };
-                let edited = !unchanged
-                    && self
-                        .project
-                        .as_ref()
-                        .and_then(|p| p.field(key))
-                        .is_some_and(|previous| previous.value != current.value);
+                let previous = self.project.as_ref().filter(|_| !unchanged);
+                let stored = previous.and_then(|p| p.field(key)).map(|f| f.value);
+                // The number of a path variable means another value once its list changes: what
+                // stands follows the value, and a stored number that moved with it is no edit.
+                let lists = previous.and_then(|previous| changed_lists(previous, project, key));
+                let edited = lists.is_none() && stored.is_some_and(|was| was != current.value);
                 let held = if edited && old.fields[key].overridden.is_none() {
                     None
                 } else {
                     old.held_value(key, at).map(|v| {
+                        let v = match lists {
+                            // On the stored value, which an undo may have put back by itself.
+                            Some((was, now))
+                                if stored == Some(v) && now.contains(&was.quantise(v)) =>
+                            {
+                                current.value
+                            }
+                            Some((was, now)) => was.followed(v, now),
+                            None => v,
+                        };
                         current
                             .spec
                             .check(v.clamp(current.spec.min, current.spec.max))

@@ -8,12 +8,11 @@ impl Timeline {
             let prior = self
                 .previous(c)
                 .occurrence_at_or_after(position, from)
-                .filter(|at| *at < c.at);
+                .filter(|at| c.at.is_after(*at));
             let linear = position
                 .0
                 .checked_sub(c.position.0)
-                .and_then(|offset| c.at.0.checked_add(offset))
-                .map(BeatTime)
+                .and_then(|offset| c.at.plus(offset))
                 .filter(|at| *at >= from && position <= self.region.end);
             return prior.into_iter().chain(linear).min();
         }
@@ -28,10 +27,9 @@ impl Timeline {
             .filter(|at| *at >= from);
         let repeat = if position >= self.repeat_start() && position <= endpoint && self.period() > 0
         {
-            self.time_at(position, 1).and_then(|at| {
-                let pass = from.0.saturating_sub(at.0).div_ceil(self.period());
-                at.0.checked_add(pass.checked_mul(self.period())?)
-                    .map(BeatTime)
+            self.first_repeat(position).and_then(|at| {
+                let pass = at.until(from).div_ceil(self.period());
+                at.plus(pass.checked_mul(self.period())?)
             })
         } else {
             None
@@ -45,12 +43,11 @@ impl Timeline {
             let prior = self
                 .previous(c)
                 .jump_at_or_after(position, from)
-                .filter(|at| *at < c.at);
+                .filter(|at| c.at.is_after(*at));
             let linear = position
                 .0
                 .checked_sub(c.position.0)
-                .and_then(|offset| c.at.0.checked_add(offset))
-                .map(BeatTime)
+                .and_then(|offset| c.at.plus(offset))
                 .filter(|at| *at >= from && position <= self.region.end);
             return prior.into_iter().chain(linear).min();
         }
@@ -72,12 +69,12 @@ impl Timeline {
         if let Some(c) = self.continuation {
             let prior = self
                 .previous(c)
-                .jump_occurrences(position, from, until.min(c.at));
+                .jump_occurrences(position, from, until.min(c.at.beat()));
             let linear = position
                 .0
                 .checked_sub(c.position.0)
-                .and_then(|offset| c.at.0.checked_add(offset))
-                .is_some_and(|at| at >= from.0 && at < until.0 && position <= self.region.end);
+                .and_then(|offset| c.at.plus(offset))
+                .is_some_and(|at| at >= from && at < until && position <= self.region.end);
             return prior + u64::from(linear);
         }
         if self.region.looping && position >= self.region.loop_end {
@@ -106,12 +103,12 @@ impl Timeline {
         if let Some(c) = self.continuation {
             let prior = self
                 .previous(c)
-                .occurrences(position, from, until.min(c.at));
+                .occurrences(position, from, until.min(c.at.beat()));
             let linear = position
                 .0
                 .checked_sub(c.position.0)
-                .and_then(|offset| c.at.0.checked_add(offset))
-                .is_some_and(|at| at >= from.0 && at < until.0 && position <= self.region.end);
+                .and_then(|offset| c.at.plus(offset))
+                .is_some_and(|at| at >= from && at < until && position <= self.region.end);
             return prior.saturating_add(u64::from(linear));
         }
         let endpoint = if self.region.looping {
@@ -125,31 +122,36 @@ impl Timeline {
         let first = self
             .time_at(position, 0)
             .is_some_and(|at| at >= from && at < until);
-        let repeats = self.time_at(position, 1).map_or(0, |first| {
-            if self.period() == 0 || until <= first {
-                return 0;
-            }
-            let low = from.0.saturating_sub(first.0).div_ceil(self.period());
-            let high = (until.0 - 1 - first.0) / self.period();
-            if high >= low { high - low + 1 } else { 0 }
-        });
+        let repeats = self
+            .first_repeat(position)
+            .map_or(0, |first| self.repeats(first, from, until));
         u64::from(first).saturating_add(repeats)
     }
+
+    /// Where `position` first plays in a repeat of the loop, which may lie before the set's first beat.
+    fn first_repeat(self, position: BeatTime) -> Option<Origin> {
+        self.origin.later(self.region.elapsed_at(position, 1)?)
+    }
+
+    /// How many of the beats a period apart from `first` on fall from `from` up to `until`.
+    fn repeats(self, first: Origin, from: BeatTime, until: BeatTime) -> u64 {
+        let reach = first.until(until);
+        if self.period() == 0 || reach == 0 {
+            return 0;
+        }
+        let low = first.until(from).div_ceil(self.period());
+        let high = (reach - 1) / self.period();
+        if high >= low { high - low + 1 } else { 0 }
+    }
+
     pub fn wraps(self, from: BeatTime, until: BeatTime) -> u64 {
         if let Some(c) = self.continuation {
-            return self.previous(c).wraps(from, until.min(c.at));
+            return self.previous(c).wraps(from, until.min(c.at.beat()));
         }
         if until <= from || self.period() == 0 {
             return 0;
         }
-        let Some(first) = self.time_at(self.repeat_start(), 1) else {
-            return 0;
-        };
-        if until <= first {
-            return 0;
-        }
-        let low = from.0.saturating_sub(first.0).div_ceil(self.period());
-        let high = (until.0 - 1 - first.0) / self.period();
-        if high >= low { high - low + 1 } else { 0 }
+        self.first_repeat(self.repeat_start())
+            .map_or(0, |first| self.repeats(first, from, until))
     }
 }

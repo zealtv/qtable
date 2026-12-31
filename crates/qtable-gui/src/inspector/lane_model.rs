@@ -653,29 +653,15 @@ pub(crate) fn argument_names(
         })
 }
 
-/// The device's name and the lane's, as its header and the chooser show them: its argument's, but
-/// the one lane of a control that takes several goes by the parameter's name, with the arguments'
-/// own where it doesn't take them all.
+/// The device's name and the lane's (`Track::lane_name`), as its header and the chooser show them.
 pub(crate) fn lane_names(
     definitions: &qtable_engine::model::Definitions,
     track: &qtable_engine::model::Track,
     target: &ArgumentRef,
 ) -> (String, String) {
-    let whole = track.lane_numbers(definitions, target).ok();
-    let whole = whole.filter(|lane| lane.kind.is_some());
-    let (Some(lane), Some(info)) = (whole, track.argument_info(definitions, target)) else {
-        return argument_names(definitions, track, target);
-    };
-    let fields = info.parameter.fields.iter();
-    let fields = fields.filter(|field| field.variable.is_none());
-    let (taken, rest): (Vec<_>, Vec<_>) =
-        fields.partition(|field| lane.arguments.iter().any(|a| a.field == *field.key));
-    let mut name = info.parameter.name.to_string();
-    for field in taken.iter().filter(|_| !rest.is_empty()) {
-        name.push(' ');
-        name.push_str(&field.name);
-    }
-    (info.device_name.to_string(), name)
+    let (device, _) = argument_names(definitions, track, target);
+    let lane = track.lane_name(definitions, target);
+    (device, lane.unwrap_or_default())
 }
 
 /// The area between two lines, each of `(ticks, value)`.

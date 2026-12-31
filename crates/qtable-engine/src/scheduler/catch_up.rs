@@ -71,6 +71,11 @@ impl Planner {
                 })
                 .min()
                 .unwrap_or(voice.cursor);
+            if !voice.kept.is_empty()
+                && let Some(clip) = self.project.clip(voice.track, voice.slot)
+            {
+                voice.forget_kept(clip);
+            }
         }
         skipped
     }
@@ -93,7 +98,7 @@ impl Planner {
             HitRef::Message(_) => None,
         };
         let instant = |cursor| {
-            let (_, beat) = timeline.event_at(clip, &voice.order, cursor)?;
+            let beat = voice.place(clip, timeline, cursor)?.beat;
             clock.instant_at(beat)
         };
         let ends = [cursors.start, cursors.end - 1].map(instant);
@@ -123,20 +128,19 @@ impl Planner {
             && (0..clip.events.len()).any(|index| may_miss(chance(index)) || !steady(index))
         {
             let sent = |cursor| {
-                let (index, beat) = timeline.event_at(clip, &voice.order, cursor)?;
+                let place = voice.place(clip, timeline, cursor)?;
                 let hit = PlannedHit {
                     voice,
                     clip,
                     timeline,
-                    index,
-                    beat,
+                    place,
                 };
-                let fires = on(index, clock.instant_at(beat))
-                    && (chance(index).is_always()
+                let fires = on(place.index, clock.instant_at(place.beat))
+                    && (chance(place.index).is_always()
                         || self
                             .draw_of(&hit, clock)
-                            .fires(chance(index), &hit.event().definition));
-                fires.then(|| messages(index))
+                            .fires(chance(place.index), &hit.event().definition));
+                fires.then(|| messages(place.index))
             };
             return Some(cursors.filter_map(sent).sum());
         }
@@ -181,10 +185,9 @@ impl Planner {
         {
             limit = limit.min(end);
         }
-        Some(
-            voice
-                .timeline(clip)
-                .dispatched_events(clip, &voice.order, limit),
-        )
+        let gone = voice
+            .timeline(clip)
+            .dispatched_events(clip, &voice.order, limit);
+        Some(voice.passed_by(limit, gone))
     }
 }

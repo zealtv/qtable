@@ -68,12 +68,20 @@ pub(crate) fn update(app: &mut App, step: Step) -> Task<Message> {
     if !available {
         return release;
     }
+    let label = match step {
+        Step::Undo => app.engine.undo_label(),
+        Step::Redo => app.engine.redo_label(),
+    };
+    let ends = crate::inspector::clip_speed::Ends::before_step(app.project(), label);
     let Some(report) = crate::edit_actions::run_edit_report(app, step.command(), None) else {
         return release;
     };
     // A report from undo or redo is not `is_empty()`; the step's label says what happened.
     if let Some(label) = report.history_step {
         reset_after_history(app);
+        if let Some(ends) = ends {
+            ends.follow(app);
+        }
         // The scheduler applies the restored values after this snapshot: poll promptly.
         app.fast_poll_until = Some(Instant::now() + Duration::from_millis(500));
         let stranded = crate::edit_actions::stranded_text(report.stranded_messages, true)

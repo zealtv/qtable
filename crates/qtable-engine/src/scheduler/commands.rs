@@ -127,6 +127,19 @@ pub(super) struct EffectiveFloor {
 }
 
 impl EffectiveFloor {
+    /// When automation syncs to `event`: at its own instant, but for a follow action carried out ahead
+    /// no earlier than the last command, which has synced already. One due sooner than its lead after
+    /// a launch, or after Follow Actions are turned on, falls before it. Never past its beat.
+    pub(super) fn sync_at(&self, event: &DueEvent) -> Instant {
+        let (PlannedAction::Follow { due, .. } | PlannedAction::SceneFollow { due, .. }) =
+            event.action
+        else {
+            return event.at;
+        };
+        self.at
+            .map_or(event.at, |floor| event.at.max(floor.min(due)))
+    }
+
     pub(super) fn advance(&mut self, envelope: &Envelope, dequeued_at: Instant) -> Instant {
         let policy = policy(&envelope.command);
         let effective = if policy == Policy::Values {
@@ -158,6 +171,60 @@ pub(super) struct Io<'a> {
     pub(super) oneshots: &'a mut oneshots::Queue,
     pub(super) streams: &'a mut streams::Streams,
     pub(super) activity: &'a crate::activity::Activity,
+}
+
+/// What a press of an event reaches.
+pub(super) struct FireIo<'a> {
+    pub(super) tx: &'a mut EventSink,
+    pub(super) reaper: &'a reaper::Reaper,
+    pub(super) oneshots: &'a mut oneshots::Queue,
+    pub(super) activity: &'a crate::activity::Activity,
+    /// When its row lights. None for a press, which the window that made it lights.
+    pub(super) lights: Option<Instant>,
+}
+
+/// Press `event` at `at`, by hand, by a mapping or because its track stopped: queue its messages, run its
+/// setter lines, and tell what came of it. True when it holds a setter line.
+pub(super) fn fire(
+    (track, event): (TrackId, &crate::model::EventRef),
+    at: Instant,
+    (planner, clock): (&Planner, &InternalClock),
+    stages: &mut output_stage::OutputStages,
+    io: FireIo,
+) -> bool {
+    let FireIo {
+        tx,
+        reaper,
+        oneshots,
+        activity,
+        lights,
+    } = io;
+    let fired = (track, event);
+    let time = planner.fired_time(clock, track, at);
+    let set = (&*planner.project, planner.session);
+    let writes = planner
+        .project
+        .track(track)
+        .and_then(|track| track.event_lines(event))
+        .is_some_and(crate::model::MessageBlock::writes);
+    let mut skipped = Vec::new();
+    let waiting = oneshots.waiting();
+    if writes {
+        let previous = stages.write(at, |values, now| {
+            skipped = oneshots.fire_writing(set, values, fired, now, time);
+        });
+        reaper.retire(previous);
+    } else {
+        skipped = oneshots.fire(set, stages.values(), fired, at, time);
+    }
+    let came_to = (oneshots.waiting() > waiting, !skipped.is_empty());
+    if let Some(failed) = planner.press_failed(fired, stages.values(), at, came_to) {
+        activity.row_fired(event, lights, failed);
+    }
+    for skipped in skipped {
+        tx.send(SchedulerEvent::SkippedSend(skipped));
+    }
+    writes
 }
 
 /// Apply one command, making its musical decisions at `effective`: a command held while clip events
@@ -212,7 +279,7 @@ pub(super) fn apply(
     // Streams' gates follow the transport, the valves and Device On, which any command but a fire
     // may change: a value edit sets Device On by hand or by mapping.
     let gates = policy(&command) != Policy::NonTemporal;
-    let sync_automation = matches!(
+    let mut sync_automation = matches!(
         policy(&command),
         Policy::Sync | Policy::Epoch | Policy::Manual(_)
     );
@@ -259,32 +326,14 @@ pub(super) fn apply(
         SchedulerCommand::ReEnableAutomation(fields) => reenable = Some(fields),
         SchedulerCommand::SendAll(device) => stages.send_all(device, effective),
         SchedulerCommand::FireEvent(track, event) => {
-            let time = planner.fired_time(clock, track, effective);
-            let set = (&*planner.project, planner.session);
-            let writes = planner
-                .project
-                .track(track)
-                .and_then(|track| track.event_lines(&event))
-                .is_some_and(crate::model::MessageBlock::writes);
-            let mut skipped = Vec::new();
-            let waiting = oneshots.waiting();
-            if writes {
-                let previous = stages.write(effective, |values, now| {
-                    skipped = oneshots.fire_writing(set, values, (track, &event), now, time);
-                });
-                reaper.retire(previous);
-            } else {
-                let values = stages.values();
-                skipped = oneshots.fire(set, values, (track, &event), effective, time);
-            }
-            let came_to = (oneshots.waiting() > waiting, !skipped.is_empty());
-            let fired = (track, &event);
-            if let Some(failed) = planner.press_failed(fired, stages.values(), effective, came_to) {
-                activity.row_fired(&event, None, failed);
-            }
-            for skipped in skipped {
-                tx.send(SchedulerEvent::SkippedSend(skipped));
-            }
+            let io = FireIo {
+                tx,
+                reaper,
+                oneshots,
+                activity,
+                lights: None,
+            };
+            fire((track, &event), effective, (planner, clock), stages, io);
         }
         SchedulerCommand::Play => {
             if !clock.is_playing() {
@@ -346,6 +395,8 @@ pub(super) fn apply(
         }
         SchedulerCommand::SetFollowActionsEnabled(value) => {
             Arc::make_mut(&mut planner.project).follow_actions_enabled = value;
+            // Voices and the clock change only where a follow action had been carried out ahead.
+            sync_automation = !value && planner.take_back(clock, effective);
         }
         SchedulerCommand::SetGlobalQuantisation(value) => {
             if let Err(e) = planner.set_global_quantisation(value) {
@@ -363,10 +414,15 @@ pub(super) fn apply(
             let (project, controls, quiet) = prepared.into_parts();
             // Keep a reference so the reaper thread frees the old project.
             let previous = Arc::clone(&planner.project);
+            let followed = previous.follow_actions_enabled;
             marks::mark("update.begin");
             let updated = planner.update_validated_project(project, clock, effective);
             marks::mark("update.planner");
             if updated.is_ok() {
+                // An undo or a redo brings the switch in the set.
+                if followed && !planner.project.follow_actions_enabled {
+                    planner.take_back(clock, effective);
+                }
                 oneshots.prune(&planner.project);
                 // Let go of at once: held past the stages' update, it could be the last to hold the
                 // old chains and values, and free them on this thread.

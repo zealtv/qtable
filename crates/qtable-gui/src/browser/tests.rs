@@ -831,3 +831,272 @@ fn rendered_list_has_no_sidebar_or_name_header() {
         "{texts:?}"
     );
 }
+
+/// Where the track columns are scrolled to, in px.
+#[derive(Default)]
+struct ColumnsAt(Option<f32>, Rectangle);
+impl iced::advanced::widget::Operation for ColumnsAt {
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation)) {
+        operate(self);
+    }
+    fn scrollable(
+        &mut self,
+        id: Option<&iced::widget::Id>,
+        bounds: Rectangle,
+        _content: Rectangle,
+        translation: iced::Vector,
+        _state: &mut dyn iced::advanced::widget::operation::Scrollable,
+    ) {
+        if id == Some(&iced::widget::Id::new("session-clip-columns")) {
+            (self.0, self.1) = (Some(translation.x), bounds);
+        }
+    }
+}
+
+fn operate_window(app: &App, tree: &mut Tree, op: &mut dyn iced::advanced::widget::Operation) {
+    let renderer = crate::grid::test_renderer();
+    let mut window = crate::view::view(app);
+    tree.diff(&window);
+    let limits = layout::Limits::new(Size::ZERO, Size::new(1100.0, 900.0));
+    let node = window.as_widget_mut().layout(tree, &renderer, &limits);
+    window
+        .as_widget_mut()
+        .operate(tree, Layout::new(&node), &renderer, op);
+}
+
+/// More tracks than the window shows.
+fn wide_app() -> App {
+    let mut app = app();
+    for _ in 0..20 {
+        assert!(crate::edit_actions::run_edit(
+            &mut app,
+            Command::Edit(ProjectEdit::AddTrack {
+                name: "More".into()
+            })
+        ));
+    }
+    app
+}
+
+#[test]
+fn a_drag_from_the_browser_leaves_the_grid_where_it_was_scrolled() {
+    let mut app = wide_app();
+    let at = |app: &App, tree: &mut Tree| {
+        let mut found = ColumnsAt::default();
+        operate_window(app, tree, &mut found);
+        found.0
+    };
+    let mut tree = Tree::empty();
+    let x = Some(300.0);
+    operate_window(
+        &app,
+        &mut tree,
+        &mut iced::advanced::widget::operation::scrollable::scroll_to::<()>(
+            iced::widget::Id::new("session-clip-columns"),
+            iced::widget::scrollable::AbsoluteOffset { x, y: None },
+        ),
+    );
+    assert_eq!(at(&app, &mut tree), x, "the fixture scrolls");
+    app.cursor = Point::ORIGIN;
+    press(&mut app);
+    assert_eq!(at(&app, &mut tree), x, "pressed");
+    send(&mut app, Message::CursorMoved(Point::new(10.0, 0.0)));
+    assert!(app.device_drag.as_ref().unwrap().moved);
+    assert_eq!(at(&app, &mut tree), x, "dragging");
+    send(&mut app, Message::Browser(Action::Cancel));
+    assert_eq!(at(&app, &mut tree), x, "let go");
+}
+
+/// Held at a side of the tracks, a drag scrolls them after a wait, there and back; elsewhere it doesn't.
+#[test]
+fn a_drag_from_the_browser_scrolls_the_grid_at_its_sides() {
+    use std::time::{Duration, Instant};
+    let mut app = wide_app();
+    let mut tree = Tree::empty();
+    let start = Instant::now();
+    let frame = |app: &App, tree: &mut Tree, ms: u64| {
+        let renderer = crate::grid::test_renderer();
+        let size = Size::new(1100.0, 900.0);
+        let mut window = crate::view::view(app);
+        tree.diff(&window);
+        let limits = layout::Limits::new(Size::ZERO, size);
+        let node = window.as_widget_mut().layout(tree, &renderer, &limits);
+        let mut messages = vec![];
+        window.as_widget_mut().update(
+            tree,
+            &iced::Event::Window(iced::window::Event::RedrawRequested(
+                start + Duration::from_millis(ms),
+            )),
+            Layout::new(&node),
+            iced::mouse::Cursor::Unavailable,
+            &renderer,
+            &mut iced::advanced::clipboard::Null,
+            &mut iced::advanced::Shell::new(&mut messages),
+            &Rectangle::with_size(size),
+        );
+        let mut found = ColumnsAt::default();
+        operate_window(app, tree, &mut found);
+        (found.0.unwrap(), found.1)
+    };
+    let (_, bounds) = frame(&app, &mut tree, 0);
+    let y = bounds.y + 60.0;
+    let hold = |app: &mut App, x: f32| send(app, Message::CursorMoved(Point::new(x, y)));
+    app.cursor = Point::ORIGIN;
+    press(&mut app);
+    hold(&mut app, bounds.center_x());
+    for ms in (0..1000).step_by(16) {
+        assert_eq!(frame(&app, &mut tree, ms).0, 0.0, "not at a side");
+    }
+    hold(&mut app, bounds.x + bounds.width - 2.0);
+    for ms in (1000..1240).step_by(16) {
+        assert_eq!(frame(&app, &mut tree, ms).0, 0.0, "waiting, {ms}");
+    }
+    let mut at = 0.0;
+    for ms in (1240..2000).step_by(16) {
+        at = frame(&app, &mut tree, ms).0;
+    }
+    assert!(at > 100.0, "scrolled to {at}");
+    hold(&mut app, bounds.x + 2.0);
+    for ms in (2000..6000).step_by(16) {
+        at = frame(&app, &mut tree, ms).0;
+    }
+    assert_eq!(at, 0.0, "and back to the start");
+}
+
+/// Draw the whole window, as a frame does.
+fn draw_window(app: &App) {
+    draw_scrolled(app, &[]);
+}
+
+/// The same, with each of these scrollables first scrolled to its x and y.
+fn draw_scrolled(app: &App, scrolls: &[(&'static str, f32, f32)]) {
+    let mut tree = Tree::empty();
+    let renderer = &mut crate::grid::test_renderer();
+    let size = Size::new(1100.0, 900.0);
+    let mut window = crate::view::view(app);
+    tree.diff(&window);
+    let node =
+        window
+            .as_widget_mut()
+            .layout(&mut tree, renderer, &layout::Limits::new(Size::ZERO, size));
+    for &(id, x, y) in scrolls {
+        let mut scroll = iced::advanced::widget::operation::scrollable::scroll_to::<()>(
+            iced::widget::Id::new(id),
+            iced::widget::scrollable::AbsoluteOffset {
+                x: Some(x),
+                y: Some(y),
+            },
+        );
+        window
+            .as_widget_mut()
+            .operate(&mut tree, Layout::new(&node), renderer, &mut scroll);
+    }
+    window.as_widget().draw(
+        &tree,
+        renderer,
+        &iced::Theme::Light,
+        &iced::advanced::renderer::Style {
+            text_color: iced::Color::BLACK,
+        },
+        Layout::new(&node),
+        iced::mouse::Cursor::Unavailable,
+        &Rectangle::with_size(size),
+    );
+}
+
+/// The Outputs' columns, their headings, the blank beside them and their foot all take an app.
+#[test]
+fn the_whole_outputs_part_of_the_grid_takes_an_app() {
+    let app = app();
+    draw_window(&app);
+    let geometry = app.browser.geometry.borrow();
+    for key in ["outputs", "outputs-header", "outputs-foot"] {
+        let zones = &geometry[key];
+        assert!(
+            zones
+                .iter()
+                .any(|(zone, target)| *target == DropTarget::Outputs && zone.width > 0.0),
+            "{key}: {zones:?}"
+        );
+    }
+}
+
+/// The pointer often moves several times between two draws, and the window is built again after each:
+/// the drag still knows what it is over, and a drop then lands.
+#[test]
+fn a_drag_knows_what_it_is_over_between_two_draws() {
+    let mut app = app();
+    draw_window(&app);
+    let (zone, target) = app.browser.geometry.borrow()["tracks"][0];
+    app.cursor = Point::ORIGIN;
+    press(&mut app);
+    for step in 0..4 {
+        let at = Point::new(zone.center_x() + step as f32, zone.center_y());
+        send(&mut app, Message::CursorMoved(at));
+        let drag = app.device_drag.as_ref().unwrap();
+        assert_eq!((drag.over, &drag.refused), (Some(target), &None), "{step}");
+        let _built_and_not_drawn = crate::view::view(&app);
+    }
+    let revision = app.project_revision();
+    send(&mut app, Message::Browser(Action::Release));
+    assert_ne!(app.project_revision(), revision, "the device landed");
+}
+
+/// What the window stops showing takes no drop once it has been drawn without it.
+#[test]
+fn a_part_no_longer_shown_takes_no_drop() {
+    let mut app = app();
+    draw_window(&app);
+    let shown = |app: &App| app.browser.geometry.borrow().contains_key("chain");
+    app.browser
+        .geometry
+        .borrow_mut()
+        .insert("chain", Vec::new());
+    assert!(shown(&app));
+    app.chrome.outputs_open = false;
+    draw_window(&app);
+    assert!(!shown(&app));
+}
+
+/// With the grid scrolled along and down, a drop lands on the column under the pointer, not on the one
+/// that was there before it scrolled.
+#[test]
+fn a_drop_on_a_scrolled_grid_lands_on_the_column_shown() {
+    let mut app = wide_app();
+    for _ in 0..40 {
+        assert!(crate::edit_actions::run_edit(
+            &mut app,
+            Command::Edit(ProjectEdit::AddScene {
+                at: 0,
+                name: String::new()
+            })
+        ));
+    }
+    draw_window(&app);
+    let zones = |app: &App, key: &str| app.browser.geometry.borrow()[key].clone();
+    let (first, body) = (zones(&app, "tracks")[0], zones(&app, "tracks")[1]);
+    let (head, main) = (zones(&app, "tracks-header")[0], zones(&app, "main")[0]);
+    let pitch = body.0.x - first.0.x;
+    let top = Point::new(first.0.x + 10.0, head.0.y + head.0.height + 5.0);
+    let title = Point::new(first.0.x + 10.0, head.0.center_y());
+    let over = |app: &App, at| hit(&app.browser.geometry, at);
+    let track = |app: &App, n: usize| Some(DropTarget::Column(app.project().tracks[n].id));
+    assert_eq!(
+        (over(&app, top), over(&app, title)),
+        (track(&app, 0), track(&app, 0))
+    );
+
+    let along = 3.0 * pitch;
+    draw_scrolled(
+        &app,
+        &[
+            ("session-clip-columns", along, 0.0),
+            ("session-header-columns", along, 0.0),
+            (crate::grid::SCENE_ROWS, 0.0, 400.0),
+        ],
+    );
+    assert_eq!(over(&app, top), track(&app, 3), "scrolled along and down");
+    assert_eq!(over(&app, title), track(&app, 3), "its title");
+    let on_main = Point::new(main.0.center_x(), top.y);
+    assert_eq!(over(&app, on_main), Some(main.1), "Main, scrolled down");
+}

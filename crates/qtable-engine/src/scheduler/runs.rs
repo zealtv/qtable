@@ -51,6 +51,37 @@ impl Runs {
         }
     }
 
+    /// The hits that write, in the voice's playback order.
+    pub(super) fn order(&self) -> &[usize] {
+        &self.order
+    }
+
+    /// The first beat not yet run, `now` at the earliest: what was due before an edit went before it.
+    pub(super) fn ran_by(&self, now: BeatTime) -> BeatTime {
+        let next = self.ran.map(|ran| BeatTime(ran.0.saturating_add(1)));
+        next.map_or(now, |next| next.max(now))
+    }
+
+    /// Whether the hits of `beat` that write have run; true where none writes.
+    pub(super) fn has_run(&self, beat: BeatTime) -> bool {
+        self.order.is_empty() || self.ran >= Some(beat)
+    }
+
+    /// Take the hits of the clip at another speed. `last` gives the beat on which the last hit that
+    /// ran falls now, from their order; none before `now` runs any more.
+    pub(super) fn rescale(
+        &mut self,
+        (track, clip, order): (Option<&Track>, &Clip, &[usize]),
+        last: impl FnOnce(&[usize]) -> Option<BeatTime>,
+        now: BeatTime,
+    ) {
+        if self.order.is_empty() {
+            return;
+        }
+        self.order = writing(track, clip, order);
+        self.ran = last(&self.order).max(now.0.checked_sub(1).map(BeatTime));
+    }
+
     /// Take the hits of an edited clip. Where `passed` is given (the hits, or which of them write,
     /// changed) no beat before it runs any more: what was due by the edit went before it, so a
     /// hit an edit puts there is one the playhead has passed.
@@ -231,23 +262,23 @@ impl Planner {
         let timeline = voice.timeline(clip);
         let (mut hits, mut first_read, mut writes) = (Vec::<RunHit>::new(), 0, false);
         let mut seen: Vec<usize> = Vec::new();
-        for (index, beat) in (timeline.dispatched_events(clip, &voice.order, beat)..)
-            .map_while(|cursor| timeline.event_at(clip, &voice.order, cursor))
-            .take_while(|&(_, at)| at == beat)
+        let first = timeline.dispatched_events(clip, &voice.order, beat);
+        for place in (first..)
+            .map_while(|cursor| voice.place(clip, timeline, cursor))
+            .take_while(|place| place.beat == beat)
         {
             let hit = PlannedHit {
                 voice,
                 clip,
                 timeline,
-                index,
-                beat,
+                place,
             };
             let event = hit.event();
             let lane = &event.definition;
             // Counted whether they play or not, as a send counts them.
             let same = |&before: &usize| clip.events[before].definition == *lane;
             let turn = seen.iter().copied().filter(|before| same(before)).count();
-            seen.push(index);
+            seen.push(place.index);
             let lines = self.run_lines_of(track, clip, event);
             if lines.is_empty() {
                 continue;
@@ -340,6 +371,11 @@ impl Planner {
         self.run_deadlines.remove(&(voice, beat));
         if let Some(voice) = self.voices.iter_mut().find(|v| v.id == voice) {
             voice.runs.ran = voice.runs.ran.max(Some(beat));
+            if !voice.kept.is_empty()
+                && let Some(clip) = self.project.clip(voice.track, voice.slot)
+            {
+                voice.forget_kept(clip);
+            }
         }
     }
 

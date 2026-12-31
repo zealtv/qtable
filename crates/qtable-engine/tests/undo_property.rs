@@ -53,6 +53,7 @@ kinds!(
     AddDevice,
     PasteDevices,
     LoadPreset,
+    LoadPresetOnNewTrack,
     DuplicateDevices,
     MoveDevice,
     RemoveDevices,
@@ -122,6 +123,7 @@ kinds!(
     RenameClips,
     SetClipMarkers,
     SetClipLength,
+    ChangeClipSpeed,
     SetClipLooping,
     SetClipLegato,
     SetClipsActive,
@@ -146,6 +148,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::AddDevice { .. } => Kind::AddDevice,
         ProjectEdit::PasteDevices { .. } => Kind::PasteDevices,
         ProjectEdit::LoadPreset { .. } => Kind::LoadPreset,
+        ProjectEdit::LoadPresetOnNewTrack { .. } => Kind::LoadPresetOnNewTrack,
         ProjectEdit::DuplicateDevices { .. } => Kind::DuplicateDevices,
         ProjectEdit::MoveDevice { .. } => Kind::MoveDevice,
         ProjectEdit::RemoveDevices { .. } => Kind::RemoveDevices,
@@ -215,6 +218,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::RenameClips { .. } => Kind::RenameClips,
         ProjectEdit::SetClipMarkers { .. } => Kind::SetClipMarkers,
         ProjectEdit::SetClipLength { .. } => Kind::SetClipLength,
+        ProjectEdit::ChangeClipSpeed { .. } => Kind::ChangeClipSpeed,
         ProjectEdit::SetClipLooping { .. } => Kind::SetClipLooping,
         ProjectEdit::SetClipLegato { .. } => Kind::SetClipLegato,
         ProjectEdit::SetClipsActive { .. } => Kind::SetClipsActive,
@@ -422,7 +426,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 at: None,
             }
         }
-        Kind::LoadPreset => {
+        Kind::LoadPreset | Kind::LoadPresetOnNewTrack => {
             // A device of the set as its preset, its first Output, where it names one, gone from
             // the set half the time, so a load both reuses an Output and adds one.
             let (_, device) = *rng.pick(&v.devices())?;
@@ -431,9 +435,16 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 output.name = rng.word();
                 output.output.destination.port = 9400 + rng.below(100) as u16;
             }
+            let preset = Box::new(preset);
+            if kind == Kind::LoadPresetOnNewTrack {
+                return Some(ProjectEdit::LoadPresetOnNewTrack {
+                    name: rng.word(),
+                    preset,
+                });
+            }
             ProjectEdit::LoadPreset {
                 track: *rng.pick(&tracks)?,
-                preset: Box::new(preset),
+                preset,
                 at: None,
             }
         }
@@ -1237,6 +1248,18 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 track,
                 slot,
                 length: BeatTime(960 * (1 + rng.below(8) as u64)),
+            }
+        }
+        Kind::ChangeClipSpeed => {
+            let (track, slot) = *rng.pick(&clips)?;
+            ProjectEdit::ChangeClipSpeed {
+                track,
+                slot,
+                change: if rng.flip() {
+                    SpeedChange::Half
+                } else {
+                    SpeedChange::Double
+                },
             }
         }
         Kind::SetClipLooping => {

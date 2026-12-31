@@ -19,6 +19,7 @@ pub(crate) fn handle(app: &mut App, message: Message) -> Option<Message> {
             super::clip_markers::text(app, track, slot, field, text)
         }
         Message::SetMarker(track, slot, field) => super::clip_markers::set(app, track, slot, field),
+        Message::Speed(track, slot, change) => super::clip_speed::press(app, track, slot, change),
         Message::Info(hover) => app.info.update(hover),
         Message::ToggleSection(tab, section) => {
             app.toggle_detail_section(tab, section);

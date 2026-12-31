@@ -1,10 +1,10 @@
 # The set file format
 
-A set (a project) saves as RON text, by convention with the `.qtable` extension. Sets saved before that name was chosen end in `.ron`: they open and save the same way, under their own names. The first lines of the file name its format:
+A set (a project) saves as RON text, by convention with the `.qtable` extension. Sets saved before that name was chosen end in `.ron`: they open and save the same way, under their own names. On a Mac, `qtable.app` opens a `.qtable` file you double-click in Finder; open a `.ron` set with the **Open** button, since other programs use that extension too. The first lines of the file name its format:
 
 ```ron
 (
-    version: 32,
+    version: 33,
     project: ( ... ),
 )
 ```
@@ -13,7 +13,7 @@ A set (a project) saves as RON text, by convention with the `.qtable` extension.
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, format 30 (release 4.7.0) read formats 24 to 29, format 31 (release 4.10.0) read formats 24 to 30, and format 32 reads formats 24 to 31 through frozen readers (`file/v24.rs` to `file/v31.rs`) as well as its own format 32. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 31 as a set it then saves as format 32. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, format 30 (release 4.7.0) read formats 24 to 29, format 31 (release 4.10.0) read formats 24 to 30, format 32 (release 4.12.0) read formats 24 to 31, and format 33 reads formats 24 to 32 through frozen readers (`file/v24.rs` to `file/v32.rs`) as well as its own format 33. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 32 as a set it then saves as format 33. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
@@ -449,6 +449,16 @@ It keeps an argument's `variable` and a Surface's `send_at_play`, and refuses `j
 
 `crates/qtable-engine/tests/fixtures/format-31/` holds sets the format-31 writer saved (the `version: 31` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, and give each frozen reader a set that holds a Delivery, a Remap or a mapping to `SendAll`, which it refuses. `v32-processors.ron`, beside that directory, holds all three, and the current writer saves it byte for byte.
 
+Format 33 gave a Triggers row a field, so this reader and the format-29 and format-30 readers read a Triggers device through format 32's copy of it (below).
+
+## The frozen format-32 reader
+
+`file/v32.rs` reads exactly what format 32 holds, on the same terms as the format-31 reader. Format 32 shipped in release 4.12.0. Its copies follow the one chain format 33 changed: the file, `Project`, a track, a track's devices (the device and its kind), and a Triggers device with its rows. A row kept one shape from format 29 to format 32, so the readers for formats 29 to 31 read a Triggers device through the same copies; format 28's has its own. What has no copy, a definition, a clip or a mapping among them, it reads through the live model, and the first change to one of those types brings its copy here.
+
+**The rule:** a field added to a live type later must still be refused by the v32 reader, and by the older ones. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v32.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
+
+`crates/qtable-engine/tests/fixtures/format-32/` holds sets the format-32 writer saved (the `version: 32` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, read a Triggers preset of each format from 28 on, and give each of those readers a row that holds `on_stop`, which it refuses. `v33-stop-rows.ron`, beside that directory, holds two such rows, and the current writer saves it byte for byte.
+
 ## Delivery and Remap (format 32)
 
 [processors.md](processors.md) says what the two are for. A Delivery and a Remap are processors: they act on the messages that reach them, whatever sent those, so any chain takes one, a group's, an output's and Main's too. A field at its default is left out of the file, so a new one of either is `Delivery(())` or `Remap(())`.
@@ -521,6 +531,7 @@ kind: Triggers((
 - `entries` holds the rows in list order, at most 128. Each has a `key`, lowercase letters, digits, `_` or `-`, fixed when the row is made and unique in the list; a hit names it as `definition: (device: ..., key: ...)`, as it names a Surface's event, and so does a mapping's `Event` control. Reordering the rows re-points nothing.
 - A row's `path` and `arguments` store as a clip's message lane's do (see "Clip-owned messages" above): `Relative` or `Absolute`, and at most 16 finite, typed values. A row with no `arguments` sends a bare address. A row may hold expressions, as a message lane does (`/{pick(0..3)}/go {rand(0, 9)}`); they store as typed.
 - `name` is optional, shown instead of the message when set, and left out while empty.
+- `on_stop: true` (format 33) makes the row fire when its track stops playing, as well as when a clip, a hand or a mapping fires it. Left out when off. A set from an older format opens with it off in every row.
 - A hit of a row holds no `arguments` and no variable pins: the row holds the message, so a change to it changes what every hit sends.
 - Two rows may hold the same message.
 

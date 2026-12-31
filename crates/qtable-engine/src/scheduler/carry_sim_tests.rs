@@ -639,3 +639,65 @@ fn nothing_is_rehearsed_where_nothing_needs_it() {
         assert_eq!(counted, 0, "{what}");
     }
 }
+
+/// Half or Double Speed pressed while a late output owes hits and an early one has sent some ahead: each hit
+/// that writes and reads says the same on every output, its chance and its count among them.
+#[test]
+fn a_change_of_speed_leaves_every_output_the_same_reads() {
+    let block = "surface.cue += 1\n/n/{hit.n} {surface.cue}";
+    // A sixteenth is 125 ms: four hits are owed, and as many sent ahead.
+    for (change, late, chance) in [SpeedChange::Half, SpeedChange::Double]
+        .into_iter()
+        .flat_map(|change| [500.0, -500.0].map(|late| (change, late)))
+        .flat_map(|(change, late)| [100, 50].map(|chance| (change, late, chance)))
+    {
+        for alone in [false, true] {
+            let mut p = set(&[block], late);
+            if alone {
+                p.tracks[0].route = Route::single(B);
+            }
+            let clip = p.tracks[0].slots[0].clip.as_mut().unwrap();
+            let first = clip.events[0].clone();
+            clip.events = (0..4)
+                .map(|n| Event {
+                    position: BeatTime(n * 240),
+                    chance: Chance::new(chance).unwrap(),
+                    ..first.clone()
+                })
+                .collect();
+            let mut sim = started(p);
+            sim.run_until(sim.start + MS(1010));
+            let mut p = (*sim.planner.project).clone();
+            let press = ProjectEdit::ChangeClipSpeed {
+                track: CLIPS,
+                slot: 0,
+                change,
+            };
+            edit::apply(&mut p, press).unwrap();
+            let speed = crate::ingress::ClipSpeed {
+                track: CLIPS,
+                clip: p.tracks[0].slots[0].clip.as_ref().unwrap().id,
+                doublings: change.doublings(),
+            };
+            let update = crate::ingress::ValidatedProject::from_edit(p).with_speeds(vec![speed]);
+            let prepared =
+                parameter_controls::PreparedProject::on_scheduler(update, sim.stages.controls());
+            sim.command(SchedulerCommand::UpdateValidatedProject(prepared));
+            sim.run_until(sim.start + MS(4000));
+            let case = format!("{change:?}, {late} ms late, chance {chance}, alone {alone}");
+            let sent = heard(&sim, B);
+            assert!(sent.len() > 6, "{case}: {sent:?}");
+            if !alone {
+                let on_time = heard(&sim, A);
+                let both = on_time.len().min(sent.len());
+                assert_eq!(on_time[..both], sent[..both], "{case}");
+            }
+            // Each writes one more than the hit before it that went, whatever went ahead of its beat.
+            for (n, line) in sent.iter().enumerate() {
+                let cue = line.rsplit(' ').next().unwrap();
+                assert_eq!(cue, (n + 1).to_string(), "{case}: {sent:?}");
+            }
+            assert!(sim.uncarried.is_empty(), "{case}");
+        }
+    }
+}

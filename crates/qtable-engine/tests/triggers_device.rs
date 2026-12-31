@@ -733,6 +733,63 @@ fn changing_renaming_and_moving_a_row_keep_its_key() {
     );
 }
 
+/// Whether a row fires on a stop is its own setting: one undo step, and what else is done to the
+/// row leaves it.
+#[test]
+fn a_row_marked_to_fire_on_a_stop_stays_marked_through_its_other_edits() {
+    let marked = |project: &Project| -> Vec<String> {
+        let rows = triggers(project).entries.iter();
+        rows.filter(|r| r.on_stop)
+            .map(|r| r.key.0.clone())
+            .collect()
+    };
+    let set_on = |row: &str, on| ProjectEdit::EditTriggers {
+        device: LIST,
+        edit: TriggersEdit::SetOnStop { row: key(row), on },
+    };
+    let mut engine = Engine::new(set(9)).unwrap();
+    assert!(marked(engine.project()).is_empty(), "off in a new row");
+    let edit = set_on("t2", true);
+    assert_eq!(edit.label(), "Fire on Stop");
+    engine.execute(Command::Edit(edit)).unwrap();
+    assert_eq!(marked(engine.project()), ["t2"]);
+    for edit in [
+        TriggersEdit::Change {
+            row: key("t2"),
+            text: "/dark 1".into(),
+        },
+        TriggersEdit::Rename {
+            row: key("t2"),
+            name: "Dark".into(),
+        },
+        TriggersEdit::Move {
+            row: key("t2"),
+            before: Some(key("t1")),
+        },
+    ] {
+        engine
+            .execute(Command::Edit(ProjectEdit::EditTriggers {
+                device: LIST,
+                edit,
+            }))
+            .unwrap();
+        assert_eq!(marked(engine.project()), ["t2"]);
+    }
+    for _ in 0..3 {
+        engine.execute(Command::Undo).unwrap();
+        assert_eq!(marked(engine.project()), ["t2"]);
+    }
+    engine.execute(Command::Undo).unwrap();
+    assert!(marked(engine.project()).is_empty(), "one undo step");
+    engine.execute(Command::Redo).unwrap();
+    engine.execute(Command::Edit(set_on("t2", false))).unwrap();
+    assert!(marked(engine.project()).is_empty());
+    let error = engine
+        .execute(Command::Edit(set_on("t9", true)))
+        .unwrap_err();
+    assert!(error.to_string().contains("no such row"), "{error}");
+}
+
 #[test]
 fn removing_rows_removes_their_lanes_hits_and_mappings_in_one_undo_step() {
     let mut p = set(9000);

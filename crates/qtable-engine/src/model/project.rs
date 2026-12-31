@@ -546,6 +546,9 @@ pub struct Project {
     /// clamp the width; the model keeps the number.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane_label_width: Option<u16>,
+    /// Never stored: keeps a device's id from being given to another (`next_device_id`).
+    #[serde(skip)]
+    pub issued_devices: IssuedDevices,
 }
 
 impl Default for Project {
@@ -564,6 +567,7 @@ impl Default for Project {
             mappings: Vec::new(),
             definitions: Definitions::default(),
             lane_label_width: None,
+            issued_devices: IssuedDevices::default(),
         }
     }
 }

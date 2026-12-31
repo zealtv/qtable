@@ -399,6 +399,11 @@ done
 
 echo "package-macos.sh"
 
+# The value at a key path in the packaged app's Info.plist; nothing when there is none.
+plist_value() {
+    plutil -extract "$1" raw -o - "$T/Info.plist" 2>/dev/null || true
+}
+
 if [ "$(uname -s)" = Darwin ]; then
     new_fixture
     succeeds "package a tree" tools/package-macos.sh "$T/zips"
@@ -414,6 +419,14 @@ if [ "$(uname -s)" = Darwin ]; then
     done
     unzip -p "$zip" '*/qtable.app/Contents/Info.plist' > "$T/Info.plist"
     assert "app's Info.plist names the icon and the version" sh -c "grep -q '<string>qtable</string>' '$T/Info.plist' && grep -q '<key>CFBundleIconFile</key>' '$T/Info.plist' && grep -q '<string>3.8.0</string>' '$T/Info.plist'"
+    assert "app's Info.plist is a valid property list" plutil -lint -s "$T/Info.plist"
+    for type in 0:set:qtable 1:preset:qpreset; do
+        i=${type%%:*} kind=${type#*:} extension=${type##*:}
+        kind=${kind%%:*}
+        assert "the app owns the type of a qtable $kind" test "$(plist_value "CFBundleDocumentTypes.$i.LSItemContentTypes.0") $(plist_value "CFBundleDocumentTypes.$i.LSHandlerRank")" = "io.github.zealtv.qtable.$kind Owner"
+        assert "that type is .$extension files" test "$(plist_value "UTExportedTypeDeclarations.$i.UTTypeIdentifier") $(plist_value "UTExportedTypeDeclarations.$i.UTTypeTagSpecification.public\\.filename-extension.0")" = "io.github.zealtv.qtable.$kind $extension"
+    done
+    assert "the app claims no .ron files" sh -c "! grep -qw ron '$T/Info.plist'"
     mkdir "$T/unzipped" && ditto -x -k "$zip" "$T/unzipped"
     assert "the zip carries a link to /Applications beside the app" sh -c "test \"\$(readlink '$T'/unzipped/qtable-v3.8.0-macos-*/Applications)\" = /Applications"
     assert "the unzipped qtable.app's signature verifies (sealed, not just the binary)" sh -c "codesign --verify --deep --strict '$T'/unzipped/qtable-v3.8.0-macos-*/qtable.app"

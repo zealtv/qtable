@@ -39,7 +39,7 @@ pub(super) fn update(app: &mut App, message: EditMessage) -> Task<Message> {
         EditMessage::AddTrack => execute_edit(
             app,
             Command::Edit(ProjectEdit::AddTrack {
-                name: format!("Track {}", app.project().clip_tracks().count() + 1),
+                name: crate::edit_actions::next_track_name(app),
             }),
         ),
         EditMessage::AddScene => super::scene_actions::insert(app),

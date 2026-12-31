@@ -301,7 +301,7 @@ fn main_stands_for_an_output_that_sends_where_main_does_if_the_track_sends_to_ma
     // Even beside an Output that sends there too.
     let same = add_output(&mut set, "Video", "localhost", 9000);
     let before = set.clone();
-    assert_eq!(preset.outputs_in(&set, track), [Some(main)]);
+    assert_eq!(preset.outputs_in(&set, Some(track)), [Some(main)]);
     load(&mut set, track, &preset).unwrap();
     assert_eq!(set.outputs, before.outputs);
     assert_eq!(set.tracks[0].route, Route::single(main));
@@ -309,7 +309,7 @@ fn main_stands_for_an_output_that_sends_where_main_does_if_the_track_sends_to_ma
     // The name still goes first.
     let mut named = before.clone();
     let bopos = add_output(&mut named, "bopOS", "10.0.0.9", 7000);
-    assert_eq!(preset.outputs_in(&named, track), [Some(bopos)]);
+    assert_eq!(preset.outputs_in(&named, Some(track)), [Some(bopos)]);
     load(&mut named, track, &preset).unwrap();
     assert_eq!(named.tracks[0].route, Route::Outputs(vec![main, bopos]));
 
@@ -318,14 +318,14 @@ fn main_stands_for_an_output_that_sends_where_main_does_if_the_track_sends_to_ma
     let desk = add_output(&mut elsewhere, "Desk", "127.0.0.1", 7100);
     let routes = vec![(track, Route::single(desk))];
     change(&mut elsewhere, ProjectEdit::SetTrackRoutes { routes });
-    assert_eq!(preset.outputs_in(&elsewhere, track), [Some(same)]);
+    assert_eq!(preset.outputs_in(&elsewhere, Some(track)), [Some(same)]);
     load(&mut elsewhere, track, &preset).unwrap();
     assert_eq!(elsewhere.tracks[0].route, Route::Outputs(vec![same, desk]));
 
     // One Main stands for beside one it doesn't: the first adds nothing.
     let two = preset_naming(&[("bopOS", "localhost", 9000), ("Wall", "10.0.0.1", 7000)]);
     let mut both = before;
-    assert_eq!(two.outputs_in(&both, track), [Some(main), None]);
+    assert_eq!(two.outputs_in(&both, Some(track)), [Some(main), None]);
     load(&mut both, track, &two).unwrap();
     let wall = both.outputs.last().unwrap();
     assert_eq!((both.outputs.len(), wall.name.as_str()), (2, "Wall"));

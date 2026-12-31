@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::edit::{EditReport, ProjectEdit};
 use crate::history::{History, Joined, Step};
-use crate::ingress::Submission;
+use crate::ingress::{ClipSpeed, Submission};
 pub use crate::ingress::{CommandContext, Gesture, Receipt, ValidatedProject, ValueEdit};
 use crate::model::{
     BeatTime, EventRef, GlobalQuantisation, Project, SceneId, TICKS_PER_BEAT, Tempo, TrackId,
@@ -301,6 +301,7 @@ impl Engine {
         step: Option<&'static str>,
         gesture: Option<Gesture>,
         quiet: bool,
+        speeds: Vec<ClipSpeed>,
     ) -> Result<(), EngineError> {
         // `edit::apply` has checked the candidate: structural edits validate
         // the whole project; SetParameter(s) atomically check only named values.
@@ -311,25 +312,24 @@ impl Engine {
             self.forget_reissued(&project);
             // The send controls are built here, from those of the last project sent, so the
             // scheduler only merges the changed strips' slots.
-            self.scheduler
-                .prepare(ValidatedProject::from_edit(project.clone()), quiet)
+            let update = ValidatedProject::from_edit(project.clone()).with_speeds(speeds.clone());
+            self.scheduler.prepare(update, quiet)
         } else {
             scheduler::SchedulerCommand::UpdateParameters(ValueEdit::new(project.clone(), fields))
         };
         self.scheduler
             .send(command)
             .map_err(EngineError::Scheduler)?;
-        self.commit(project, step, gesture);
+        self.commit(project, step, gesture, speeds);
         if structural {
             self.meter_moved.edited(&self.project, Instant::now());
         }
         Ok(())
     }
-    /// Clear the sent log of every device id `after` holds and the set doesn't yet: a new device
-    /// may be given a deleted one's id (`Project::next_device_id`), and would take over its rows
-    /// in a Monitor. An undo or redo that brings a device back clears its id too, since another
-    /// device may have held it meanwhile. Called before the scheduler has the change, so nothing
-    /// the new device sends is lost.
+    /// Clear the sent log of every device id `after` holds and the set doesn't yet, so that a device
+    /// an undo or redo brings back starts empty in a Monitor. A new device's id is its own
+    /// (`Project::next_device_id`) and has no rows to clear. Called before the scheduler has the
+    /// change, so nothing the device sends from then on is lost.
     fn forget_reissued(&self, after: &Project) {
         let ids = |project: &Project| -> Vec<crate::model::DeviceId> {
             project
@@ -354,7 +354,14 @@ impl Engine {
     /// mappings), which leaves the open step and the redo stack alone. With a `gesture` that the top step
     /// carries, the change joins that step instead; if that leaves the set as the step found it,
     /// the step disappears and the content identity it began with returns.
-    fn commit(&mut self, after: Project, step: Option<&'static str>, gesture: Option<Gesture>) {
+    /// `speeds` are the clips whose speed the change changed, if it did nothing else.
+    fn commit(
+        &mut self,
+        after: Project,
+        step: Option<&'static str>,
+        gesture: Option<Gesture>,
+        speeds: Vec<ClipSpeed>,
+    ) {
         let before = std::mem::replace(&mut self.project, after);
         self.bump_revision();
         if before == self.project {
@@ -371,6 +378,7 @@ impl Engine {
             match gesture.map(|gesture| self.history.join(gesture, &self.project)) {
                 Some(Joined::Step) => {
                     self.history.extend_dropped(dropped);
+                    self.history.extend_speeds(speeds);
                     self.content_id = self.fresh_content_id();
                     return;
                 }
@@ -395,6 +403,7 @@ impl Engine {
                 before_id: self.content_id,
                 gesture,
                 dropped,
+                speeds,
             });
         }
         self.content_id = self.fresh_content_id();
@@ -815,7 +824,7 @@ impl Engine {
         if project == self.project {
             return false;
         }
-        self.commit(project, None, None);
+        self.commit(project, None, None, Vec::new());
         true
     }
 
@@ -890,10 +899,27 @@ impl Engine {
                 };
                 let step = edit.makes_step().then(|| edit.label());
                 let quiet = edit.silent();
+                let speeds = match &edit {
+                    ProjectEdit::ChangeClipSpeed {
+                        track,
+                        slot,
+                        change,
+                    } => self
+                        .project
+                        .clip(*track, *slot)
+                        .map(|clip| ClipSpeed {
+                            track: *track,
+                            clip: clip.id,
+                            doublings: change.doublings(),
+                        })
+                        .into_iter()
+                        .collect(),
+                    _ => Vec::new(),
+                };
                 let mut project = self.project.clone();
                 let report =
                     crate::edit::apply(&mut project, edit).map_err(EngineError::Project)?;
-                self.apply_parameter_edit(project, fields, step, context.gesture, quiet)?;
+                self.apply_parameter_edit(project, fields, step, context.gesture, quiet, speeds)?;
                 return Ok(report);
             }
             Command::LoadProject(mut project) => {
@@ -934,7 +960,7 @@ impl Engine {
                 // Keep the owned project current so a save writes the new tempo.
                 let mut project = self.project.clone();
                 project.tempo = tempo;
-                self.commit(project, Some(SET_TEMPO), context.gesture);
+                self.commit(project, Some(SET_TEMPO), context.gesture, Vec::new());
             }
             Command::SetTimeSignature(signature) => {
                 signature
@@ -945,7 +971,8 @@ impl Engine {
                     .map_err(EngineError::Scheduler)?;
                 let mut project = self.project.clone();
                 project.time_signature = signature;
-                self.commit(project, Some(SET_TIME_SIGNATURE), context.gesture);
+                let label = Some(SET_TIME_SIGNATURE);
+                self.commit(project, label, context.gesture, Vec::new());
             }
             Command::SetFollowActionsEnabled(value) => {
                 self.scheduler
@@ -953,7 +980,8 @@ impl Engine {
                     .map_err(EngineError::Scheduler)?;
                 let mut project = self.project.clone();
                 project.follow_actions_enabled = value;
-                self.commit(project, Some("Set Follow Actions"), context.gesture);
+                let label = Some("Set Follow Actions");
+                self.commit(project, label, context.gesture, Vec::new());
             }
             Command::SetGlobalQuantisation(value) => {
                 value.validate().map_err(EngineError::InvalidQuantisation)?;
@@ -962,7 +990,8 @@ impl Engine {
                     .map_err(EngineError::Scheduler)?;
                 let mut project = self.project.clone();
                 project.global_quantisation = value;
-                self.commit(project, Some("Set Global Quantisation"), context.gesture);
+                let label = Some("Set Global Quantisation");
+                self.commit(project, label, context.gesture, Vec::new());
             }
             Command::FireEvent { track, event } => {
                 if self.project.event(track, &event).is_none() {
@@ -1184,6 +1213,8 @@ fn retire(scheduler: SchedulerHandle) -> Option<std::thread::JoinHandle<()>> {
         .ok()
 }
 
+#[cfg(test)]
+mod clip_speed_tests;
 #[cfg(test)]
 mod generator_tests;
 #[cfg(test)]

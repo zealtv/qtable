@@ -137,6 +137,25 @@ impl Device {
     }
 }
 
+impl Project {
+    /// The values of the path variable that the argument `field` of `parameter` moves; None for an
+    /// argument of any other parameter than `TARGET_PATH`.
+    pub(crate) fn path_values(
+        &self,
+        track: TrackId,
+        device: DeviceRef,
+        parameter: &ParameterKey,
+        field: &FieldKey,
+    ) -> Option<&VariableValues> {
+        if parameter.0 != TARGET_PATH {
+            return None;
+        }
+        let DeviceRef::Chain(device) = device;
+        let mut variables = self.track(track)?.device(device)?.path_variables().iter();
+        Some(&variables.find(|v| v.key.0 == field.0)?.values)
+    }
+}
+
 /// A path variable as an argument of `TARGET_PATH`.
 fn variable_info(variable: &PathVariable) -> FieldInfo<'_> {
     FieldInfo {

@@ -319,9 +319,11 @@ mod tests {
             PlannedAction::RetireVoice,
             PlannedAction::StopTrack(TrackId(1)),
             PlannedAction::Follow {
+                track: TrackId(1),
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
                 meter: clock.meter_at(BeatTime::ZERO),
+                due: start,
             },
             PlannedAction::SceneFollow {
                 scene: crate::model::SceneId(1),
@@ -329,6 +331,7 @@ mod tests {
                 launch_beat: BeatTime::ZERO,
                 tempo: clock.tempo(),
                 meter: clock.meter_at(BeatTime::ZERO),
+                due: start,
             },
         ] {
             let event = DueEvent {

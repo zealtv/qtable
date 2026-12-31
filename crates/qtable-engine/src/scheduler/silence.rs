@@ -1,6 +1,6 @@
 //! One transition check for silence notifications.
 use super::events::EventSink;
-use super::{DueEvent, PlannedAction, Planner, SchedulerEvent, TrackId, io};
+use super::{DueEvent, PlannedAction, Planner, SchedulerEvent, TrackId, io, planner};
 
 impl Planner {
     /// Include queued launches and dummy clips, but exclude ended voices retained
@@ -48,8 +48,22 @@ impl Planner {
             return (Vec::new(), self.consume_action(event).err());
         }
         let before = self.sounding_tracks();
+        // A stop with a launch after it, still waiting: the wait counts as sounding, and the clip that
+        // ends here is reported all the same.
+        let ends = match event.action {
+            PlannedAction::StopTrack(track) => self.stops_before.get(&track).and_then(|stop| {
+                let plays =
+                    |v: &planner::Voice| v.track == track && !v.silent && v.launch < stop.beat;
+                self.voices.iter().any(plays).then_some(track)
+            }),
+            _ => None,
+        };
         let error = self.consume_action(event).err();
-        (self.silenced_since(before), error)
+        let mut silent = self.silenced_since(before);
+        if let Some(track) = ends.filter(|track| !silent.contains(track)) {
+            silent.push(track);
+        }
+        (silent, error)
     }
 }
 

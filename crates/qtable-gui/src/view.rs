@@ -7,7 +7,7 @@ use iced::Element;
 use qtable_engine::model::TrackId;
 
 pub(crate) fn view(app: &App) -> Element<'_, Message> {
-    app.browser.geometry.borrow_mut().clear();
+    app.browser.geometry.borrow_mut().outdate();
     let grid = grid::view_with_outputs(
         app.project(),
         &app.snapshot,

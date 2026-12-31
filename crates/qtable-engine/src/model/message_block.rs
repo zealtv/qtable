@@ -534,6 +534,8 @@ struct StoredRow {
     arguments: Option<Vec<MessageArgument>>,
     #[serde(default, deserialize_with = "present")]
     lines: Option<Vec<MessageLine>>,
+    #[serde(default)]
+    on_stop: bool,
 }
 
 fn stored_block(
@@ -593,6 +595,7 @@ impl<'de> Deserialize<'de> for TriggerRow {
             key: held.key,
             name: held.name,
             block: stored_block(held.path, held.arguments, held.lines).map_err(D::Error::custom)?,
+            on_stop: held.on_stop,
         })
     }
 }
@@ -605,11 +608,15 @@ impl Serialize for TriggerRow {
         };
         let fields = 1
             + usize::from(!self.name.is_empty())
+            + usize::from(self.on_stop)
             + single.map_or(1, |m| 1 + usize::from(!m.arguments.is_empty()));
         let mut s = s.serialize_struct("TriggerRow", fields)?;
         s.serialize_field("key", &self.key)?;
         if !self.name.is_empty() {
             s.serialize_field("name", &self.name)?;
+        }
+        if self.on_stop {
+            s.serialize_field("on_stop", &true)?;
         }
         if let Some(m) = single {
             s.serialize_field("path", &m.path)?;

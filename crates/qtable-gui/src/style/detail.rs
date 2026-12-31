@@ -164,6 +164,9 @@ pub const TRIGGERS_NUMBER_END: f32 = 17.0;
 pub const TRIGGERS_NAME_WIDTH: f32 = 92.0;
 /// The read-out of the note or key mapped to a row, with the 4 px at its right.
 pub const TRIGGERS_NOTE_WIDTH: f32 = 34.0;
+/// The square of a row that fires when the track stops, and the room it takes beside the note.
+pub const TRIGGERS_STOP_MARK: f32 = 8.0;
+pub const TRIGGERS_STOP_ROOM: f32 = TRIGGERS_STOP_MARK + CONTROL_GAP;
 /// The device Path's field at the foot, open.
 pub const TRIGGERS_PATH_WIDTH: f32 = 150.0;
 /// The Monitor's expanded face: one cell as wide as a Surface's face plus its editor, and the

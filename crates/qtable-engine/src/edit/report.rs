@@ -32,6 +32,10 @@ pub struct EditReport {
     pub cornered_points: usize,
     /// Fades of a colour's lane that such a write turned into ones round the wheel.
     pub wheel_fades: usize,
+    /// Hits that Double Speed moved down half a tick, to a whole one.
+    pub rounded_hits: usize,
+    /// Envelope points it moved so.
+    pub rounded_points: usize,
     /// Lanes with a loop of their own that joined another's, written out as one pass of it.
     pub joined_loops: usize,
     /// Arguments that had no lane, or an empty one, where the others of their control had, and
@@ -123,6 +127,8 @@ impl EditReport {
         self.converted_points += other.converted_points;
         self.cornered_points += other.cornered_points;
         self.wheel_fades += other.wheel_fades;
+        self.rounded_hits += other.rounded_hits;
+        self.rounded_points += other.rounded_points;
         self.joined_loops += other.joined_loops;
         self.joined_held += other.joined_held;
         self.shared_definition_users = self

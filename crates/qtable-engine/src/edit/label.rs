@@ -28,7 +28,9 @@ impl ProjectEdit {
             ProjectEdit::EditEnvelope { .. } => "Edit Envelope",
             ProjectEdit::AddDevice { .. } => "Add Device",
             ProjectEdit::PasteDevices { .. } => "Paste Devices",
-            ProjectEdit::LoadPreset { .. } => "Load Preset",
+            ProjectEdit::LoadPreset { .. } | ProjectEdit::LoadPresetOnNewTrack { .. } => {
+                "Load Preset"
+            }
             ProjectEdit::DuplicateDevices { .. } => "Duplicate Devices",
             ProjectEdit::MoveDevice { .. } => "Move Device",
             ProjectEdit::RemoveDevices { .. } => "Delete Devices",
@@ -65,6 +67,7 @@ impl ProjectEdit {
                 TriggersEdit::Add { .. } => "Add Triggers",
                 TriggersEdit::Change { .. } => "Change Trigger",
                 TriggersEdit::Rename { .. } => "Rename Trigger",
+                TriggersEdit::SetOnStop { .. } => "Fire on Stop",
                 TriggersEdit::Move { .. } => "Move Trigger",
                 TriggersEdit::Remove(rows) if rows.len() == 1 => "Delete Trigger",
                 TriggersEdit::Remove(_) => "Delete Triggers",
@@ -132,6 +135,7 @@ impl ProjectEdit {
             ProjectEdit::RenameClips { .. } => "Rename Clips",
             ProjectEdit::SetClipMarkers { .. } => "Set Clip Markers",
             ProjectEdit::SetClipLength { .. } => "Set Clip Length",
+            ProjectEdit::ChangeClipSpeed { change, .. } => change.name(),
             ProjectEdit::SetClipLooping { .. } => "Set Clip Loop",
             ProjectEdit::SetClipLegato { .. } => "Set Clip Legato",
             ProjectEdit::SetClipsActive { .. } => "Set Clip Activator",

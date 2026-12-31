@@ -110,6 +110,8 @@ pub(crate) fn discard_action(answer: MessageDialogResult) -> DiscardAction {
 pub(crate) struct Work {
     /// The open or save dialog is up.
     pub(crate) panel: bool,
+    /// A set or a preset that is to be opened is being read.
+    pub(crate) loading: bool,
     /// Saves being written that nothing follows.
     saves: usize,
     /// Quit when they are written.
@@ -217,7 +219,40 @@ pub(crate) fn continue_intent(app: &mut App, intent: Intent) -> Task<Message> {
                 |value| Message::Files(FileMessage::OpenPicked(value)),
             )
         }
+        Intent::Handed => crate::handed::read(app),
         Intent::Close(id) => iced::window::close(id),
+    }
+}
+
+/// A set read from its file, or why it couldn't be.
+pub(crate) type NewSet = Result<(PathBuf, Box<Project>), String>;
+
+/// It asks the disk, so only a task may call it.
+pub(crate) fn read_set(path: PathBuf) -> NewSet {
+    match qtable_engine::file::load(&path) {
+        Ok(project) => Ok((path, Box::new(project))),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// Put a set just read in place of the one that is open. False if it can't be: the status bar
+/// says why, and nothing changes.
+pub(crate) fn open_set(app: &mut App, set: NewSet) -> bool {
+    let opened = set.and_then(|(path, project)| {
+        (app.engine.execute(Command::LoadProject(*project)))
+            .map(|_| path)
+            .map_err(|error| error.to_string())
+    });
+    match opened {
+        Ok(path) => {
+            app.reset_for_project();
+            app.path = Some(path);
+            true
+        }
+        Err(error) => {
+            app.status.show_error(error);
+            false
+        }
     }
 }
 
@@ -319,5 +354,7 @@ pub(crate) fn finish_save(
 pub(crate) enum Intent {
     New,
     Open,
+    /// Open the files macOS handed over (`handed`).
+    Handed,
     Close(iced::window::Id),
 }

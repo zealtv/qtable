@@ -507,3 +507,114 @@ fn rename_in_a_slots_menu_gives_the_keys_to_the_name() {
     assert_eq!(names(&window.app, OUTSIDE)[0], "XY");
     assert!(window.app.project().clip(OUTSIDE, 0).unwrap().active);
 }
+
+fn edit(app: &mut App, edit: ProjectEdit) {
+    assert!(crate::edit_actions::run_edit(app, Command::Edit(edit)));
+    // The end of the gesture, so the next edit is an undo step of its own.
+    let _ = crate::update::update(app, Message::ReleaseKeys);
+}
+
+fn add_scene_at_the_top(app: &mut App) {
+    let name = "New".into();
+    edit(app, ProjectEdit::AddScene { at: 0, name });
+}
+
+#[test]
+fn a_selected_groups_slot_keeps_its_scene_when_an_edit_or_an_undo_moves_the_rows() {
+    for folded in [false, true] {
+        // An edit moves the rows down, then the next key.
+        let mut moved = app(folded);
+        click_group(&mut moved, 1);
+        add_scene_at_the_top(&mut moved);
+        stays_on_the_group(&moved, 2);
+        key(&mut moved, Key::Named(Named::Delete), Modifiers::NONE);
+        assert_eq!(names(&moved, FIRST), ["-", "B", "-", "-"], "D went");
+        assert_eq!(names(&moved, SECOND), ["-", "C", "-", "-"]);
+
+        // An undo moves them up, then the next key.
+        let mut undone = app(folded);
+        add_scene_at_the_top(&mut undone);
+        click_group(&mut undone, 2);
+        let _ = crate::undo::update(&mut undone, crate::undo::Step::Undo);
+        assert_eq!(undone.project().scenes.len(), ROWS);
+        stays_on_the_group(&undone, 1);
+        key(&mut undone, Key::Named(Named::Delete), Modifiers::NONE);
+        assert_eq!(names(&undone, FIRST), ["B", "-", "-"], "D went");
+        assert_eq!(names(&undone, SECOND), ["C", "-", "-"]);
+
+        // Scenes reordered under it.
+        let mut reordered = app(folded);
+        click_group(&mut reordered, 0);
+        edit(&mut reordered, ProjectEdit::MoveScene { from: 0, to: 2 });
+        stays_on_the_group(&reordered, 2);
+    }
+}
+
+#[test]
+fn an_open_menu_on_a_groups_slot_acts_on_its_scene_after_the_rows_move() {
+    use crate::context_menu::MenuTarget;
+    let mut app = app(false);
+    menu_on_group(&mut app, 1);
+    // As a controller's edit, which leaves the menu open.
+    let name = "New".into();
+    let add = Command::Edit(ProjectEdit::AddScene { at: 0, name });
+    crate::edit_actions::submit(&mut app, add).unwrap();
+    app.validate_overlay();
+    assert!(app.menu_target() == Some(MenuTarget::GroupSlot));
+    crate::clip_actions::delete(&mut app);
+    assert_eq!(names(&app, FIRST), ["-", "B", "-", "-"], "D went");
+    assert_eq!(names(&app, SECOND), ["-", "C", "-", "-"]);
+}
+
+#[test]
+fn a_groups_slot_whose_scene_goes_leaves_nothing_selected_for_delete() {
+    use crate::context_menu::MenuTarget;
+    let mut app = app(false);
+    menu_on_group(&mut app, 1);
+    let scenes = vec![app.project().scenes[1].id];
+    let remove = Command::Edit(ProjectEdit::RemoveScenes { scenes });
+    crate::edit_actions::submit(&mut app, remove).unwrap();
+    app.validate_overlay();
+    assert!(
+        app.menu_target() != Some(MenuTarget::GroupSlot),
+        "it closes"
+    );
+    assert_eq!(app.selection.cell, None);
+    let revision = app.project_revision();
+    key(&mut app, Key::Named(Named::Delete), Modifiers::NONE);
+    assert_eq!(
+        app.project_revision(),
+        revision,
+        "no clip and no track goes"
+    );
+}
+
+/// The group itself goes, by an undo of the grouping or by Ungroup: its tracks stay, and none of them is left selected for Delete.
+#[test]
+fn a_groups_slot_whose_group_goes_leaves_nothing_selected_for_delete() {
+    for ungroup in [false, true] {
+        let mut app = app(false);
+        let tracks = vec![AFTER];
+        let group = Command::Edit(ProjectEdit::CreateGroup { tracks });
+        crate::edit_actions::submit(&mut app, group).unwrap();
+        let project = app.project();
+        let made = project.tracks.iter().find(|t| t.id == AFTER).unwrap();
+        let made = made.group.expect("it is in the new group");
+        let owner = crate::selection::ColumnOwner::Group(made);
+        let click = Action::SelectColumn(owner, Some(0));
+        let _ = crate::update::update(&mut app, Message::Grid(click));
+        assert_eq!(app.selection.tracks, [AFTER], "its track is selected");
+        if ungroup {
+            let edit = Command::Edit(ProjectEdit::Ungroup { group: made });
+            crate::edit_actions::submit(&mut app, edit).unwrap();
+        } else {
+            let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+        }
+        assert!(app.project().track(made).is_none());
+        assert_eq!(app.selection.cell, None);
+        let revision = app.project_revision();
+        key(&mut app, Key::Named(Named::Delete), Modifiers::NONE);
+        assert_eq!(app.project_revision(), revision, "no track goes");
+        assert!(app.project().track(AFTER).is_some());
+    }
+}

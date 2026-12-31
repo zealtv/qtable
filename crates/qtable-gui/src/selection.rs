@@ -308,8 +308,7 @@ impl SelectionState {
         Some((group, cell.row, slots))
     }
 
-    /// The selected slot named by track and scene, taken before an edit so `follow` can find it
-    /// again after one.
+    /// The selected slot named by track and scene.
     pub(crate) fn corner(
         &self,
         project: &qtable_engine::model::Project,
@@ -318,18 +317,42 @@ impl SelectionState {
         Some((clip, SlotKey::of(project, clip)?))
     }
 
+    /// The selected slot, a clip track's or a group's, with the scene it stands in: taken before
+    /// an edit so `follow` can find it again after one.
+    pub(crate) fn held(&self, project: &qtable_engine::model::Project) -> Option<HeldSlot> {
+        if let Some((was, key)) = self.corner(project) {
+            return Some(HeldSlot::Clip(was, key));
+        }
+        let (group, row, _) = self.group_slots(project)?;
+        Some(HeldSlot::Group(group, row, project.scenes.get(row)?.id))
+    }
+
     /// After an edit that changed the set, the selected slot still names the slot it named
-    /// before (`corner`), wherever scenes were inserted, removed or reordered, or nothing when
+    /// before (`held`), wherever scenes were inserted, removed or reordered, or nothing when
     /// its track or scene went. Never another slot the user didn't pick (decided 2026-12-16).
     /// A path that selected another slot meanwhile is left alone.
     pub(crate) fn follow(
         &mut self,
-        corner: Option<(grid::Selection, SlotKey)>,
+        held: Option<HeldSlot>,
         project: &qtable_engine::model::Project,
     ) {
-        let Some((was, key)) = corner.filter(|(was, _)| self.clip == Some(*was)) else {
-            return;
-        };
+        match held {
+            Some(HeldSlot::Clip(was, key)) if self.clip == Some(was) => {
+                self.follow_clip(was, key, project);
+            }
+            Some(HeldSlot::Group(group, was, scene)) if self.clip.is_none() => {
+                self.follow_group(group, was, scene, project);
+            }
+            _ => {}
+        }
+    }
+
+    fn follow_clip(
+        &mut self,
+        was: grid::Selection,
+        key: SlotKey,
+        project: &qtable_engine::model::Project,
+    ) {
         match key.resolve(project) {
             Some(now) => {
                 self.clip = Some(now);
@@ -344,10 +367,50 @@ impl SelectionState {
             None => {
                 self.clip = None;
                 self.clips = ClipSelection::default();
-                self.clear_cell();
+                self.leave_slot();
             }
         }
     }
+
+    /// The selected slot's scene, track or group went, so nothing stays selected. The slot's tracks were
+    /// selected only for it: left selected, the next Delete would remove the tracks themselves.
+    fn leave_slot(&mut self) {
+        self.clear_cell();
+        self.owner = None;
+        self.tracks.clear();
+        self.anchor = None;
+    }
+
+    fn follow_group(
+        &mut self,
+        group: TrackId,
+        was: usize,
+        scene: SceneId,
+        project: &qtable_engine::model::Project,
+    ) {
+        let Some(cell) = self
+            .cell
+            .as_mut()
+            .filter(|c| c.active && c.owner == ColumnOwner::Group(group) && c.row == was)
+        else {
+            return;
+        };
+        let now = project.scenes.iter().position(|s| s.id == scene);
+        // The group may go and leave its tracks, as when it is undone.
+        if let Some(now) = now.filter(|_| project.track(group).is_some()) {
+            cell.row = now;
+        } else {
+            self.leave_slot();
+        }
+    }
+}
+
+/// What `SelectionState::held` found selected before an edit, and the scene it stood in.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum HeldSlot {
+    Clip(grid::Selection, SlotKey),
+    /// A group's slot: the group, its row then, and that row's scene.
+    Group(TrackId, usize, SceneId),
 }
 
 /// A clip slot named by its track and scene, which stay true when tracks or scenes are

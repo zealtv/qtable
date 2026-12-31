@@ -40,12 +40,16 @@ pub enum PlannedAction {
     /// Retire a cut-off voice after its positively delayed tail, including dummy clips.
     RetireVoice,
     Follow {
+        track: TrackId,
         /// Original timer position, retained to validate consumption.
         beat: BeatTime,
         /// Timer position, or the current beat when stale; clamped timers are spent.
         launch_beat: BeatTime,
         /// The signature and bar origin at `launch_beat`, a scheduled scene change included.
         meter: crate::model::Meter,
+        /// The instant of `launch_beat`: after the event's own where a track sends early, and
+        /// what the action does then waits for the beat.
+        due: Instant,
     },
     SceneFollow {
         scene: SceneId,
@@ -56,6 +60,8 @@ pub enum PlannedAction {
         /// Tempo, signature and bar origin at `launch_beat`, a scheduled scene change included.
         tempo: Tempo,
         meter: crate::model::Meter,
+        /// The instant of `launch_beat`, as for `Follow`.
+        due: Instant,
     },
     /// A global-quantised track stop, independent of track delay.
     StopTrack(TrackId),
@@ -80,6 +86,34 @@ pub(super) struct PendingStop {
     /// Left by a clip deactivated while it waited to launch, at that launch point. No press of Stop
     /// asked for it, so the first press replaces it.
     pub left: bool,
+    pub followed: Option<Followed>,
+}
+
+/// The follow action that queued a launch or a stop, carried out ahead of its beat. None once a press
+/// by hand has made the launch or the stop its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Followed {
+    /// The follow action's beat, which what it queued may come after.
+    pub beat: BeatTime,
+    pub by: By,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    /// The clip playing as this voice.
+    Clip(u64),
+    Scene,
+}
+
+/// A scene's follow action carried out ahead of its beat, still to come.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct SceneAhead {
+    pub beat: BeatTime,
+    /// The scene whose follow action it is, and what it drew.
+    pub scene: SceneId,
+    pub queued: super::follow_choice::QueuedFollow,
+    /// The scene launched last before it.
+    pub last: Option<SceneId>,
 }
 
 #[derive(Clone)]
@@ -89,13 +123,19 @@ pub(super) struct Voice {
     pub(super) clip: ClipId,
     pub(super) slot: usize,
     pub(super) launch: BeatTime,
+    pub(super) followed: Option<Followed>,
     /// Where elapsed clip time begins; before `launch` for a legato take-over.
-    pub(super) origin: BeatTime,
+    pub(super) origin: timeline::Origin,
+    /// The voice this one takes its place over from, for a Legato launch, if that one lasts until then.
+    pub(super) takes_over: Option<u64>,
+    /// Where a Linked follow action counts the clip's length from: `launch`, moved with the content by
+    /// a change of speed. An Unlinked one counts from `launch` whatever the speed.
+    pub(super) linked_from: timeline::Origin,
     /// Legacy pass count; live Loop-off uses a content-position continuation.
     pub(super) passes: u64,
     pub(super) continuation: Option<timeline::Continuation>,
     /// Origins inherited by lanes unlinked during playback; others take the voice's `origin`.
-    pub(super) envelope_origins: HashMap<crate::model::ArgumentRef, BeatTime>,
+    pub(super) envelope_origins: HashMap<crate::model::ArgumentRef, timeline::Origin>,
     pub(super) envelope_continuations: HashMap<crate::model::ArgumentRef, timeline::Continuation>,
     pub(super) cutoff: Option<BeatTime>,
     /// Musical cutoff retained across discarded clock segments and transport stops.
@@ -105,6 +145,8 @@ pub(super) struct Voice {
     pub(super) jump_cursors: HashMap<TrackId, BeatTime>,
     pub(super) output_cursors: HashMap<TrackId, u64>,
     pub(super) order: Vec<usize>,
+    /// The hits around the playhead at the last change of speed, until they have gone (`keep_place`).
+    pub(super) kept: Vec<keep_place::Kept>,
     /// Each lane, and each Triggers row the clip hits, that shuffles or steps, with its own hits
     /// in `order`'s order: its count of hits before a beat is a shuffle's or step's k. Empty
     /// for a clip that counts nothing.
@@ -143,7 +185,10 @@ impl Voice {
         }
     }
 
-    pub(super) fn envelope_origin(&self, envelope: &crate::model::AutomationEnvelope) -> BeatTime {
+    pub(super) fn envelope_origin(
+        &self,
+        envelope: &crate::model::AutomationEnvelope,
+    ) -> timeline::Origin {
         if envelope.region.is_some() {
             self.envelope_origins
                 .get(&envelope.target)
@@ -209,6 +254,18 @@ impl Candidates {
         clock: &impl TempoClock,
         now: Instant,
     ) {
+        // A clip's follow action launches, cuts off or stops on its own track alone. On an early track
+        // it may find many clips waiting there, and on the others.
+        if let PlannedAction::Follow { track, .. } = consumed.action {
+            self.0.retain(|(id, _)| {
+                let voice = planner.voices.iter().find(|v| v.id == *id);
+                voice.is_some_and(|voice| voice.track != track)
+            });
+            let own = planner.voices.iter().filter(|v| v.track == track);
+            self.0
+                .extend(own.map(|v| (v.id, planner.next(v, clock, now))));
+            return;
+        }
         if !matches!(
             consumed.action,
             PlannedAction::Send { .. }
@@ -236,6 +293,8 @@ impl Candidates {
 #[derive(Clone)]
 pub struct Planner {
     pub(super) project: Arc<Project>,
+    /// The project's rows that fire when their track stops.
+    pub(super) on_stop: on_stop::Rows,
     pub(super) voices: Vec<Voice>,
     pub(super) resume_clips: Vec<(TrackId, ClipId)>,
     pub(super) rng: u64,
@@ -245,17 +304,25 @@ pub struct Planner {
     pub(super) serial: u64,
     pub(super) base_lookahead: Duration,
     pub(super) lookahead: Duration,
+    /// How far ahead of its beat the set's earliest track sends: zero in a set with none early.
+    pub(super) early: Duration,
     pub(super) jump_deadlines: HashMap<(u64, u64, TrackId), Instant>,
     pub(super) deadlines: HashMap<(u64, u64, TrackId), Instant>,
     /// The instants of runs whose beats the clock can no longer map, by voice and beat.
     pub(super) run_deadlines: HashMap<(u64, BeatTime), Instant>,
     pub(super) stops: HashMap<TrackId, PendingStop>,
+    /// The stop still to come on a track where a scene has queued a clip for after it, ahead of its beat.
+    /// The clip that plays is cut off there already; this is for the report of its silence, for
+    /// clients, and for Cancel Scene Launch.
+    pub(super) stops_before: HashMap<TrackId, PendingStop>,
     pub(super) last_triggered_scene: Option<SceneId>,
     /// Voices the last scene launch created or reused, so Cancel Scene Launch drops
     /// only those still waiting, not clips launched by hand since.
     pub(super) scene_voices: Vec<u64>,
     pub(super) scene_queued: Option<super::follow_choice::QueuedFollow>,
     pub(super) scene_timer: Option<(SceneId, BeatTime)>,
+    /// The scenes' follow actions carried out ahead, until their beats pass (`settle`).
+    pub(super) scenes_ahead: Vec<SceneAhead>,
     /// The tempo and signature change of the last scene launched, for the clock to schedule. A
     /// launch by hand takes it at once (`launch_scene`); a scene follow action launches against a
     /// clock of its own, so its change waits here (`adopt_transport_change`).
@@ -306,23 +373,27 @@ impl Planner {
             .validate_stored()
             .map_err(|e| invalid(&e.to_string()))?;
         let base_lookahead = lookahead;
-        let lookahead = delay::lookahead(&project, base_lookahead)?;
+        let early = delay::max_early(&project)?;
         Ok(Self {
             rng: project.random_seed,
             session: crate::model::session_seed(),
+            on_stop: on_stop::rows(&project),
             project: Arc::new(project),
             voices: Vec::new(),
             resume_clips: Vec::new(),
             serial: 0,
             base_lookahead,
-            lookahead,
+            lookahead: base_lookahead.max(early),
+            early,
             deadlines: HashMap::new(),
             jump_deadlines: HashMap::new(),
             run_deadlines: HashMap::new(),
             stops: HashMap::new(),
+            stops_before: HashMap::new(),
             last_triggered_scene: None,
             scene_voices: Vec::new(),
             scene_timer: None,
+            scenes_ahead: Vec::new(),
             transport_change: None,
             late_drops: Vec::new(),
             scene_queued: None,
@@ -342,6 +413,7 @@ impl Planner {
         let packet = self
             .next_packet(voice, clock)
             .into_iter()
+            .chain(self.next_end(voice, clock, now))
             .chain(self.next_jump(voice, clock))
             .chain(self.next_run(voice, clock))
             .min_by_key(|event| (event.at, scene_follow::priority(event)))
@@ -362,13 +434,20 @@ impl Planner {
                 cursor: voice.cursor,
             });
         let follow = self.follow_beat(voice).and_then(|beat| {
-            let (launch_beat, at) = follow::follow_position(clock, beat, now)?;
+            let (launch_beat, due) = follow::follow_position(clock, beat, now)?;
+            let spent = launch_beat > beat;
             Some(DueEvent {
-                at,
+                at: if spent {
+                    due
+                } else {
+                    self.clip_follow_at(voice.track, beat, due, clock, now)
+                },
                 action: PlannedAction::Follow {
+                    track: voice.track,
                     beat,
                     launch_beat,
                     meter: clock.meter_at(launch_beat),
+                    due,
                 },
                 voice: voice.id,
                 cursor: voice.cursor,
@@ -429,6 +508,7 @@ impl Planner {
             let stop_event = copy
                 .stops
                 .iter()
+                .chain(&copy.stops_before)
                 .filter_map(|(&track, stop)| {
                     let at = due_at(clock, stop.beat, now)?;
                     Some(DueEvent {
@@ -482,6 +562,11 @@ impl Planner {
     /// positively delayed send from before the change may still be to come. True when a change
     /// was taken.
     pub fn settle(&mut self, clock: &mut impl TempoClock, now: Instant) -> bool {
+        if !self.scenes_ahead.is_empty()
+            && let Some(beat) = clock.beat_at(now)
+        {
+            self.scenes_ahead.retain(|scene| scene.beat > beat);
+        }
         // Asked at every pass while a change waits: no copy of the clock before it is due.
         let due = |change: crate::clock::TransportChange| {
             clock.beat_at(now).is_some_and(|beat| beat >= change.beat)
@@ -577,14 +662,24 @@ impl Planner {
                 launch_beat,
                 tempo,
                 meter,
-            } => self.apply_scene_follow(scene, beat, launch_beat, tempo, meter, event.at),
+                due,
+            } => {
+                // As if at the beat, however far ahead of it.
+                let clock = InternalClock::at_position(tempo, meter, launch_beat, due);
+                let ahead = event.at < due;
+                self.apply_scene_follow(scene, beat, launch_beat, clock, due, ahead)
+            }
             PlannedAction::Follow {
                 beat,
                 launch_beat,
                 meter,
-            } => self.apply_follow(event.voice, beat, launch_beat, meter),
+                due,
+                ..
+            } => self.apply_follow(event.voice, beat, launch_beat, meter, event.at < due),
             PlannedAction::StopTrack(track) => {
-                if let Some(beat) = self.stops.get(&track).map(|stop| stop.beat) {
+                if let Some(stop) = self.stops_before.remove(&track) {
+                    self.end_before_launch(track, stop.beat, event.at);
+                } else if let Some(beat) = self.stops.get(&track).map(|stop| stop.beat) {
                     self.stop_at(track, beat, Some(event.at));
                 }
                 return Ok(());
@@ -627,6 +722,11 @@ impl Planner {
                                     })
                                     .min()
                                     .unwrap_or(v.cursor);
+                                if !v.kept.is_empty()
+                                    && let Some(clip) = self.project.clip(v.track, v.slot)
+                                {
+                                    v.forget_kept(clip);
+                                }
                             }
                         }
                         _ => {}

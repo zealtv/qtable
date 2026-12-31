@@ -95,6 +95,12 @@ pub enum ProjectEdit {
         /// As `AddDevice`'s.
         at: Option<crate::model::ChainGap>,
     },
+    /// Add a track at the end, as `AddTrack` does, and place a preset on it, as `LoadPreset` does. One
+    /// edit, so that its undo and its redo are a preset's load and send nothing (`silent`).
+    LoadPresetOnNewTrack {
+        name: String,
+        preset: Box<Preset>,
+    },
     /// Copies in chain order, directly after the last selected device. Each copied Surface gets
     /// its own copy of its definition (fresh id, same keys).
     DuplicateDevices {
@@ -475,6 +481,15 @@ pub enum ProjectEdit {
         slot: usize,
         length: BeatTime,
     },
+    /// Half Speed or Double Speed: scale every time in the clip about beat 0, its Unlinked
+    /// envelopes included. Double Speed rounds a hit or point on an odd tick down (the report
+    /// counts them); it is refused where a marker wouldn't halve exactly or two points of a lane
+    /// would meet.
+    ChangeClipSpeed {
+        track: TrackId,
+        slot: usize,
+        change: crate::model::SpeedChange,
+    },
     SetClipLooping {
         track: TrackId,
         slot: usize,
@@ -586,6 +601,7 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
         edit => edit,
     };
     let mut candidate = project.clone();
+    candidate.skip_issued_devices(project);
     let conform = matches!(
         edit,
         ProjectEdit::EditSurface { .. }
@@ -733,6 +749,10 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::LoadPreset { track, preset, at } => {
             preset::load(project, track, *preset, at)?;
         }
+        ProjectEdit::LoadPresetOnNewTrack { name, preset } => {
+            let track = add_track(project, name);
+            preset::load(project, track, *preset, None)?;
+        }
         ProjectEdit::DuplicateDevices { devices } => devices::duplicate(project, devices)?,
         ProjectEdit::MoveDevice { device, before } => {
             devices::move_device(project, device, before)?
@@ -837,11 +857,7 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             routes::toggle_output_in_route(project, tracks, output)?
         }
         ProjectEdit::AddTrack { name } => {
-            let id = TrackId(project.next_strip_id());
-            let mut track = Track::new(id, name, project.scenes.len());
-            track.colour = project.take_next_colour();
-            track.route = Route::single(project.main.id);
-            project.tracks.push(track);
+            add_track(project, name);
         }
         ProjectEdit::RemoveTracks { tracks } => groups::remove_tracks(project, tracks)?,
         ProjectEdit::RenameTrack { track, name } => routes::rename_track(project, track, name)?,
@@ -987,6 +1003,11 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             slot,
             length,
         } => clips::set_length(project, track, slot, length)?,
+        ProjectEdit::ChangeClipSpeed {
+            track,
+            slot,
+            change,
+        } => report = clips::change_speed(project, track, slot, change)?,
         ProjectEdit::SetClipLooping {
             track,
             slot,
@@ -1078,6 +1099,16 @@ fn move_range<T>(
     let block: Vec<_> = items.drain(from).collect();
     items.splice(to..to, block);
     Ok(())
+}
+
+/// A new track at the end, sending to Main.
+fn add_track(project: &mut Project, name: String) -> TrackId {
+    let id = TrackId(project.next_strip_id());
+    let mut track = Track::new(id, name, project.scenes.len());
+    track.colour = project.take_next_colour();
+    track.route = Route::single(project.main.id);
+    project.tracks.push(track);
+    id
 }
 
 fn get_track(project: &mut Project, id: TrackId) -> Result<&mut Track, ModelError> {

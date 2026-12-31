@@ -171,8 +171,8 @@ fn first_pick(project: &Project, track: TrackId, slot: usize) -> Option<Argument
 }
 
 /// Each clip's zoom window, so a clip comes back as it was left. Session state only: the
-/// project never holds it, no command carries it and undo does not touch it. A clip with no
-/// entry is fitted. Events, Envelopes and Overview all read the one window because they share
+/// project never holds it and no command carries it. Undo leaves it alone, but for a change of the
+/// clip's speed, which it follows both ways (`clip_speed`). A clip with no entry is fitted. Events, Envelopes and Overview all read the one window because they share
 /// the content axis.
 #[derive(Default)]
 pub(crate) struct Zooms(HashMap<(TrackId, ClipId), crate::control::time_axis::Window>);
@@ -199,6 +199,15 @@ impl Zooms {
             Some(window) => self.0.insert((track, clip), window),
             None => self.0.remove(&(track, clip)),
         };
+    }
+
+    /// Keeps the same content in the clip's window once every time in the clip has moved by
+    /// `factor`. The window stays unheld, so scaling it back gives back the one there was.
+    pub(crate) fn scale(&mut self, clip: (TrackId, ClipId), factor: f64) {
+        if let Some(window) = self.0.get_mut(&clip) {
+            window.start *= factor;
+            window.visible *= factor;
+        }
     }
 
     /// Forget clips the project no longer holds (a load, a deleted clip).

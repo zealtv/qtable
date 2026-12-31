@@ -1,6 +1,7 @@
 //! Built-in devices with their presets, the Receivers section, and one window-level drag from the
 //! Browser to a track: a device kind adds that device, a preset loads a copy of its own, a
-//! receiver's node imports it as a Surface.
+//! receiver's node imports it as a Surface, and an app that only takes OSC becomes the track's
+//! Output.
 use crate::control::device_layout::section_heading;
 use crate::sidebar::{self, ColumnView};
 use crate::style::detail;
@@ -19,16 +20,64 @@ mod region;
 pub(crate) mod tests;
 mod tree_row;
 
-pub(crate) type Geometry = Rc<RefCell<HashMap<&'static str, Vec<(Rectangle, DropTarget)>>>>;
+pub(crate) type Geometry = Rc<RefCell<DropZones>>;
 
-/// What a Browser row stands for: a built-in device kind, a folder or a preset under one, or a
-/// node of a receiver's namespace.
+/// Where a drag can land, by the region that drew it, as last drawn. The pointer moves, and the window is
+/// built, more often than it is drawn, so a new view only marks the zones out of date: they hold until
+/// the next draw replaces them all, and a region no longer shown goes then.
+#[derive(Debug, Default)]
+pub(crate) struct DropZones {
+    zones: HashMap<&'static str, Vec<(Rectangle, DropTarget)>>,
+    outdated: bool,
+    /// How far the grid is scrolled, which turns what its regions draw into the window's coordinates.
+    pub(crate) scrolls: GridScrolls,
+}
+
+/// The grid's actual scroll positions, kept by the wrappers round its scrollables.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct GridScrolls {
+    pub(crate) tracks: crate::control::drag_scroll::Offset,
+    pub(crate) outputs: crate::control::drag_scroll::Offset,
+    pub(crate) rows: crate::control::drag_scroll::Offset,
+}
+
+impl DropZones {
+    /// The window has been built again: the next region drawn starts afresh.
+    pub(crate) fn outdate(&mut self) {
+        self.outdated = true;
+    }
+
+    fn drawn(&mut self, key: &'static str, zones: Vec<(Rectangle, DropTarget)>) {
+        if std::mem::take(&mut self.outdated) {
+            self.zones.clear();
+        }
+        self.zones.insert(key, zones);
+    }
+}
+
+impl std::ops::Deref for DropZones {
+    type Target = HashMap<&'static str, Vec<(Rectangle, DropTarget)>>;
+    fn deref(&self) -> &Self::Target {
+        &self.zones
+    }
+}
+
+#[cfg(test)]
+impl std::ops::DerefMut for DropZones {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.zones
+    }
+}
+
+/// What a Browser row stands for: a built-in device kind, a folder or a preset under one, a
+/// node of a receiver's namespace, or an app that takes OSC and serves none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Item {
     Device(NewDevice),
     Folder(presets::Place),
     Preset(presets::Place),
     Node(receivers::NodeRef),
+    App(receivers::apps::AppRef),
 }
 
 impl From<NewDevice> for Item {
@@ -38,13 +87,14 @@ impl From<NewDevice> for Item {
 }
 
 impl Item {
-    /// The kind of device it adds: a node imports as a Surface.
-    fn kind(&self) -> DeviceKind {
-        match self {
+    /// The kind of device it adds: a node imports as a Surface, and an app adds none.
+    fn kind(&self) -> Option<DeviceKind> {
+        Some(match self {
             Item::Device(kind) => kind.kind(),
             Item::Folder(place) | Item::Preset(place) => place.kind.kind(),
             Item::Node(_) => NewDevice::Surface.kind(),
-        }
+            Item::App(_) => return None,
+        })
     }
 }
 
@@ -110,6 +160,9 @@ pub(crate) enum DropTarget {
     /// The blank area right of a region's last track: a drop zone only so the drag can say why
     /// nothing lands there.
     Empty,
+    /// The Outputs' part of the grid, apart from the Outputs in it: an app dropped there gets an
+    /// Output of its own. Nothing else lands there.
+    Outputs,
 }
 
 impl DropTarget {
@@ -117,7 +170,7 @@ impl DropTarget {
     pub(crate) fn track(self) -> Option<TrackId> {
         match self {
             DropTarget::Column(track) | DropTarget::Chain { track, .. } => Some(track),
-            DropTarget::Empty => None,
+            DropTarget::Empty | DropTarget::Outputs => None,
         }
     }
 }
@@ -144,6 +197,7 @@ fn rows(app: &App) -> Vec<Item> {
         .into_iter()
         .flat_map(|kind| std::iter::once(Item::Device(kind)).chain(app.presets.rows(kind)))
         .chain(app.receivers.rows().into_iter().map(Item::Node))
+        .chain(app.receivers.apps().map(|osc| Item::App(osc.id.clone())))
         .collect()
 }
 
@@ -300,15 +354,23 @@ fn load_selected(app: &mut App) -> iced::Task<Message> {
         presets::expand(app, &item, None);
         return iced::Task::none();
     }
-    if let Some(track) = selected_track(app) {
-        return load(app, &item, DropTarget::Column(track));
+    load_chosen(app, &item)
+}
+
+/// Load `item` onto the selected track; an app, which goes on no track, gets its Output.
+pub(crate) fn load_chosen(app: &mut App, item: &Item) -> iced::Task<Message> {
+    if let Item::App(id) = item {
+        return receivers::apps::add_output(app, id);
     }
-    iced::Task::none()
+    match selected_track(app) {
+        Some(track) => load(app, item, DropTarget::Column(track)),
+        None => iced::Task::none(),
+    }
 }
 
 /// Choose a receiver's row alone, as a click does.
-pub(crate) fn choose(app: &mut App, node: &receivers::NodeRef) {
-    app.browser.selected = Some(Item::Node(node.clone()));
+pub(crate) fn choose(app: &mut App, item: Item) {
+    app.browser.selected = Some(item);
     app.browser.last_press = None;
 }
 
@@ -355,7 +417,7 @@ fn import(
 
 /// Load `item` at `target`: a device at once; a preset once its file has been read, which is its
 /// task; a receiver's node by `receivers::import`, whose task asks the receiver again when its tree
-/// is old.
+/// is old; an app by `receivers::apps::route`, or `add_output` among the Outputs.
 fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
     let kind = match item {
         Item::Device(kind) => *kind,
@@ -366,11 +428,21 @@ fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
         Item::Node(node) => {
             return import(app, node, target, receivers::ImportKind::Absolute);
         }
+        Item::App(id) => {
+            if let Some(refused) = refusal(app, item, target) {
+                app.status.show_error(refused);
+            } else if receivers::apps::in_outputs(app, target) {
+                return receivers::apps::add_output(app, id);
+            } else if let Some(track) = target.track() {
+                receivers::apps::route(app, id, track);
+            }
+            return iced::Task::none();
+        }
     };
     let (track, at) = match target {
         DropTarget::Column(track) => (track, None),
         DropTarget::Chain { track, before } => (track, Some(ChainGap::before(before))),
-        DropTarget::Empty => return iced::Task::none(),
+        DropTarget::Empty | DropTarget::Outputs => return iced::Task::none(),
     };
     let Some(model) = app.project().track(track) else {
         return iced::Task::none();
@@ -503,16 +575,19 @@ fn refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
     track_refusal(app, item, target).or_else(|| match item {
         Item::Node(node) => receivers::nothing_to_import(app, node),
         Item::Preset(place) => presets::refusal(app, place),
+        Item::App(id) => receivers::apps::refusal(app, id),
         Item::Device(_) | Item::Folder(_) => None,
     })
 }
 
 /// Why `target` takes nothing of `item`'s kind; None when it does.
 fn track_refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
+    let Some(kind) = item.kind() else {
+        return receivers::apps::track_refusal(app, target);
+    };
     let Some(track) = target.track() else {
         return Some(NO_TRACK.to_owned());
     };
-    let kind = item.kind();
     let accepted = app
         .project()
         .track(track)
@@ -520,8 +595,18 @@ fn track_refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
     (!accepted).then(|| qtable_engine::model::device_refusal(&kind))
 }
 
+/// Look again at what a held drag is over: the columns scroll under a still pointer.
+pub(crate) fn follow(app: &mut App) {
+    if app.device_drag.as_ref().is_some_and(|drag| drag.moved) {
+        cursor(app, app.cursor);
+    }
+}
+
 pub(crate) fn cursor(app: &mut App, cursor: Point) {
-    let target = hit(&app.browser.geometry, cursor);
+    let mut target = hit(&app.browser.geometry, cursor);
+    if let Some(Item::App(id)) = app.device_drag.as_ref().map(|drag| &drag.item) {
+        target = target.map(|target| receivers::apps::landing(app, id, target));
+    }
     let outside = target.is_none() && !over_browser(app);
     let refused = match target {
         Some(target) => app
@@ -560,6 +645,21 @@ pub(crate) fn columns<'a, M: 'a>(
     drag: Option<&'a Drag>,
     theme: crate::control::Theme,
 ) -> Element<'a, M> {
+    let scrolls = geometry.as_ref().map(|geometry| {
+        let GridScrolls {
+            tracks,
+            outputs,
+            rows,
+        } = geometry.borrow().scrolls.clone();
+        match key {
+            "tracks" => vec![tracks, rows],
+            "tracks-header" => vec![tracks],
+            "outputs" => vec![outputs, rows],
+            "outputs-header" => vec![outputs],
+            "main" => vec![rows],
+            _ => vec![],
+        }
+    });
     let Some(geometry) = geometry else {
         return content;
     };
@@ -571,6 +671,7 @@ pub(crate) fn columns<'a, M: 'a>(
             (*x, col.width, track, col.title(*x))
         })
         .collect();
+    let outputs = matches!(key, "outputs" | "outputs-header");
     region::region(
         content,
         key,
@@ -586,9 +687,21 @@ pub(crate) fn columns<'a, M: 'a>(
                     )
                 })
                 .collect();
-            // Right of the last track: no drop lands, but the drag says why.
+            // Right of the last track: no drop lands, but the drag says why. Right of the last
+            // Output an app gets a new one, and a bar shows where, at the edge if the columns fill it.
             let end = columns.last().map_or(0.0, |&(x, width, ..)| x + width);
-            if end < size.width {
+            if outputs {
+                let half = crate::style::detail::INSERT_MARKER_HALF;
+                let bar = end.min(size.width - 2.0 * half).max(0.0);
+                zones.push((
+                    Rectangle::new(
+                        Point::new(end, 0.0),
+                        Size::new((size.width - end).max(0.0), size.height),
+                    ),
+                    DropTarget::Outputs,
+                    Rectangle::new(Point::new(bar, 0.0), Size::new(2.0 * half, size.height)),
+                ));
+            } else if end < size.width {
                 zones.push((
                     Rectangle::new(
                         Point::new(end, 0.0),
@@ -601,7 +714,33 @@ pub(crate) fn columns<'a, M: 'a>(
             zones
         },
         drag,
-        None,
+        scrolls.unwrap_or_default(),
+        theme,
+    )
+}
+
+/// The Outputs' foot, `content`: an app dropped there gets its Output too, as anywhere among them.
+pub(crate) fn outputs_foot<'a, M: 'a>(
+    content: Element<'a, M>,
+    geometry: Option<Geometry>,
+    drag: Option<&'a Drag>,
+    theme: crate::control::Theme,
+) -> Element<'a, M> {
+    let Some(geometry) = geometry else {
+        return content;
+    };
+    let scroll = geometry.borrow().scrolls.outputs.clone();
+    region::region(
+        content,
+        "outputs-foot",
+        geometry,
+        |size| {
+            let whole = Rectangle::with_size(size);
+            // The columns above show where it goes.
+            vec![(whole, DropTarget::Outputs, Rectangle::with_size(Size::ZERO))]
+        },
+        drag,
+        vec![scroll],
         theme,
     )
 }
@@ -639,18 +778,21 @@ pub(crate) fn chain<'a>(
                 .collect()
         },
         app.device_drag.as_ref(),
-        (!track.devices.is_empty()).then(|| app.device_chain.scroll_offset.clone()),
+        (!track.devices.is_empty())
+            .then(|| app.device_chain.scroll_offset.clone())
+            .into_iter()
+            .collect(),
         app.theme,
     )
 }
 
+/// The words beside the pointer while something is dragged from the Browser, over `content`. With nothing
+/// dragged `content` stands in the same `stack!`: were it bare then, the window would lose its widgets'
+/// state, every scroll position included, as a drag starts and ends.
 pub(crate) fn ghost<'a>(app: &'a App, content: Element<'a, Message>) -> Element<'a, Message> {
-    let Some(drag) = &app.device_drag else {
-        return content;
+    let Some(drag) = app.device_drag.as_ref().filter(|drag| drag.moved) else {
+        return stack![content].into();
     };
-    if !drag.moved {
-        return content;
-    }
     let theme = app.theme;
     let refused = drag.refused.is_some();
     let words = match (&drag.refused, &drag.item) {
@@ -658,6 +800,7 @@ pub(crate) fn ghost<'a>(app: &'a App, content: Element<'a, Message>) -> Element<
         (None, Item::Device(kind)) => name(*kind).to_owned(),
         (None, Item::Folder(place) | Item::Preset(place)) => place.label(),
         (None, Item::Node(node)) => receivers::label(app, node),
+        (None, Item::App(id)) => receivers::apps::drag_label(app, id, drag.over),
     };
     let label = container(text(words).size(detail::TEXT_SIZE).color(if refused {
         app.theme.text_disabled

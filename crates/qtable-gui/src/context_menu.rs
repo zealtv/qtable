@@ -58,6 +58,8 @@ pub(crate) enum MenuTarget {
     Scene(SceneId),
     /// A receiver's row in the Browser: a server's or a node's.
     Receiver(crate::browser::receivers::NodeRef),
+    /// The Browser row of an app that takes OSC and serves no namespace.
+    ReceiverApp(crate::browser::receivers::apps::AppRef),
     /// A device's row in the Browser, or a folder or a preset under one.
     Preset(crate::browser::Item),
     /// Empty space in a region (the outputs area): what that region inserts.
@@ -129,6 +131,14 @@ impl Entry {
     pub(crate) fn about(mut self, about: crate::info::Subject) -> Self {
         if let Entry::Command { subject, .. } = &mut self {
             *subject = Some(about);
+        }
+        self
+    }
+
+    /// A command with a tick in the check column while `on`.
+    pub(crate) fn ticked(mut self, on: bool) -> Self {
+        if let Entry::Command { checked, .. } = &mut self {
+            *checked = on;
         }
         self
     }
@@ -598,6 +608,7 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
             })
             .unwrap_or_default(),
         MenuTarget::Receiver(node) => crate::browser::receivers::menu::entries(app, &node),
+        MenuTarget::ReceiverApp(id) => crate::browser::receivers::apps::menu_entries(&id),
         MenuTarget::Preset(item) => crate::browser::presets::menu_entries(app, &item),
         MenuTarget::Region(region) => region_entries(region),
     }

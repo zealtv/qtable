@@ -17,14 +17,12 @@ pub(super) struct PlannedHit<'a> {
     pub voice: &'a Voice,
     pub clip: &'a Clip,
     pub timeline: Timeline,
-    /// Its place in the clip's `events`.
-    pub index: usize,
-    pub beat: BeatTime,
+    pub place: keep_place::Place,
 }
 
 impl<'a> PlannedHit<'a> {
     pub fn event(&self) -> &'a Event {
-        &self.clip.events[self.index]
+        &self.clip.events[self.place.index]
     }
 }
 
@@ -62,13 +60,12 @@ impl Planner {
         let voice = self.voices.iter().find(|v| v.id == event.voice)?;
         let clip = self.project.track(voice.track)?.clip(voice.slot)?;
         let timeline = voice.timeline(clip);
-        let (index, beat) = timeline.event_at(clip, &voice.order, event.cursor)?;
+        let place = voice.place(clip, timeline, event.cursor)?;
         Some(PlannedHit {
             voice,
             clip,
             timeline,
-            index,
-            beat,
+            place,
         })
     }
 
@@ -86,28 +83,27 @@ impl Planner {
             voice,
             clip,
             timeline,
-            index,
-            beat,
+            place,
         } = *hit;
         let event = hit.event();
         let lane_before = voice
             .lane_order(&event.definition)
-            .map_or(0, |hits| timeline.dispatched_events(clip, hits, beat));
+            .map_or(0, |hits| timeline.dispatched_events(clip, hits, place.at));
         SendAt {
             seed: self.project.random_seed,
             session: self.session,
             voice: voice.id,
-            beat,
-            hit: index,
+            beat: place.drawn,
+            hit: place.index,
             by_position: &voice.order,
             lane_before,
             time: SendTime::at(
-                beat,
-                clock.tempo_at(beat).bpm(),
+                place.beat,
+                clock.tempo_at(place.beat).bpm(),
                 Some(ClipTime::at(
                     Region::of(clip),
                     event.position,
-                    timeline.elapsed(beat),
+                    place.elapsed,
                 )),
             ),
         }
@@ -124,8 +120,7 @@ impl Planner {
         // Pick the winner from cheap per-output data, then build one packet.
         // Outputs on the same beat share one (binary-search) clock lookup.
         let mut musical: Option<(BeatTime, Option<Instant>)> = None;
-        let packet = self
-            .project
+        self.project
             .resolved_route(track.id)
             .iter()
             .enumerate()
@@ -137,7 +132,7 @@ impl Planner {
                     .get(&output.id)
                     .copied()
                     .unwrap_or(voice.cursor);
-                let (_, beat) = timeline.event_at(clip, &voice.order, cursor)?;
+                let beat = voice.place(clip, timeline, cursor)?.beat;
                 if voice.cutoff.is_some_and(|cutoff| beat >= cutoff)
                     || self
                         .stops
@@ -165,10 +160,8 @@ impl Planner {
             })
             .min_by_key(|(at, position, ..)| (*at, *position))
             .map(|(at, _, output, cursor)| {
-                let (index, beat) = timeline
-                    .event_at(clip, &voice.order, cursor)
-                    .expect("selected event");
-                let event = &clip.events[index];
+                let place = voice.place(clip, timeline, cursor).expect("selected event");
+                let event = &clip.events[place.index];
                 // The hit's owner gives the piece (a Surface: its Path, its variables at the
                 // values the hit pins or the Surface's, + entry path; a message lane: its path)
                 // and the arguments; the route adds the rest. A hit that takes a variable from
@@ -180,8 +173,7 @@ impl Planner {
                     voice,
                     clip,
                     timeline,
-                    index,
-                    beat,
+                    place,
                 };
                 let drawn = Cell::new(None);
                 let draw = || {
@@ -288,47 +280,40 @@ impl Planner {
                         rehearsed,
                     },
                 }
-            });
-        let silence = if !clip.looping && !voice.silent {
-            let end = timeline.pass_end()?;
-            if voice.cutoff.is_some_and(|cutoff| end >= cutoff)
-                || self
-                    .stops
-                    .get(&voice.track)
-                    .is_some_and(|stop| end >= stop.beat)
-            {
-                None
-            } else {
-                voice
-                    .silent_deadline
-                    .or_else(|| clock.instant_at(end))
-                    .map(|at| DueEvent {
-                        at,
-                        action: PlannedAction::TrackSilent(track.id),
-                        voice: voice.id,
-                        cursor: voice.cursor,
-                    })
-            }
-        } else {
-            None
-        };
-        let cutoff_silence = if !voice.silent && self.tail_offset_ms(voice.track) > 0.0 {
-            voice
-                .cutoff
-                .and_then(|beat| voice.cutoff_deadline.or_else(|| clock.instant_at(beat)))
-                .map(|at| DueEvent {
-                    at,
-                    action: PlannedAction::TrackSilent(voice.track),
-                    voice: voice.id,
-                    cursor: voice.cursor,
-                })
-        } else {
-            None
-        };
-        packet
-            .into_iter()
-            .chain(silence)
-            .chain(cutoff_silence)
-            .min_by_key(|e| e.at)
+            })
+    }
+
+    /// When `voice` falls silent: at its clip's own end, or where another launch or a stop cuts it off while
+    /// delayed hits are still to go. A track that sends nothing, muted or soloed away, falls silent too.
+    pub(super) fn next_end(
+        &self,
+        voice: &Voice,
+        clock: &impl TempoClock,
+        now: Instant,
+    ) -> Option<DueEvent> {
+        if voice.silent {
+            return None;
+        }
+        let clip = self.project.clip(voice.track, voice.slot)?;
+        let end = (!clip.looping)
+            .then(|| voice.timeline(clip).pass_end())
+            .flatten()
+            .filter(|&end| {
+                voice.cutoff.is_none_or(|cutoff| end < cutoff)
+                    && (self.stops.get(&voice.track)).is_none_or(|stop| end < stop.beat)
+            })
+            // An edit may put the end before the clock's last change of tempo: it is over now.
+            .and_then(|end| voice.silent_deadline.or_else(|| due_at(clock, end, now)));
+        let cut = voice
+            .cutoff
+            .filter(|_| self.tail_offset_ms(voice.track) > 0.0)
+            .and_then(|beat| voice.cutoff_deadline.or_else(|| clock.instant_at(beat)));
+        let at = end.into_iter().chain(cut).min()?;
+        Some(DueEvent {
+            at,
+            action: PlannedAction::TrackSilent(voice.track),
+            voice: voice.id,
+            cursor: voice.cursor,
+        })
     }
 }

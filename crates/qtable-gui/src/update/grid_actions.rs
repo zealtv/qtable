@@ -82,7 +82,7 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
         grid::Action::AddTrack => execute_edit(
             app,
             Command::Edit(ProjectEdit::AddTrack {
-                name: format!("Track {}", app.project().clip_tracks().count() + 1),
+                name: crate::edit_actions::next_track_name(app),
             }),
         ),
         grid::Action::StopAll => execute(app, Command::StopAll),

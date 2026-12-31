@@ -44,9 +44,10 @@ entries! {
     SurfaceEvent: "Event", "With the Surface expanded, click the name to select this event, double-click to rename it, drag to move it. Delete removes it with the lanes and hits that play it. Up and Down move the selection.";
     TriggersList: "Triggers", "OSC messages, each fired by a click, a note, a key or a clip hit. Expand to edit. In MIDI Map Mode, click here and press the pad for row 1: the notes above it fire the rows below.";
     TriggersFire: "Fire Trigger", "Click to send this row now, as a clip hit would. A red outline says its last fire had nothing to send, until it sends or is retyped. In Map Mode, click the number, then press a note or a key.";
-    TriggersRow: "Trigger", "Click it to select the row and type its name and message in place. Drag it to reorder. Right-click to rename or delete it. Delete also removes the lanes, hits and mappings that use it.";
+    TriggersRow: "Trigger", "Click it to select the row and type its name and message in place. Drag it to reorder. Right-click to rename it, delete it with the lanes, hits and mappings that use it, or fire it on a stop.";
     RenameTriggerRow: "Rename", "Open the device, if it is collapsed, and type a new name for this row. Return keeps it, Escape cancels, and an empty name shows the message.";
     DeleteTriggerRow: "Delete", "Delete this row with the lanes, hits and mappings that use it, in every clip. Undo brings them all back.";
+    TriggerRowOnStop: "Fire on Stop", "Ticked: this row also fires once when its track stops playing, after the clip's last hit. Not when another clip takes over, or when the set closes. A small square marks the row.";
     TriggersName: "Trigger Name", "An optional name, shown instead of the message while the device is collapsed. Clips and mappings keep pointing at the row when it is renamed.";
     TriggersMessage: "Trigger Message", "A path, then values: 1 Int, 1.0 Float, true Bool, #FF8800 colour, else a String; or a setter: surface.gain += 0.1. abs skips the Paths above. Shift-Return adds a line; Return keeps the row";
     TriggersNew: "New Trigger", "Type a message and press Return to add a row at the end. The field keeps the keyboard, so a list types in line by line. /{0..48}/id adds 49 rows.";
@@ -230,6 +231,8 @@ entries! {
     ReceiverImport: "Import", "Import this part of the receiver onto the selected track as a Surface, as a drag or Return does.";
     ReceiverImportRelative: "Import Relative", "Import this node onto the selected track as a Surface that can be pointed at another like it.";
     ReceiverImportVariable: "Import Relative with Variable", "Import this node onto the selected track as one Surface that reaches every sibling shaped like it, by a variable.";
+    ReceiverApp: "OSC App", "It announces an OSC port and no OSCQuery namespace. Double-click it, or drag it to the Outputs, to add its Output. Drag it onto a track to route it there: its Surfaces send their values at once.";
+    ReceiverAddOutput: "Add as Output", "Add an Output at this app's address and go to it, or to the one the set has. No track is routed. A double-click or Return does the same.";
     ReceiverForm: "Receiver Form", "Another form of this method, which a receiver lists as an overload. Tick it to import it as an event when its node is dropped; unticked, it adds nothing.";
     ReceiverAddress: "Receiver Address", "An OSCQuery server's address, such as 192.168.1.20:9000; a path after the port reads part of its tree. Return adds and opens it for this session.";
     SettingsClose: "Close Settings", "Close the Settings pane. A click outside it closes it too.";
@@ -327,6 +330,8 @@ entries! {
     ClipLength: "Loop Length", "Set the loop brace length, independently of Start and End.";
     ClipStart: "Clip Start", "Set where playback begins when the clip launches.";
     ClipEnd: "Clip End", "Set where playback stops with Loop off. This marker is ignored while looping.";
+    ClipHalfSpeed: "Half Speed", "Make the whole clip twice as long: hits, envelope points, markers and loops, in Unlinked envelopes too. A playing clip keeps its place. Message text stays as typed.";
+    ClipDoubleSpeed: "Double Speed", "Make the whole clip half as long: hits, envelope points, markers and loops. A playing clip keeps its place. Refused if a marker can't halve exactly or two points of a lane would meet.";
     ClipMarkerSet: "Set Marker", "Set this marker to the playing clip’s content position, rounded to global quantisation. Length sets the loop end.";
     EnvelopeLink: "Envelope Region", "Unlink to copy the clip markers and give this envelope its own loop. Relink keeps its points. Edit unlinked envelopes on the Envelopes tab.";
     ClipPosition: "Loop Position", "Move the loop brace without changing its length. Positions count from 1.1.1.";

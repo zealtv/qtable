@@ -210,15 +210,7 @@ pub(super) fn changed_values<'a>(
     track: TrackId,
     (device, parameter, field): (DeviceRef, &ParameterKey, &FieldKey),
 ) -> Option<(&'a VariableValues, &'a VariableValues)> {
-    if parameter.0 != TARGET_PATH {
-        return None;
-    }
-    let DeviceRef::Chain(device) = device;
-    let values = |project: &'a Project| {
-        let device = project.track(track)?.device(device)?;
-        let mut variables = device.path_variables().iter();
-        Some(&variables.find(|v| v.key.0 == field.0)?.values)
-    };
+    let values = |project: &'a Project| project.path_values(track, device, parameter, field);
     let (old, new) = (values(before)?, values(after)?);
     (old != new).then_some((old, new))
 }
@@ -266,10 +258,10 @@ pub(super) fn conform_variable_points(
 ) {
     for point in &mut envelope.points {
         let before = point.clone();
-        let kept = old.and_then(|old| new.number(&old.quantise(point.value)));
-        point.value = kept
-            .or_else(|| new.number(&new.quantise(point.value)))
-            .expect("a quantised value is in its set");
+        point.value = old.map_or_else(
+            || f64::from(new.quantised_step(point.value)),
+            |old| old.followed(point.value, new),
+        );
         point.curve = 0.0;
         report.converted_points += usize::from(*point != before);
     }

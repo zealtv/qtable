@@ -652,7 +652,7 @@ fourth from the tempo there (the scene Time and maths in [examples/surfaces.qtab
 | Read | Gives |
 | --- | --- |
 | `clip.phase` | how far through the clip's loop this hit sits, from 0 up to 1. The same on every pass |
-| `clip.beat` | beats since the clip was launched, at this hit. It runs on through every pass: 0, 16, 32 at the starts of a four-bar clip's passes |
+| `clip.beat` | beats since the clip was launched, at this hit. It runs on through every pass: 0, 16, 32 at the starts of a four-bar clip's passes. Half or Double Speed while the clip plays scales it with the clip at that moment, then it counts on |
 | `set.beat` | the set's own beat at this hit. Two clips launched at different moments read the same number |
 | `set.tempo` | the tempo at this hit's beat, in beats per minute. It is never 0, and it follows a change of tempo by hand or by a scene |
 

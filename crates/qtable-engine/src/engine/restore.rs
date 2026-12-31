@@ -33,8 +33,10 @@ impl Engine {
         let label = step.label;
         let mut restored = (*step.before).clone();
         restored.definitions.skip_issued(&self.project.definitions);
+        restored.skip_issued_devices(&self.project);
         let mut restored_id = step.before_id;
         let brought_back = step.dropped.clone();
+        let speeds: Vec<_> = step.speeds.iter().map(ClipSpeed::undone).collect();
         // An undo or a redo ends the open run: a step it uncovers takes no more commands.
         self.history.close_open_run();
         let (mut carried, dropped) =
@@ -46,7 +48,7 @@ impl Engine {
         }
         // Taking back or bringing back an import or a preset's load is as silent as the step
         // itself (`edit::silent`).
-        self.send_restore(&restored, crate::edit::silent(label))?;
+        self.send_restore(&restored, crate::edit::silent(label), speeds.clone())?;
         // A step that leaves message lanes reading a Surface value their track no longer has
         // says so, as the edit that first left them so did.
         let stranded_messages = crate::edit::stranded_messages(&self.project, &restored);
@@ -62,6 +64,7 @@ impl Engine {
             before_id: self.content_id,
             gesture: None,
             dropped,
+            speeds,
         };
         match direction {
             Direction::Undo => self.history.push_redo(taken_back),
@@ -77,7 +80,12 @@ impl Engine {
         })
     }
 
-    fn send_restore(&mut self, restored: &Project, quiet: bool) -> Result<(), EngineError> {
+    fn send_restore(
+        &mut self,
+        restored: &Project,
+        quiet: bool,
+        speeds: Vec<ClipSpeed>,
+    ) -> Result<(), EngineError> {
         let current = &self.project;
         let tempo_changed = restored.tempo != current.tempo;
         if tempo_changed {
@@ -103,9 +111,8 @@ impl Engine {
             // walked again.
             kept.validate_stored_since(current)
                 .map_err(EngineError::Project)?;
-            let command = self
-                .scheduler
-                .prepare(crate::ingress::ValidatedProject::from_edit(kept), quiet);
+            let update = ValidatedProject::from_edit(kept).with_speeds(speeds);
+            let command = self.scheduler.prepare(update, quiet);
             self.send(command)?;
         }
         if !moved.is_empty() {

@@ -20,12 +20,12 @@ pub(crate) fn submit(app: &mut App, command: Command) -> Result<EditReport, Engi
             })
         })
         .with_gesture(gesture);
-    let corner = app.selection.corner(app.engine.project());
+    let held = app.selection.held(app.engine.project());
     let revision = app.project_revision();
     let result = app.engine.execute_with_context(command, context);
     if app.project_revision() != revision {
         // Scenes may have moved under the selected slot (an edit from a controller, an undo).
-        app.selection.follow(corner, app.engine.project());
+        app.selection.follow(held, app.engine.project());
     }
     result
 }
@@ -76,6 +76,11 @@ pub(crate) fn create_clip(app: &mut App, track: TrackId, slot: usize) -> bool {
 
 pub(crate) fn execute_edit(app: &mut App, command: Command) {
     run_edit(app, command);
+}
+
+/// What a track added at the end is called.
+pub(crate) fn next_track_name(app: &App) -> String {
+    format!("Track {}", app.project().clip_tracks().count() + 1)
 }
 
 /// Runs an edit and reports whether the engine accepted it.
@@ -278,6 +283,7 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
         if shared_users > 1 {
             parts.push(shared_notice(shared_users));
         }
+        parts.extend(rounded_text(report));
         parts.extend(cornered_text(report.cornered_points));
         parts.extend(wheel_text(report.wheel_fades));
         parts.extend(joined_text(report));
@@ -360,6 +366,7 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
             }
         ));
     }
+    parts.extend(rounded_text(report));
     parts.extend(cornered_text(report.cornered_points));
     parts.extend(wheel_text(report.wheel_fades));
     parts.extend(joined_text(report));
@@ -460,6 +467,29 @@ fn moved_text(report: &EditReport) -> Option<String> {
         (Some(kept), Some(moved)) => Some(format!("{kept}; {moved}")),
         (kept, moved) => kept.or(moved),
     }
+}
+
+/// What Double Speed could not halve exactly, and moved down to the tick before.
+fn rounded_text(report: &EditReport) -> Option<String> {
+    let count = |n, one: &str| match n {
+        0 => None,
+        1 => Some(format!("1 {one}")),
+        n => Some(format!("{n} {one}s")),
+    };
+    let rounded: Vec<_> = [
+        count(report.rounded_hits, "hit"),
+        count(report.rounded_points, "envelope point"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let whole = match report.rounded_hits + report.rounded_points {
+        0 => return None,
+        1 => "a whole tick",
+        _ => "whole ticks",
+    };
+    let rounded = rounded.join(" and ");
+    Some(format!("Moved {rounded} half a tick earlier, to {whole}"))
 }
 
 /// The Smooth points that drawing or pasting on one row of a lane turned into corners.

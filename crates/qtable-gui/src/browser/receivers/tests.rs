@@ -787,10 +787,7 @@ fn the_browser_draws_the_section_and_the_bar_has_no_import_button() {
     let mut app = app_with(&["Strings"]);
     let texts = crate::browser::tests::rendered_texts(crate::browser::content(&app));
     assert!(texts.iter().any(|t| t == "Receivers"), "{texts:?}");
-    assert!(
-        texts.iter().any(|t| t == "No OSCQuery servers found"),
-        "{texts:?}"
-    );
+    assert!(texts.iter().any(|t| t == "No receivers found"), "{texts:?}");
     let _ = send(&mut app, Action::AddressChanged(host_port(&stub)));
     let task = send(&mut app, Action::Add);
     let texts = crate::browser::tests::rendered_texts(crate::browser::content(&app));
@@ -923,7 +920,7 @@ fn the_address_field_sits_under_the_receivers_heading() {
     };
     let field = empty.1.expect("the address field");
     assert!(y(&empty.0, "Receivers") < field);
-    assert!(field < y(&empty.0, "No OSCQuery servers found"));
+    assert!(field < y(&empty.0, "No receivers found"));
 
     let id = add(&mut app, &host_port(&stub));
     let _ = send(&mut app, Action::Expand(node(id, "/strings")));

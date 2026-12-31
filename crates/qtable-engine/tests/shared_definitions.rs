@@ -863,6 +863,115 @@ fn a_definition_made_after_an_undo_never_gets_an_id_a_copied_clip_still_holds() 
     assert_ne!(definition(p, added), copied);
 }
 
+/// How the newest Surface goes in `a_surface_made_after_...`.
+#[derive(Clone, Copy, Debug)]
+enum Gone {
+    Undone,
+    Deleted,
+}
+
+/// A copied clip outlives the Surface it was copied from, which an undo or a delete takes away. A
+/// Surface made next must not get that id: the clip's hits and lanes would take it for their own.
+#[test]
+fn a_surface_made_after_the_newest_went_never_gets_an_id_a_copied_clip_still_holds() {
+    for gone in [Gone::Undone, Gone::Deleted] {
+        // Of another signature than the copied `/cue`, and of the same.
+        for value_type in [FieldType::String, FieldType::Int] {
+            let case = format!("{gone:?}, {value_type:?}");
+            let s = shared();
+            let (track, kept) = s.strings;
+            let mut engine = Engine::new(s.p).unwrap();
+            let run = |engine: &mut Engine, edit| engine.execute(Command::Edit(edit)).unwrap();
+            let add = ProjectEdit::AddDevice {
+                track,
+                kind: NewDevice::Surface,
+                at: None,
+            };
+            run(&mut engine, add.clone());
+            let lost = engine.project().track(track).unwrap().devices[1].id;
+            let share = ProjectEdit::EditSurface {
+                device: lost,
+                edit: SurfaceEdit::UseDefinition(s.shared),
+            };
+            run(&mut engine, share);
+
+            // A clip that plays the second Surface's `/cue` and moves its `/gain`.
+            let p = engine.project();
+            let gain = &p.definitions.get(s.shared).unwrap().parameters[0];
+            let target = ArgumentRef {
+                device: DeviceRef::Chain(lost),
+                parameter: ParameterKey(gain.key.0.clone()),
+                field: gain.fields[0].key.clone(),
+            };
+            let on_track = p.track(track).unwrap();
+            let mut clip = on_track.slots[0].clip.clone().unwrap();
+            clip.lanes.clear();
+            clip.events[0].definition = HitRef::Event(EventRef {
+                device: lost,
+                key: key("cue"),
+            });
+            clip.lanes.push(Lane::Envelope(AutomationEnvelope {
+                region: None,
+                target,
+                points: vec![Breakpoint::new(BeatTime(0), 0.0)],
+            }));
+            let carried = edit::Carried::from_clip(&p.definitions, on_track, &clip);
+            assert_eq!(carried.len(), 2, "{case}");
+
+            let away = match gone {
+                Gone::Undone => vec![Command::Undo, Command::Undo],
+                Gone::Deleted => vec![Command::Edit(ProjectEdit::RemoveDevices {
+                    devices: vec![lost],
+                })],
+            };
+            for command in away {
+                engine.execute(command).unwrap();
+            }
+            assert!(engine.project().device(lost).is_none(), "{case}");
+            run(&mut engine, add);
+            let added = engine.project().track(track).unwrap().devices[1].id;
+            for change in [
+                DefinitionEdit::AddEvent {
+                    path: OscAddress::Relative("/cue".into()),
+                    name: "Cue".into(),
+                },
+                DefinitionEdit::AddField {
+                    entry: key("cue"),
+                    value_type,
+                },
+                DefinitionEdit::AddParameter {
+                    path: OscAddress::Relative("/gain".into()),
+                    name: "Gain".into(),
+                },
+            ] {
+                let change =
+                    ProjectEdit::edit_definition_of(engine.project(), added, change).unwrap();
+                run(&mut engine, change);
+            }
+            let paste = ProjectEdit::PasteClip {
+                track,
+                slot: 0,
+                clip: Box::new(clip),
+                carried,
+            };
+            run(&mut engine, paste);
+            let pasted = engine.project().track(track).unwrap().slots[0].clip.clone();
+            let pasted = pasted.unwrap();
+            assert_eq!(
+                (
+                    pasted.events[0].definition.event().unwrap().device,
+                    &pasted.events[0].arguments[..]
+                ),
+                (kept, &[OscArgument::Int(5)][..]),
+                "{case}: the hit plays the Surface that still has its definition"
+            );
+            let lane = pasted.lanes.iter().find_map(Lane::envelope).unwrap();
+            assert_eq!(lane.target.device, DeviceRef::Chain(kept), "{case}");
+            assert_ne!(added, lost, "{case}");
+        }
+    }
+}
+
 /// A dry run reports what an edit would do, refuses what it would refuse, and changes nothing:
 /// what an import's refresh shows before the user confirms its `ReplaceDefinition`.
 #[test]
@@ -1461,8 +1570,8 @@ fn a_reordered_set_saves_and_reloads_in_its_new_order_at_format_20() {
     let text = std::fs::read_to_string(&path).unwrap();
     let loaded = qtable_engine::file::load(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
-    assert_eq!(qtable_engine::file::FORMAT_VERSION, 32);
-    assert!(text.contains("version: 32"), "{}", &text[..80]);
+    assert_eq!(qtable_engine::file::FORMAT_VERSION, 33);
+    assert!(text.contains("version: 33"), "{}", &text[..80]);
     for device in [s.strings.1, s.brass.1] {
         assert_eq!(event_keys(&loaded, device), ["cue", "stop", "go"]);
         assert_eq!(parameter_keys(&loaded, device), ["pan", "gain"]);

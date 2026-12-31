@@ -1,6 +1,53 @@
 # Changelog
 
-One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 reads formats 24 to 32. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 read formats 24 to 32; format 33 reads formats 24 to 33. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+
+## v4.14.0 (2026-12-31) — format 33
+
+Clips at half or double speed, rows that fire when a track stops, and receivers such as Resolume straight from the Browser.
+
+![qtable playing a small show: a meter on each strip, a clip's lanes beside its Half and Double buttons, and the track's devices below](https://raw.githubusercontent.com/zealtv/qtable/v4.14.0/docs/images/session-view.png)
+
+### What's new
+
+- **Half Speed and Double Speed** buttons make a clip take twice or half as long, even while it plays.
+- **Fire on Stop**: a Triggers row can fire when its track stops, for a blackout or a fader back to zero.
+- **Resolume and other apps that take OSC** show up under Receivers. Double-click one, or drag it to the Outputs, to get its Output.
+- **Double-click a set in Finder** to open it (macOS).
+- **Follow actions start clips early** on tracks set to send early, as launching by hand does.
+
+### Fixed
+
+- Dragging from the Browser keeps the grid where it is, scrolls it at the sides, and lands on the track under the pointer.
+- Delete no longer removes whole tracks after the selected slot's scene or group has gone.
+- Pasted clips no longer play the wrong Surface after an undo or a delete.
+- A path variable keeps the value you gave it when you change its list.
+
+### Before you upgrade
+
+- Sets saved here are format 33, which v4.13.0 and older can't open. Sets from format 24 on open here as before.
+
+### Details
+
+### Added
+
+- **Double-click a set in Finder to open it** (macOS, with `qtable.app`), with the usual question if the open set has unsaved changes. If that set is open already, it stays as it is and keeps playing. A `.qpreset` file loads onto a track of its own in the set that is open.
+- **Receivers lists apps that take OSC but publish no OSCQuery namespace**, such as Resolume, when they announce their port on the network. Double-click one, or drag it to the Outputs, to make an Output at its address and go to it. Drag it onto a track to route the track there.
+- **Half Speed and Double Speed**: two buttons in the clip box make a clip take twice or half as long. Every hit, envelope point, marker and loop moves, Unlinked envelopes included, in one undo step. A clip that is playing goes on from the same point at the new speed, and so does an undo.
+- **Fire on Stop**: right-click a Triggers row to have it fire when its track stops playing, for a blackout or a fader back to zero. It goes once, after the clip's last hit, and not when another clip takes over. A small square marks the row.
+
+### Changed
+
+- **Follow actions start clips early on tracks set to send early**, as launching by hand does. The old clip ends as much sooner, and a scene's tempo is on time for those tracks. In a set with such a track, a clip you launch or stop by hand just before a scene's follow action now holds. Follow Actions turned off just before the beat still take the action back, but a message already sent early stays sent.
+- A clip that doesn't loop now stops showing as playing at its end on a track that is muted, soloed away or without an Output. Before, it showed as playing until the track was heard again.
+
+### Fixed
+
+- Dragging from the Browser no longer sends the grid back to its first track. Held at a side of the tracks or the Outputs, the drag now scrolls them, so a device reaches a track that was out of sight. The drop lands on the track shown under the pointer, also when the grid is scrolled down, and no longer flickers to "Drop on a track" while you move.
+- A selected group slot, and its open right-click menu, stays with its scene when scenes are added, removed, moved or undone, as a clip slot does.
+- Delete no longer removes whole tracks after the selected slot's scene or group has gone.
+- Pasting a clip after undoing or deleting the Control Surface it played no longer puts its hits or envelopes on another Surface that happens to have the same address.
+- A path variable you moved by hand, or that a clip left at a value, keeps that value when you change the variable's list. If the value is gone, it goes to the nearest one, as envelope points do.
 
 ## v4.13.0 (2026-12-30) — format 32
 

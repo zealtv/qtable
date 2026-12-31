@@ -292,3 +292,36 @@ fn cut_empties_the_sources_at_once_and_keeps_the_block_in_one_undo_step() {
     assert_eq!(column(&app, NARROW), ["C1", "C1.1", "C1.2", "-", "-"]);
     assert_eq!(column(&app, PLAIN), ["C2.0", "C2", "C2.2", "-", "-"]);
 }
+
+/// The slot's track was selected only for the slot, so it doesn't stay for Delete to remove.
+#[test]
+fn delete_after_a_selected_slots_scene_goes_removes_no_track() {
+    let removed = |app: &mut App| {
+        click(app, PLAIN, 1, Modifiers::NONE);
+        let scenes = vec![app.project().scenes[1].id];
+        let remove = Command::Edit(ProjectEdit::RemoveScenes { scenes });
+        crate::edit_actions::submit(app, remove).unwrap();
+    };
+    let undone = |app: &mut App| {
+        let name = "New".into();
+        let add = Command::Edit(ProjectEdit::AddScene { at: 1, name });
+        crate::edit_actions::submit(app, add).unwrap();
+        click(app, PLAIN, 1, Modifiers::NONE);
+        let _ = crate::undo::update(app, crate::undo::Step::Undo);
+    };
+    for (how, goes) in [
+        ("an edit", &removed as &dyn Fn(&mut App)),
+        ("an undo", &undone),
+    ] {
+        let mut app = filled(false);
+        goes(&mut app);
+        assert_eq!(app.selection.clip, None, "{how}");
+        let before = app.project().clone();
+        key(&mut app, Key::Named(Named::Delete), Modifiers::NONE);
+        assert!(
+            app.project().track(PLAIN).is_some(),
+            "{how}: the track stays"
+        );
+        assert_eq!(*app.project(), before, "{how}: nothing goes");
+    }
+}

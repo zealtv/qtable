@@ -90,16 +90,20 @@ impl Preset {
         })
     }
 
-    /// Where a load onto `track` would send for each Output the preset names, in order: an Output
-    /// of `project`, or Main where it stands for one; None for one the load would add.
-    pub fn outputs_in(&self, project: &Project, track: TrackId) -> Vec<Option<TrackId>> {
+    /// Where a load onto `track`, or onto a new one, would send for each Output the preset names, in
+    /// order: an Output of `project`, or Main where it stands for one; None for one the load would add.
+    pub fn outputs_in(&self, project: &Project, track: Option<TrackId>) -> Vec<Option<TrackId>> {
         outputs_in(&self.outputs, project, track)
     }
 }
 
 /// Every name and destination is looked up in the set as it is, so two Outputs a preset names
 /// never land on one the load added itself.
-fn outputs_in(outputs: &[PresetOutput], project: &Project, track: TrackId) -> Vec<Option<TrackId>> {
+fn outputs_in(
+    outputs: &[PresetOutput],
+    project: &Project,
+    track: Option<TrackId>,
+) -> Vec<Option<TrackId>> {
     outputs
         .iter()
         .map(|output| output_for(project, track, output))
@@ -119,7 +123,7 @@ pub(super) fn load(
     } = preset;
     // The kind's own refusal first: a track that can't take the device gets no Output either.
     devices::paste(project, track, vec![device], &definitions, at)?;
-    let found = outputs_in(&outputs, project, track);
+    let found = outputs_in(&outputs, project, Some(track));
     // Main alone is where the track sends already, through its group too, so the route stays.
     if found.iter().all(|found| *found == Some(project.main.id)) {
         return Ok(());
@@ -136,8 +140,8 @@ pub(super) fn load(
 
 /// The Output of the set a preset's Output stands for: the first with its name, else the first
 /// that sends where it does. The name goes first, so an Output moved to another host is reused.
-/// Main comes between the two, where `track` sends to it and it sends there.
-fn output_for(project: &Project, track: TrackId, wanted: &PresetOutput) -> Option<TrackId> {
+/// Main comes between the two, where `track` sends to it, as a new one does, and it sends there.
+fn output_for(project: &Project, track: Option<TrackId>, wanted: &PresetOutput) -> Option<TrackId> {
     let main = &project.main;
     project
         .outputs
@@ -146,7 +150,7 @@ fn output_for(project: &Project, track: TrackId, wanted: &PresetOutput) -> Optio
         .map(|output| output.id)
         .or_else(|| {
             let stands = main.sends_to(&wanted.output.destination)
-                && project.resolved_route(track).contains(&main.id);
+                && track.is_none_or(|track| project.resolved_route(track).contains(&main.id));
             stands.then_some(main.id)
         })
         .or_else(|| project.output_sending_to(&wanted.output.destination))

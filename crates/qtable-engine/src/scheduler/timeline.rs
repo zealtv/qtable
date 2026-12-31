@@ -8,10 +8,62 @@ impl Region {
     }
 }
 
+/// The beat a run of content counts from. It may lie before the set's first beat: a clip at half
+/// speed has played twice the beats since its launch (`Voice::keep_place`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd)]
+pub(super) struct Origin(i128);
+
+impl From<BeatTime> for Origin {
+    fn from(beat: BeatTime) -> Self {
+        Self(i128::from(beat.0))
+    }
+}
+
+impl PartialEq<BeatTime> for Origin {
+    fn eq(&self, beat: &BeatTime) -> bool {
+        *self == Self::from(*beat)
+    }
+}
+
+impl Origin {
+    /// The origin of a run that has played `played` ticks by `beat`.
+    pub fn before(beat: BeatTime, played: u64) -> Self {
+        Self(i128::from(beat.0) - i128::from(played))
+    }
+    /// Ticks from here to `beat`; none for a beat before it.
+    pub fn until(self, beat: BeatTime) -> u64 {
+        Self::from(beat).since(self)
+    }
+    /// Ticks from `earlier` to here; none if it comes after.
+    pub fn since(self, earlier: Self) -> u64 {
+        u64::try_from((self.0 - earlier.0).max(0)).unwrap_or(u64::MAX)
+    }
+    /// `ticks` after this. None past the last beat there is.
+    pub fn later(self, ticks: u64) -> Option<Self> {
+        let at = self.0 + i128::from(ticks);
+        (at <= i128::from(u64::MAX)).then_some(Self(at))
+    }
+    /// The beat `ticks` after this. None before the set's first beat, nor past the last there is.
+    pub fn plus(self, ticks: u64) -> Option<BeatTime> {
+        let beat = self.0 + i128::from(ticks);
+        u64::try_from(beat).ok().map(BeatTime)
+    }
+    pub fn is_after(self, beat: BeatTime) -> bool {
+        self > Self::from(beat)
+    }
+    /// This as a beat, the set's first where it lies before that.
+    pub fn beat(self) -> BeatTime {
+        BeatTime(u64::try_from(self.0).unwrap_or(0))
+    }
+    fn ticks(self) -> f64 {
+        self.0 as f64
+    }
+}
+
 /// A Loop-off keeps the preceding stream for delayed sends, then runs linearly to End.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Continuation {
-    pub at: BeatTime,
+    pub at: Origin,
     pub position: BeatTime,
     pub previous: Region,
 }
@@ -19,7 +71,7 @@ pub(super) struct Continuation {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Timeline {
     launch: BeatTime,
-    origin: BeatTime,
+    origin: Origin,
     passes: u64,
     cutoff: Option<BeatTime>,
     region: Region,
@@ -30,14 +82,14 @@ pub(super) struct Timeline {
 impl Timeline {
     pub fn new(
         launch: BeatTime,
-        origin: BeatTime,
+        origin: impl Into<Origin>,
         passes: u64,
         cutoff: Option<BeatTime>,
         region: Region,
     ) -> Self {
         let mut timeline = Self {
             launch,
-            origin,
+            origin: origin.into(),
             passes,
             cutoff,
             region,
@@ -65,10 +117,15 @@ impl Timeline {
     }
 
     /// Historical envelope drivers already know their effective end, including queued stops.
-    pub fn held(launch: BeatTime, origin: BeatTime, end: Option<BeatTime>, region: Region) -> Self {
+    pub fn held(
+        launch: BeatTime,
+        origin: impl Into<Origin>,
+        end: Option<BeatTime>,
+        region: Region,
+    ) -> Self {
         Self {
             launch,
-            origin,
+            origin: origin.into(),
             passes: 1,
             cutoff: end,
             region,
@@ -97,30 +154,43 @@ impl Timeline {
         )
     }
 
-    /// End of the requested passes, independently of Loop and an earlier cutoff.
+    /// End of the requested passes, independently of Loop and an earlier cutoff. One before the set's
+    /// first beat counts as there.
     pub fn pass_end(self) -> Option<BeatTime> {
-        if let Some(c) = self.continuation {
-            return c
-                .at
-                .0
-                .checked_add(self.region.end.0.saturating_sub(c.position.0))
-                .map(BeatTime);
+        let end = match self.continuation {
+            Some(c) => c.at.later(self.region.end.0.saturating_sub(c.position.0)),
+            None => self.origin.later(self.passes_length()?),
+        };
+        end.map(Origin::beat)
+    }
+
+    /// Ticks in the requested passes.
+    fn passes_length(self) -> Option<u64> {
+        let repeats = self.passes.checked_sub(1)?.checked_mul(self.period())?;
+        self.first_length().checked_add(repeats)
+    }
+
+    /// Ticks played by `ticks`, held to `end` already. An end before the first beat holds here.
+    fn played(self, ticks: f64) -> f64 {
+        let played = (ticks - self.origin.ticks()).max(0.0);
+        if self.region.looping || self.origin.0 >= 0 {
+            return played;
         }
-        self.origin
-            .0
-            .checked_add(self.first_length())?
-            .checked_add(self.passes.checked_sub(1)?.checked_mul(self.period())?)
-            .map(BeatTime)
+        let length = self.passes_length();
+        length.map_or(played, |length| played.min(length as f64))
     }
     pub fn end(self) -> Option<BeatTime> {
         self.end
     }
     pub fn elapsed(self, beat: BeatTime) -> u64 {
-        beat.0.saturating_sub(self.origin.0)
+        self.origin.until(beat)
     }
 
     pub fn pass_at(self, beat: BeatTime) -> u64 {
-        let elapsed = self.elapsed(beat);
+        self.pass_after(self.elapsed(beat))
+    }
+
+    fn pass_after(self, elapsed: u64) -> u64 {
         if elapsed < self.first_length() || self.period() == 0 {
             0
         } else {
@@ -129,14 +199,11 @@ impl Timeline {
     }
 
     pub fn time_at(self, position: BeatTime, pass: u64) -> Option<BeatTime> {
-        self.origin
-            .0
-            .checked_add(self.region.elapsed_at(position, pass)?)
-            .map(BeatTime)
+        self.origin.plus(self.region.elapsed_at(position, pass)?)
     }
 
     pub fn fractional_pass(self, ticks: f64) -> f64 {
-        let elapsed = (ticks - self.origin.0 as f64).max(0.0);
+        let elapsed = (ticks - self.origin.ticks()).max(0.0);
         if elapsed < self.first_length() as f64 {
             0.0
         } else {
@@ -145,12 +212,12 @@ impl Timeline {
     }
     pub fn fractional_time_at(self, position: BeatTime, pass: f64) -> f64 {
         if let Some(c) = self.continuation {
-            return c.at.0 as f64 + position.0 as f64 - c.position.0 as f64;
+            return c.at.ticks() + position.0 as f64 - c.position.0 as f64;
         }
         if pass == 0.0 {
-            self.origin.0 as f64 + position.0 as f64 - self.region.start.0 as f64
+            self.origin.ticks() + position.0 as f64 - self.region.start.0 as f64
         } else {
-            self.origin.0 as f64
+            self.origin.ticks()
                 + self.first_length() as f64
                 + (pass - 1.0) * self.period() as f64
                 + position.0 as f64
@@ -182,7 +249,7 @@ impl Timeline {
             return self
                 .previous(c)
                 .next_wrap_after(beat)
-                .filter(|at| *at < c.at);
+                .filter(|at| c.at.is_after(*at));
         }
         self.time_at(self.repeat_start(), self.pass_at(beat).checked_add(1)?)
     }
@@ -190,13 +257,13 @@ impl Timeline {
     pub fn position_at(self, beat: BeatTime) -> BeatTime {
         let beat = self.cutoff.map_or(beat, |end| beat.min(end));
         if let Some(c) = self.continuation {
-            if beat < c.at {
+            if c.at.is_after(beat) {
                 return self.previous(c).position_at(beat);
             }
             return BeatTime(
                 c.position
                     .0
-                    .saturating_add(beat.0 - c.at.0)
+                    .saturating_add(c.at.until(beat))
                     .min(self.region.end.0.max(c.position.0)),
             );
         }
@@ -210,11 +277,11 @@ impl Timeline {
     pub fn pass_progress(self, beat: BeatTime) -> f64 {
         let beat = self.cutoff.map_or(beat, |end| beat.min(end));
         if let Some(c) = self.continuation {
-            if beat < c.at {
+            if c.at.is_after(beat) {
                 return self.previous(c).pass_progress(beat);
             }
             let length = self.region.end.0.saturating_sub(c.position.0);
-            let played = beat.0 - c.at.0;
+            let played = c.at.until(beat);
             return fraction(played, length);
         }
         let (first, period) = (self.first_length(), self.period());
@@ -234,28 +301,26 @@ impl Timeline {
     pub fn sample_position(self, ticks: f64) -> f64 {
         let ticks = self.end.map_or(ticks, |end| ticks.min(end.0 as f64));
         if let Some(c) = self.continuation {
-            if ticks < c.at.0 as f64 {
+            if ticks < c.at.ticks() {
                 return self.previous(c).sample_position(ticks);
             }
-            return (c.position.0 as f64 + ticks - c.at.0 as f64)
+            return (c.position.0 as f64 + ticks - c.at.ticks())
                 .min(self.region.end.0.max(c.position.0) as f64);
         }
         let ended = self.end.is_some_and(|end| ticks >= end.0 as f64);
-        self.region
-            .sample_after((ticks - self.origin.0 as f64).max(0.0), ended)
+        self.region.sample_after(self.played(ticks), ended)
     }
     pub fn outgoing_position(self, ticks: f64) -> f64 {
         let ticks = self.end.map_or(ticks, |end| ticks.min(end.0 as f64));
         if self.continuation.is_some() {
             return self.sample_position(ticks);
         }
-        self.region
-            .sample_after((ticks - self.origin.0 as f64).max(0.0), true)
+        self.region.sample_after(self.played(ticks), true)
     }
 
     /// Keep elapsed take-over time; discard only whole destination loops after its first pass.
-    pub fn legato_origin(self, source_origin: BeatTime) -> BeatTime {
-        let elapsed = self.launch.0.saturating_sub(source_origin.0);
+    pub fn legato_origin(self, source_origin: Origin) -> Origin {
+        let elapsed = source_origin.until(self.launch);
         let elapsed = if self.region.looping && elapsed >= self.first_length() {
             self.first_length() + (elapsed - self.first_length()) % self.period()
         } else {
@@ -267,7 +332,7 @@ impl Timeline {
         } else {
             elapsed
         };
-        BeatTime(self.launch.0 - elapsed)
+        Origin::before(self.launch, elapsed)
     }
     pub fn linked_duration(self, numerator: u64, denominator: u64) -> Option<u64> {
         if self.continuation.is_some() {

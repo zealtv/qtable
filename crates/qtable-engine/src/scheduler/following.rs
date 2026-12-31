@@ -127,9 +127,7 @@ impl Planner {
         let voice = self.voices.iter().find(|v| v.id == event.voice)?;
         let track = self.project.track(voice.track)?;
         let clip = track.clip(voice.slot)?;
-        let (index, _) = voice
-            .timeline(clip)
-            .event_at(clip, &voice.order, event.cursor)?;
+        let index = voice.place(clip, voice.timeline(clip), event.cursor)?.index;
         let hit = &clip.events[index];
         let reference = hit.definition.event()?;
         let surface = track.surface_view(&self.project.definitions, reference.device)?;

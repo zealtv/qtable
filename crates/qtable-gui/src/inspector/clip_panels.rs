@@ -16,7 +16,7 @@ use crate::inspector_panel::Tab;
 use crate::style::{self, detail};
 use iced::widget::{button, column, container, row, text};
 use iced::{Border, Color, Element, Length, alignment};
-use qtable_engine::model::{Clip, Project, TimeSignature, TrackId};
+use qtable_engine::model::{Clip, Project, SpeedChange, TimeSignature, TrackId};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -107,6 +107,24 @@ impl Fields<'_> {
         self.controls.readout_box(
             Control::new(self.id(name), help, Readout::right()).enabled(enabled),
             value,
+        )
+    }
+
+    /// One button of the Speed row. It takes the clip, not the editor's selection.
+    fn speed(
+        &self,
+        name: &'static str,
+        label: &str,
+        help: Id,
+        change: SpeedChange,
+    ) -> Element<'static, Message> {
+        let button = crate::control::Button {
+            face: crate::control::Face::Text(label.into()),
+            latched: false,
+        };
+        self.controls.button(
+            Control::new(self.id(name), help, button).role(SizeRole::Fill),
+            Message::Speed(self.track, self.slot, change),
         )
     }
 
@@ -311,6 +329,19 @@ pub(super) fn sections(
                 )
             ),
             iced::widget::Space::new().width(Length::Fill)
+        ),
+        fields.controls.labelled(
+            "Speed",
+            ControlState::default(),
+            detail::pair(
+                fields.speed("half-speed", "Half", Id::ClipHalfSpeed, SpeedChange::Half),
+                fields.speed(
+                    "double-speed",
+                    "Double",
+                    Id::ClipDoubleSpeed,
+                    SpeedChange::Double
+                )
+            )
         ),
     ]
     .spacing(detail::CONTROL_GAP)

@@ -185,8 +185,17 @@ fn loads_in_silence(
     receivers: &[&TestReceiver],
     case: &str,
 ) {
+    steps_in_silence(engine, load(track, preset), receivers, case);
+}
+
+fn steps_in_silence(
+    engine: &mut Engine,
+    edit: ProjectEdit,
+    receivers: &[&TestReceiver],
+    case: &str,
+) {
     let before = engine.project().clone();
-    run(engine, load(track, preset));
+    run(engine, edit);
     silent(receivers, &format!("{case}: the load"));
     assert_eq!(engine.undo_label(), Some("Load Preset"), "{case}");
     let loaded = engine.project().clone();
@@ -275,6 +284,37 @@ fn a_load_its_undo_and_its_redo_send_nothing_until_a_control_moves_or_play() {
                 assert_eq!(receive(to, 4, &name), rig_sends(0.75), "{name}: Play");
             }
             silent(&heard, &format!("{name}: after Play"));
+        }
+    }
+}
+
+/// As a preset opened from the Finder goes: the track and what is on it are one silent step, and the route it
+/// was said to have (`outputs_in`) is the one it gets.
+#[test]
+fn a_load_onto_a_track_of_its_own_is_as_silent() {
+    for playing in [false, true] {
+        for case in cases(true, playing) {
+            let Case {
+                name,
+                mut engine,
+                desk,
+                main,
+                ..
+            } = case;
+            let preset = rig(&desk);
+            let found = preset.outputs_in(engine.project(), None);
+            let edit = ProjectEdit::LoadPresetOnNewTrack {
+                name: "Rig".into(),
+                preset: Box::new(preset),
+            };
+            steps_in_silence(&mut engine, edit, &[&desk, &main], &name);
+            let set = engine.project();
+            let added = set.tracks.last().unwrap();
+            assert_eq!((set.tracks.len(), added.name.as_str()), (2, "Rig"));
+            assert_eq!(added.devices.len(), 1);
+            let output = found[0].unwrap_or(set.outputs.last().unwrap().id);
+            assert_eq!(set.outputs.len(), 1, "{name}");
+            assert_eq!(set.resolved_route(added.id), [set.main.id, output]);
         }
     }
 }

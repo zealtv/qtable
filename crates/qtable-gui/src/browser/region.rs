@@ -12,7 +12,8 @@ struct Region<'a, M> {
     geometry: Geometry,
     zones: Box<dyn Fn(Size) -> Zones + 'a>,
     drag: Option<&'a Drag>,
-    scroll: Option<crate::control::drag_scroll::Offset>,
+    /// The scroll positions of every scrollable the region stands in.
+    scroll: Vec<crate::control::drag_scroll::Offset>,
     theme: crate::control::Theme,
 }
 
@@ -22,7 +23,7 @@ pub(super) fn region<'a, M: 'a>(
     geometry: Geometry,
     zones: impl Fn(Size) -> Zones + 'a,
     drag: Option<&'a Drag>,
-    scroll: Option<crate::control::drag_scroll::Offset>,
+    scroll: Vec<crate::control::drag_scroll::Offset>,
     theme: crate::control::Theme,
 ) -> Element<'a, M> {
     Element::new(Region {
@@ -129,25 +130,34 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
             viewport,
         );
         let bounds = layout.bounds();
-        // The chain's scrollable supplies its viewport in content coordinates; its reported
-        // translation converts clipped drop hits back to the window coordinates of a drag.
+        // A scrollable supplies its viewport in content coordinates; its reported translation
+        // converts clipped drop hits back to the window coordinates of a drag.
         let scroll = self
             .scroll
-            .as_ref()
-            .map_or(Vector::ZERO, |offset| offset.get());
+            .iter()
+            .fold(Vector::ZERO, |sum, offset| sum + offset.get());
         let zones = (self.zones)(bounds.size());
         let mut visible = Vec::new();
         for (hit, target, marker) in zones {
             let translate = |rect: Rectangle| rect + Vector::new(bounds.x, bounds.y);
-            if let Some(hit) = translate(hit).intersection(viewport) {
-                let window_hit = hit - scroll;
-                visible.push((window_hit, target));
+            let shown = translate(hit).intersection(viewport);
+            // With Outputs past the view's edge no blank area shows, but the bar still may.
+            if shown.is_some() || target == DropTarget::Outputs {
+                let window_hit = shown.unwrap_or_default() - scroll;
+                if shown.is_some() {
+                    visible.push((window_hit, target));
+                }
                 if self.drag.is_some_and(|drag| {
                     drag.moved
                         && drag.refused.is_none()
                         && match target {
-                            DropTarget::Column(_) => drag.over == Some(target),
-                            DropTarget::Chain { .. } => window_hit.contains(drag.cursor),
+                            DropTarget::Column(_) | DropTarget::Outputs => {
+                                drag.over == Some(target)
+                            }
+                            DropTarget::Chain { .. } => {
+                                !matches!(drag.item, super::Item::App(_))
+                                    && window_hit.contains(drag.cursor)
+                            }
                             DropTarget::Empty => false,
                         }
                 }) && let Some(marker) = translate(marker).intersection(viewport)
@@ -171,7 +181,7 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
                 }
             }
         }
-        self.geometry.borrow_mut().insert(self.key, visible);
+        self.geometry.borrow_mut().drawn(self.key, visible);
     }
     fn overlay<'b>(
         &'b mut self,

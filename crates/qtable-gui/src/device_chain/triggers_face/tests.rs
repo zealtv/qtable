@@ -897,6 +897,9 @@ fn the_info_view_tells_a_row_s_message_addresses_and_what_fires_it() {
         crate::info::addresses(app.project(), &row(1)),
         Some(vec!["/lx/blackout".to_owned()])
     );
+    let _ = update(&mut app, Action::OnStop(id, keys[1].clone(), true));
+    let lines = crate::info::trigger_lines(app.project(), &[], &row(1), None);
+    assert_eq!(lines.last().unwrap(), "Fires when the track stops playing");
     assert_eq!(
         crate::info::uses(app.project(), &row(1)).as_deref(),
         Some("Used by 0 lanes in 0 clips")

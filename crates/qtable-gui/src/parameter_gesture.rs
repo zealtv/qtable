@@ -351,6 +351,7 @@ pub(crate) fn subject_track(
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
         | Subject::ReceiverImport(..)
+        | Subject::ReceiverApp(_)
         | Subject::Sent(_)
         | Subject::PresetFolder(_)
         | Subject::Preset(_)

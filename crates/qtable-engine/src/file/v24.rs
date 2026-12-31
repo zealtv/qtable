@@ -97,6 +97,7 @@ impl Project24 {
             mappings: super::v30::RemoteMapping30::upgrade_all(self.mappings),
             definitions: self.definitions.upgrade(),
             lane_label_width: None,
+            issued_devices: Default::default(),
         }
     }
 }

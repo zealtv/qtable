@@ -55,7 +55,7 @@ type Offer = Result<Vec<(String, bool)>, String>;
 pub(super) fn open(app: &mut App, node: NodeRef) {
     app.focus = crate::focus::Focus::Browser;
     app.control_focus.clear();
-    crate::browser::choose(app, &node);
+    crate::browser::choose(app, crate::browser::Item::Node(node.clone()));
     app.receivers.offers = Some(Offers {
         items: ImportKind::ALL.map(|kind| offer(app, &node, kind)),
         node: node.clone(),

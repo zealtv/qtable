@@ -98,8 +98,8 @@ mod appkit {
 #[cfg(target_os = "macos")]
 mod appkit {
     use objc2::encode::Encode;
-    use objc2::runtime::{AnyClass, AnyObject, Bool, Imp, Sel};
-    use objc2::{ffi, msg_send, sel};
+    use objc2::runtime::{AnyClass, AnyObject, Imp, Sel};
+    use objc2::sel;
     use objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply};
     use objc2_foundation::MainThreadMarker;
     use std::ffi::CString;
@@ -117,19 +117,9 @@ mod appkit {
     }
 
     pub(super) fn install() {
-        let Some(main_thread) = MainThreadMarker::new() else {
-            return;
-        };
-        let app = NSApplication::sharedApplication(main_thread);
-        // SAFETY: this is the main thread, and `delegate` only reads the property. winit keeps its
-        // delegate alive for as long as the app runs.
-        let Some(delegate) = (unsafe { app.delegate() }) else {
-            return;
-        };
-        // SAFETY: every object answers `class`, with a class that is never freed while it has
-        // instances.
-        let class: &AnyClass = unsafe { msg_send![&*delegate, class] };
-        add_to(class);
+        if let Some(class) = crate::app_delegate::class() {
+            add_to(class);
+        }
     }
 
     /// Add the method to `class`. A class that has its own keeps it, and this returns false.
@@ -140,20 +130,10 @@ mod appkit {
         // SAFETY: only the type changes, from one function pointer to another. The runtime calls it
         // back with the signature that `types` gives, which is `ShouldTerminate`'s.
         let method = unsafe { std::mem::transmute::<ShouldTerminate, Imp>(should_terminate) };
-        let class: *const AnyClass = class;
-        // SAFETY: `class` is a registered class, and the runtime takes a lock of its own to add a
-        // method to one. `method` matches `types`, uses neither argument and lives as long as the
-        // process. The runtime copies `types`. Adding never replaces a method.
-        let added = unsafe {
-            ffi::class_addMethod(
-                class.cast_mut().cast(),
-                sel!(applicationShouldTerminate:).as_ptr(),
-                Some(method),
-                types.as_ptr(),
-            )
-        };
-        // The raw type differs between Intel and Apple silicon.
-        Bool::from_raw(added).as_bool()
+        // SAFETY: `method` matches `types`, and uses neither argument.
+        unsafe {
+            crate::app_delegate::add(class, sel!(applicationShouldTerminate:), method, &types)
+        }
     }
 
     pub(super) fn bring_forward() {

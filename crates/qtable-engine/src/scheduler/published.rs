@@ -10,7 +10,7 @@ pub struct PublishedTrack {
     pub passes: u64,
     pub launch: BeatTime,
     /// Where elapsed clip time begins; earlier than `launch` after a legato take-over.
-    pub origin: BeatTime,
+    pub(super) origin: timeline::Origin,
     pub length: BeatTime,
     pub region: crate::model::region::Region,
     pub(super) continuation: Option<timeline::Continuation>,
@@ -214,14 +214,10 @@ impl PublishedState {
             .is_playing()
             .then(|| planner.scene_follow_span())
             .flatten();
-        self.pending_stops = planner
-            .stops
-            .iter()
-            .map(|(&track, stop)| (track, stop.beat))
-            .collect();
-        self.pending_stop_slots = planner
-            .stops
-            .iter()
+        // A track's earlier stop first: the sort below keeps the order.
+        let stops = || planner.stops_before.iter().chain(&planner.stops);
+        self.pending_stops = stops().map(|(&track, stop)| (track, stop.beat)).collect();
+        self.pending_stop_slots = stops()
             .filter_map(|(&track, stop)| {
                 let scene = stop.scene?;
                 let slot = planner.project.scenes.iter().position(|s| s.id == scene)?;
@@ -315,7 +311,7 @@ mod position_tests {
             clip: ClipId(1),
             passes: 2,
             launch: BeatTime::ZERO,
-            origin: BeatTime::ZERO,
+            origin: BeatTime::ZERO.into(),
             length: BeatTime(960),
             region: Region {
                 start: BeatTime::ZERO,

@@ -90,6 +90,8 @@ The commands below run in the unzipped release folder, which holds the example s
 ./qtable-gui examples/grid-demo.qtable
 ```
 
+On a Mac with `qtable.app` in your Applications folder, double-clicking a `.qtable` file in Finder opens it too. If that set is open already, it stays as it is and keeps playing.
+
 - Click the ▶ in a clip to launch it. The first launch starts the transport; after that, a launch
   waits for the next bar.
 - Click a ▶ in the Main column, on the right, to launch a whole scene.
@@ -252,7 +254,7 @@ It takes the device's name, with a number if that name is taken, and the Browser
 
 In the Browser, ▶ beside a device opens its folders and presets. Drag a preset onto a track or into a
 chain, or select a track and double-click the preset or press Return. Loading sends nothing: the values go
-out when you move a control or press Play.
+out when you move a control or press Play. On a Mac, double-clicking a `.qpreset` file in Finder loads it onto a track of its own.
 
 The Browser shows what is on disk, in `Documents/qtable/User Library/Presets`. Right-click a row for **Show in
 Finder** and sort the files there; the Browser lists them again when you come back. A dim row can't load, and
@@ -319,6 +321,25 @@ the control by hand over the clip playing on its track and capture into that cli
 the clip again, at the same value. The status bar says what went in, and each capture is one undo
 step. [examples/particles-small-groups.qtable](examples/particles-small-groups.qtable) ends with a capture
 scene to launch and look at.
+
+### Half and double speed
+
+To slow a clip down or speed it up against the tempo, select it and use **Speed** in its Clip section, at the
+left of the Detail View. **Half** makes the clip take twice as long, and **Double** half as long. Each press
+changes the whole clip, whatever is selected in it, and is one undo step.
+
+- **What moves:** every hit and envelope point, Start, End and the loop. Unlinked envelopes move too, with
+  their own markers and loops. Curves and paths keep their shape.
+- **What stays:** the values, each hit's chance, the launch settings, an Unlinked Follow Action's time, and the
+  text of messages. `{clip.beat}` goes on counting real beats: changed while the clip plays, it is
+  scaled with the clip at that moment, then counts on. A length you typed, such as `{ms(0.75)}`, stays that length.
+- **A clip that is playing** goes on from the same point of its content at the new speed, with every hit sent
+  once. An undo keeps its place too.
+
+Half always comes out exact. Double can meet a time that has no exact half, because times are whole ticks, 960
+to a beat. A hit or point there moves half a tick earlier, and the status bar says how many did. Double changes
+nothing, and the status bar says why, when a marker has no exact half or when two points of one envelope would land
+on the same tick. A one-bar clip in 4/4 can be doubled eight times before that.
 
 ### Expressions in messages
 
@@ -406,7 +427,16 @@ If the receiver publishes an OSCQuery namespace, qtable can build its Control Su
    Variable** makes the Target Path `/seat/{seat}`, with a [variable](#variables) that reaches
    every sibling shaped like the row. Info View says what each would do, or why it can't.
 
-An import sends nothing: not the import, its undo or redo, nor opening the set. A value goes out
+An app that takes OSC but publishes no namespace, such as Resolume, lists itself there too if it
+announces its port on the network (`_osc._udp`). Its row has no ▶, since there is nothing to open.
+Double-click the row, press Return on it, right-click it and choose **Add as Output** or drag it anywhere
+among the Outputs to make an Output at its address and go to it; no track is routed yet. If the set has that Output already, you go to that one.
+Or drag the row onto a track: the track routes to that Output, new or already there, and one undo takes it back. The track's Surfaces send their values to it
+at once, as when you tick an Output in its route. A track that sent where its group does sends only to the
+app from then on. The row goes when the app quits.
+Controllers that announce a port show there as well.
+
+Importing a namespace sends nothing: not the import, its undo or redo, nor opening the set. A value goes out
 when you change it, and Play sends every value, unless you turn off **Send at Play** at the foot of
 the Surface's editor: then a value goes only when its control moves. An address the receiver reports no usable current
 value for becomes an event, not a parameter. The same import runs from the command line with
@@ -475,6 +505,30 @@ A hit follows the variable or pins its own value, as it does for an address.
 The argument keeps its own control and values, and has them again when you choose another Control.
 A parameter keeps at least one argument with a control; an event need not. On Surfaces that share a
 definition each has its own value for the variable, and renaming it on one renames it on all.
+
+### Track Delay
+
+**Track Delay**, on each track's strip, moves everything the track sends, in milliseconds: later for a receiver that is too
+quick, or earlier, with a negative number, for one that is slow. Groups, outputs and Main have one too, and they add up.
+
+A track that sends early changes clips early as well, whether you launch the next clip or a follow action does. For that, qtable
+carries a follow action out ahead of its beat: a scene's by as much as the earliest track in the set, and a clip's by as much as
+its own track sends early, or with the scene's where that is due by the same beat or later. Up to the beat it is then a launch or a
+stop that waits, as one of yours does, and the last to ask wins:
+
+- Launch a clip on the track, or stop it, and yours holds, at the time it would have without the follow action or sooner. Stop
+  All Clips and Cancel Scene Launch drop a scene's tempo with its clips.
+- Launch a scene by hand in the last moment before a scene's follow action, and it replaces the action on the tracks where
+  your scene has a clip or a stop button. On the others the action's own stop or clip still comes.
+- Turn Follow Actions off, or undo turning them on, and it is taken back: the clips play on. Turn them on again before the beat, and
+  it goes after all.
+- A message already sent early stays sent. The hits the playing clip was held back from go at once, a burst where the
+  track sends very early.
+- A clip you had launched, or a stop, for later than the beat gives way when the follow action is carried out. Turning Follow
+  Actions off doesn't bring it back.
+- An edit to the follow action, or to Track Delay, comes too late for it.
+
+In a set where nothing sends early, a follow action is carried out on its beat.
 
 ### Settings
 

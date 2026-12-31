@@ -5,7 +5,7 @@ use crate::clock::{InternalClock, TempoClock};
 use crate::edit::{self, ProjectEdit};
 use crate::model::*;
 use crate::scheduler::cluster_sim::*;
-use crate::scheduler::same_sends_tests::{INNER, OUTER, Set, set};
+use crate::scheduler::same_sends_tests::{INNER, OUTER, Set, cut_mid_frame, set};
 use crate::scheduler::stream_sim_tests::{DEVICE, GENERATOR, Load, block, generator_track};
 use crate::scheduler::{Planner, SchedulerCommand};
 use crate::sent::{Met, place_channel};
@@ -167,9 +167,13 @@ fn watched_from_main(set: &Set) -> (Messages, Messages) {
         |sim| sim.stages.record_places(tap),
         |_| {},
     );
-    // Let what is part-way out leave: nothing new is asked for once stopped.
     sim.command(SchedulerCommand::Stop);
     sim.run_until(sim.now + MS(60));
+    // A frame still goes after a Stop, late by the delays, with the values as it left them. The Monitor
+    // sees a frame as it is built and its packets leave one at a time, so let the last one go whole.
+    while sim.stages.sending() || sim.stages.holds_events() {
+        sim.pass();
+    }
     let reached = |met: &Met| {
         let mut messages: Vec<_> = met
             .try_iter()
@@ -199,6 +203,13 @@ proptest! {
         let (left, reached) = watched_from_main(&set);
         prop_assert_eq!(left, reached);
     }
+}
+
+/// The last frame of this set starts less than a millisecond before the 60 ms after its Stop are over.
+#[test]
+fn a_monitor_on_main_shows_a_frame_part_way_out_at_the_end() {
+    let (left, reached) = watched_from_main(&cut_mid_frame());
+    assert_eq!(left, reached);
 }
 
 /// Play `p` on the simulated worker for `played` ms, from its scene's launch or a Play, with

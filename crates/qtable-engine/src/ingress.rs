@@ -7,7 +7,7 @@
 //! and `engine::ValueEdit`. `tests/module_boundaries.rs` guards the direction.
 use std::time::Instant;
 
-use crate::model::{FieldRef, Project};
+use crate::model::{ClipId, FieldRef, Project, TrackId};
 
 /// Local application receipt, never a sender wall clock or a hardware timestamp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,25 +100,54 @@ impl ValueEdit {
 #[derive(Clone, Debug)]
 pub struct ValidatedProject {
     project: Project,
+    speeds: Vec<ClipSpeed>,
+}
+
+/// A clip whose speed an update changes, so that a voice playing it keeps its place. The two sets
+/// alone can't say so: a clip with one hit, at its start, looks the same made twice as long by its Length.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ClipSpeed {
+    pub track: TrackId,
+    pub clip: ClipId,
+    /// How many times the clip's times doubled; negative where they halved.
+    pub doublings: i32,
+}
+
+impl ClipSpeed {
+    /// The change that takes this one back.
+    pub(crate) fn undone(&self) -> Self {
+        Self {
+            doublings: -self.doublings,
+            ..self.clone()
+        }
+    }
 }
 
 impl ValidatedProject {
     /// Call only after the complete candidate was checked: by `edit::apply`, or for an undo or redo
     /// by `validate_stored_since` against the set it replaces.
     pub(crate) fn from_edit(project: Project) -> Self {
-        Self { project }
+        Self {
+            project,
+            speeds: Vec::new(),
+        }
+    }
+
+    /// This update changes the speed of these clips.
+    pub(crate) fn with_speeds(self, speeds: Vec<ClipSpeed>) -> Self {
+        Self { speeds, ..self }
     }
 
     pub(crate) fn validate(project: Project) -> Result<Self, crate::model::ModelError> {
         project.validate_stored()?;
-        Ok(Self { project })
+        Ok(Self::from_edit(project))
     }
 
     pub(crate) fn project(&self) -> &Project {
         &self.project
     }
 
-    pub(crate) fn into_project(self) -> Project {
-        self.project
+    pub(crate) fn into_parts(self) -> (Project, Vec<ClipSpeed>) {
+        (self.project, self.speeds)
     }
 }

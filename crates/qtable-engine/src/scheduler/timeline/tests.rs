@@ -200,7 +200,7 @@ fn random_timelines_agree_with_the_old_arithmetic() {
         );
         let elapsed = launch.saturating_sub(origin);
         assert_eq!(
-            timeline.legato_origin(BeatTime(origin)),
+            timeline.legato_origin(BeatTime(origin).into()),
             BeatTime(launch - if looping { elapsed % length } else { elapsed })
         );
         assert_eq!(
@@ -358,7 +358,7 @@ fn marker_hit_cursors_and_catch_up_match_a_tick_by_tick_oracle() {
                 }
             };
             let continuation = off_at.filter(|_| r.looping).map(|at| Continuation {
-                at: BeatTime(launch.0 + at),
+                at: BeatTime(launch.0 + at).into(),
                 position: BeatTime(position(at).unwrap()),
                 previous: r,
             });
@@ -384,12 +384,13 @@ fn marker_hit_cursors_and_catch_up_match_a_tick_by_tick_oracle() {
                     expected.len() as u64,
                     "case={case} off={off_at:?} elapsed={elapsed} r={r:?}"
                 );
-                let pos = if let Some(c) = continuation.filter(|c| launch.0 + elapsed >= c.at.0) {
-                    let pos = c.position.0 + launch.0 + elapsed - c.at.0;
-                    (pos < r.end.0).then_some(pos)
-                } else {
-                    position(elapsed)
-                };
+                let pos =
+                    if let Some(c) = continuation.filter(|c| launch.0 + elapsed >= c.at.beat().0) {
+                        let pos = c.position.0 + launch.0 + elapsed - c.at.beat().0;
+                        (pos < r.end.0).then_some(pos)
+                    } else {
+                        position(elapsed)
+                    };
                 for &index in &order {
                     if pos == Some(clip.events[index].position.0) {
                         expected.push((index, BeatTime(launch.0 + elapsed)));
@@ -498,7 +499,7 @@ fn pass_progress_after_loop_off_runs_from_the_take_over_to_end() {
     // Loop was switched off at beat 200, at content position 600: 200 of 400 left to End.
     let timeline = Timeline::new(BeatTime::ZERO, BeatTime::ZERO, 1, None, linear).continuing(Some(
         Continuation {
-            at: BeatTime(200),
+            at: BeatTime(200).into(),
             position: BeatTime(600),
             previous,
         },
@@ -659,6 +660,102 @@ fn timelines_over_intro_and_offset_regions_agree_with_their_frozen_arithmetic() 
                     "case {case} {r:?} time_at {beat} pass {pass}"
                 );
             }
+        }
+    }
+}
+
+/// Everything a timeline answers with an origin before the set's first beat is what it answers with one after
+/// it, moved by the difference, for the beats there are.
+#[test]
+fn an_origin_before_the_first_beat_answers_as_a_later_one_does() {
+    const ON: u64 = 100;
+    let mut random = Random(11);
+    let mut project = crate::scheduler::tests::project(0.0, true);
+    let clip = project.clip_mut(crate::model::TrackId(1), 0).unwrap();
+    for case in 0..400 {
+        let (start, loop_start) = (random.next() % 20, random.next() % 20);
+        let r = region(
+            start,
+            start + 1 + random.next() % 40,
+            loop_start,
+            loop_start + 1 + random.next() % 20,
+            case % 3 > 0,
+        )
+        .normalised();
+        for hit in &mut clip.events {
+            hit.position = BeatTime(random.next() % 60);
+        }
+        let order = vec![1, 0, 2];
+        let mut order = order;
+        order.sort_by_key(|&i| clip.events[i].position);
+        let before = 1 + random.next() % (ON - 1);
+        // One case in three had its Loop turned off since.
+        let off = (case % 3 == 1).then(|| random.next() % (2 * ON));
+        let timeline = |from: Origin, launch: u64| {
+            let running = Timeline::new(BeatTime(launch), from, 1, None, r);
+            let Some(off) = off else {
+                return running;
+            };
+            let position = r.position_after(off, 1);
+            let linear = Region {
+                looping: false,
+                ..r
+            };
+            Timeline::new(BeatTime(launch), from, 1, None, linear).continuing(Some(Continuation {
+                at: from.later(off).unwrap(),
+                position: BeatTime(position),
+                previous: r,
+            }))
+        };
+        let early = timeline(Origin::before(BeatTime(0), before), 0);
+        let late = timeline(BeatTime(ON - before).into(), ON);
+        let on = |beat: BeatTime| BeatTime(beat.0 + ON);
+        let moved = |at: Option<BeatTime>| at.map(on);
+        for beat in (0..200).map(BeatTime) {
+            assert_eq!(early.position_at(beat), late.position_at(on(beat)));
+            assert_eq!(early.pass_progress(beat), late.pass_progress(on(beat)));
+            assert_eq!(early.elapsed(beat), late.elapsed(on(beat)));
+            assert_eq!(
+                early.dispatched_events(clip, &order, beat),
+                late.dispatched_events(clip, &order, on(beat))
+            );
+            let next = early.next_wrap_after(beat);
+            assert_eq!(moved(next), late.next_wrap_after(on(beat)));
+            let ticks = beat.0 as f64 + 0.25;
+            assert_eq!(
+                early.sample_position(ticks),
+                late.sample_position(ticks + ON as f64),
+                "case {case}"
+            );
+        }
+        for position in (0..60).map(BeatTime) {
+            for from in [0, 1, 37, 90].map(BeatTime) {
+                let until = BeatTime(from.0 + 1 + random.next() % 70);
+                assert_eq!(
+                    moved(early.occurrence_at_or_after(position, from)),
+                    late.occurrence_at_or_after(position, on(from))
+                );
+                assert_eq!(
+                    moved(early.jump_at_or_after(position, from)),
+                    late.jump_at_or_after(position, on(from))
+                );
+                assert_eq!(
+                    early.occurrences(position, from, until),
+                    late.occurrences(position, on(from), on(until))
+                );
+                assert_eq!(
+                    early.jump_occurrences(position, from, until),
+                    late.jump_occurrences(position, on(from), on(until))
+                );
+                assert_eq!(early.wraps(from, until), late.wraps(on(from), on(until)));
+            }
+        }
+        for cursor in 0..12 {
+            // A hit from before the first beat has no beat.
+            let hit = late.event_at(clip, &order, cursor);
+            let hit = hit.filter(|(_, at)| at.0 >= ON);
+            let early = early.event_at(clip, &order, cursor);
+            assert_eq!(early.map(|(i, at)| (i, on(at))), hit);
         }
     }
 }

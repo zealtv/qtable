@@ -25,7 +25,7 @@ The maintainer prepares, exports and publishes a release with a private release 
 
 A GitHub release carries:
 
-- `qtable-vX.Y.Z-macos-<arch>.zip`, built by `tools/package-macos.sh`. It holds `qtable.app` (the application, with the icon from `assets/icon/qtable.icns`), the bare `qtable-gui` and `qtable`, the example sets in `examples/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md` and a `README.txt`. The zip is not code-signed or notarised (its `README.txt` says how to clear the quarantine flag). `<arch>` is the processor it was built on: `arm64` or `x86_64`.
+- `qtable-vX.Y.Z-macos-<arch>.zip`, built by `tools/package-macos.sh`. It holds `qtable.app` (the application, with the icon from `assets/icon/qtable.icns`; its `Info.plist` tells macOS that `.qtable` and `.qpreset` files open in it), the bare `qtable-gui` and `qtable`, the example sets in `examples/`, `LICENSE`, `THIRD_PARTY_NOTICES.md`, `CHANGELOG.md` and a `README.txt`. The zip is not code-signed or notarised (its `README.txt` says how to clear the quarantine flag). `<arch>` is the processor it was built on: `arm64` or `x86_64`.
 - `SHA256SUMS`, one line per file.
 
 The binaries are plain release builds: `cargo build --release`, no features. `tools/package-macos.sh` refuses a build that carries the development hooks (the GUI's capture switches, or the engine's `dev-hooks` feature).

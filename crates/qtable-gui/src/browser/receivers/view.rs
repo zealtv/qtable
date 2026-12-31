@@ -29,10 +29,10 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         address_field(app),
         Space::new().height(detail::DEVICE_HEADING_GAP)
     ];
-    if state.servers().is_empty() {
+    if state.servers().is_empty() && state.apps().next().is_none() {
         rows = rows.push(
             container(
-                text("No OSCQuery servers found")
+                text("No receivers found")
                     .size(detail::TEXT_SIZE)
                     .color(app.theme.label_ink)
                     .wrapping(text::Wrapping::None),
@@ -48,6 +48,9 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         for at in 0..forms {
             rows = rows.push(form_row_view(app, node.clone(), at));
         }
+    }
+    for osc in state.apps() {
+        rows = rows.push(app_row_view(app, osc));
     }
     rows.into()
 }
@@ -216,6 +219,38 @@ fn row_view(app: &App, node: NodeRef) -> Element<'_, Message> {
         },
     )
     .info_about(id, subject, Message::Info)
+}
+
+/// The row of an app that takes OSC and serves no namespace: a server's row without its ▶.
+fn app_row_view<'a>(app: &'a App, osc: &'a super::apps::OscApp) -> Element<'a, Message> {
+    let item = Item::App(osc.id.clone());
+    let chosen = app.browser.selected.as_ref() == Some(&item);
+    let aside = text(osc.endpoint())
+        .size(detail::TEXT_SIZE)
+        .color(if chosen {
+            TreeRow::ink(app, chosen, false)
+        } else {
+            app.theme.label_ink
+        })
+        .wrapping(text::Wrapping::None);
+    tree_row::view(
+        app,
+        TreeRow {
+            depth: 0,
+            opens: None,
+            name: osc.name.clone(),
+            aside: Some(aside.into()),
+            chosen,
+            dim: false,
+            press: Message::Browser(crate::browser::Action::Press(item)),
+            menu: Some(Message::Receivers(Action::AppMenu(osc.id.clone()))),
+        },
+    )
+    .info_about(
+        Id::ReceiverApp,
+        Subject::ReceiverApp(osc.id.clone()),
+        Message::Info,
+    )
 }
 
 /// The `at`th other form of a node, as a row under it: a tick, its type, the receiver's

@@ -40,16 +40,20 @@ fn step(at: f32, range: Range<f32>, offset: f32, max: f32, elapsed: Duration) ->
     Some((offset + speed * SPEED * elapsed.min(MAX_STEP_TIME).as_secs_f32()).clamp(0.0, max))
 }
 
+/// `content`, holding the scrollable `id`, which scrolls while `dragging` is held at one of its sides for
+/// longer than `wait`.
 pub(crate) fn horizontal<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     id: widget::Id,
     dragging: Option<Point>,
+    wait: Duration,
     offset: Offset,
 ) -> Element<'a, M> {
     Element::new(DragScroll {
         content: content.into(),
         id,
         dragging,
+        wait,
         offset,
     })
 }
@@ -58,6 +62,8 @@ struct DragScroll<'a, M> {
     content: Element<'a, M>,
     id: widget::Id,
     dragging: Option<Point>,
+    /// How long the pointer is held in the edge zone before it scrolls.
+    wait: Duration,
     offset: Offset,
 }
 
@@ -86,6 +92,7 @@ impl<M> DragScroll<'_, M> {
 
 #[derive(Default)]
 struct State {
+    /// The last step, or while the pointer waits at an edge, when that wait ends.
     last: Option<Instant>,
 }
 
@@ -181,7 +188,8 @@ impl<M> Widget<M, Theme, Renderer> for DragScroll<'_, M> {
                         elapsed,
                     )
                 });
-                tree.state.downcast_mut::<State>().last = next.map(|_| *now);
+                tree.state.downcast_mut::<State>().last =
+                    next.map(|_| last.map_or(*now + self.wait, |last| last.max(*now)));
                 if let Some(x) = next {
                     let mut scroll = operation::scrollable::scroll_to::<()>(
                         self.id.clone(),
@@ -203,7 +211,7 @@ impl<M> Widget<M, Theme, Renderer> for DragScroll<'_, M> {
                         .geometry(tree, layout, renderer)
                         .map(|(_, offset, _)| offset)
                         != geometry.map(|(_, offset, _)| offset);
-                    if last.is_none() || moved {
+                    if last.is_none_or(|last| *now < last) || moved {
                         shell.request_redraw_at(*now + FRAME);
                     }
                 }
@@ -350,6 +358,7 @@ mod endpoint_tests {
                     .height(size.height),
                 id.clone(),
                 Some(Point::new(x, 10.0)),
+                Duration::ZERO,
                 offset.clone(),
             );
             tree.diff(&element);

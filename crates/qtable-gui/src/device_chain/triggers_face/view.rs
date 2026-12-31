@@ -8,7 +8,7 @@ use crate::app::App;
 use crate::control::help::Help as _;
 use crate::control::measure::{Face, width_kept};
 use crate::control::pad::{self, Pad, Shape};
-use crate::control::{SizeRole, Text as TextKind, device_layout};
+use crate::control::{Glyph, SizeRole, Text as TextKind, device_layout, menu};
 use crate::control_focus::View;
 use crate::device_chain::entry_menu;
 use crate::device_chain::foot_line::Touched;
@@ -318,6 +318,21 @@ impl<'a> Row<'a> {
             .unwrap_or_default()
     }
 
+    /// The square of a row that fires when the track stops, beside its note.
+    fn stop_mark(&self, ink: Color) -> Option<Element<'a, Message>> {
+        let size = detail::TRIGGERS_STOP_MARK;
+        let mark = || menu::glyph_view(self.app.theme.pixels, Glyph::Stop, size, ink);
+        (self.row.on_stop).then(|| container(mark()).width(detail::TRIGGERS_STOP_ROOM).into())
+    }
+
+    fn stop_room(&self) -> f32 {
+        if self.row.on_stop {
+            detail::TRIGGERS_STOP_ROOM
+        } else {
+            0.0
+        }
+    }
+
     /// What is written on a closed row's pad: the number, the name or else the message, and the note. A
     /// tall pad has the message of a named row on a second line.
     fn words(&self, size: Size) -> Element<'a, Message> {
@@ -326,7 +341,7 @@ impl<'a> Row<'a> {
         let note = self.note();
         let note_width = width_kept(&note, Face::canvas(detail::TEXT_SIZE as f32)).ceil();
         let room = size.width - detail::TRIGGERS_NUMBER_END - gap - pad::ROW_BURST_ROOM;
-        let beside_note = room - note_width - detail::CONTROL_GAP;
+        let beside_note = room - note_width - self.stop_room() - detail::CONTROL_GAP;
         let named = !self.row.name.is_empty();
         let first = if named {
             let name = Length::Fixed(beside_note);
@@ -338,8 +353,10 @@ impl<'a> Row<'a> {
             self.number(quiet),
             Space::new().width(gap),
             container(first).width(beside_note + detail::CONTROL_GAP),
+            self.stop_mark(ink),
             column_text(note, ink, Length::Fixed(note_width), false),
-        ];
+        ]
+        .align_y(Vertical::Center);
         let tall = size.height >= pad::TALL_ROW;
         if !tall {
             return container(first)
@@ -504,6 +521,7 @@ impl<'a> Row<'a> {
                 - detail::TRIGGERS_NUMBER_WIDTH
                 - detail::TRIGGERS_NAME_WIDTH
                 - detail::TRIGGERS_NOTE_WIDTH
+                - self.stop_room()
                 - 2.0 * detail::CONTROL_GAP;
             let words = row![
                 column_text(row.name.clone(), ink, name, false),
@@ -522,6 +540,8 @@ impl<'a> Row<'a> {
             fire,
             Space::new().width(detail::CONTROL_GAP),
             container(middle).width(Length::Fill),
+            self.stop_mark(ink)
+                .map(|mark| container(mark).center_y(height)),
             container(note).center_y(height),
             Space::new().width(detail::CONTROL_GAP),
         ]

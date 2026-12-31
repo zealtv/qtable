@@ -15,6 +15,7 @@ fn found(name: &str, address: Ipv4Addr, port: u16) -> Found {
         fullname: format!("{name}.{SERVICE}"),
         name: name.to_owned(),
         address,
+        advertised: vec![address],
         port,
     }
 }
@@ -40,7 +41,7 @@ fn stub_found(name: &str, stub: &super::stub::Stub) -> Found {
 fn a_found_service_becomes_a_row_that_opens_like_a_typed_server() {
     let stub = serve();
     let mut app = app_with(&["Strings"]);
-    assert!(texts(&app).iter().any(|t| t == "No OSCQuery servers found"));
+    assert!(texts(&app).iter().any(|t| t == "No receivers found"));
 
     hear(&mut app, Event::Found(stub_found("polyvid", &stub)));
     let servers = app.receivers.servers();
@@ -59,7 +60,7 @@ fn a_found_service_becomes_a_row_that_opens_like_a_typed_server() {
     let words = texts(&app);
     assert!(words.iter().any(|t| t == "polyvid"), "{words:?}");
     assert!(
-        !words.iter().any(|t| t == "No OSCQuery servers found"),
+        !words.iter().any(|t| t == "No receivers found"),
         "a row replaces the line: {words:?}"
     );
 
@@ -165,7 +166,7 @@ fn a_service_that_goes_away_leaves_unless_it_is_open() {
     let mut app = app_with(&["Strings"]);
     hear(&mut app, Event::Found(gone.clone()));
     hear(&mut app, Event::Lost(gone.fullname));
-    assert!(texts(&app).iter().any(|t| t == "No OSCQuery servers found"));
+    assert!(texts(&app).iter().any(|t| t == "No receivers found"));
 }
 
 #[test]

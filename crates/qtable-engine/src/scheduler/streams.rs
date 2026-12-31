@@ -1043,6 +1043,12 @@ impl Streams {
         }
     }
 
+    /// Whether every live stream's track sends and its device is on.
+    #[cfg(test)]
+    pub(super) fn open(&self) -> bool {
+        self.live.iter().all(|stream| stream.valve_open())
+    }
+
     #[cfg(test)]
     fn stream(&self, id: StreamId) -> Option<&Stream> {
         self.all().find(|stream| stream.id == id)

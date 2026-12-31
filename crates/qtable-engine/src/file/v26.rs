@@ -101,6 +101,7 @@ impl Project26 {
             mappings: super::v30::RemoteMapping30::upgrade_all(self.mappings),
             definitions: self.definitions.upgrade(),
             lane_label_width: self.lane_label_width,
+            issued_devices: Default::default(),
         }
     }
 }

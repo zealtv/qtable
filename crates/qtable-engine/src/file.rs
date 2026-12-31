@@ -18,6 +18,7 @@ mod v28;
 mod v29;
 mod v30;
 mod v31;
+mod v32;
 
 /// Format 17 moved Surface definitions into the project's registry (`Project.definitions`), and
 /// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
@@ -45,16 +46,17 @@ mod v31;
 /// colours that go with it (decided 2026-12-28), and shipped in release 4.10.0. Format 32 adds two
 /// device kinds, Delivery and Remap (decided 2026-12-29), with every field their later steps store: a
 /// value whose step hasn't shipped is refused by the device's `validate`, so those steps need no
-/// format of their own. A release
-/// carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 31
-/// through the frozen readers in `file/v24.rs` to `file/v31.rs`, each with the controls its format
+/// format of their own. It shipped in release 4.12.0. Format 33 adds a Triggers row's `on_stop`, which
+/// fires it when its track stops playing (decided 2026-12-30). A release
+/// carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 32
+/// through the frozen readers in `file/v24.rs` to `file/v32.rs`, each with the controls its format
 /// allowed, and its own format. It refuses every
 /// other by its header: formats 17 to 23 never
 /// shipped, and the frozen readers for formats 1 to 15 went with format 16 (no migration, decided
 /// 2026-12-06: there were no production sets to carry). A reader for format 19, which format 20
 /// only adds one optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved
 /// by that week's development builds hold it.
-pub const FORMAT_VERSION: u32 = 32;
+pub const FORMAT_VERSION: u32 = 33;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -90,7 +92,7 @@ struct ProjectFile {
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its present shape (and the types above it
 ///    that aren't copied yet) into the frozen reader `file/vN.rs` that still reads the format
-///    (today `file/v24.rs` to `file/v31.rs`, which state the rule), and extend
+///    (today `file/v24.rs` to `file/v32.rs`, which state the rule), and extend
 ///    that reader's upgrade step to the new model. Only a format that shipped needs a reader; a development-only format may be refused
 ///    instead, as formats 17 and 18 are.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not, and for a
@@ -122,6 +124,7 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, F
         29 => v29::read(source, options),
         30 => v30::read(source, options),
         31 => v31::read(source, options),
+        32 => v32::read(source, options),
         _ => Err(FileError::UnsupportedVersion(version)),
     }
     .map(|mut project| {
@@ -679,7 +682,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "unsupported project format version 16; this build supports version 32"
+            "unsupported project format version 16; this build supports version 33"
         );
         // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
         // before it, but a reader would have to say so in the version error, and no set in use

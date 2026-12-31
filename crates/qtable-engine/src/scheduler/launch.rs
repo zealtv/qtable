@@ -1,4 +1,5 @@
 //! Clip and scene launches, and immediate or quantised stops.
+use super::planner::{By, Followed};
 use super::*;
 use crate::model::Clip;
 
@@ -38,14 +39,6 @@ impl Planner {
                 .beat_at(now)
                 .ok_or_else(|| invalid("clock position unavailable"))?
         };
-        if !stopped
-            && let Some(pending) = self
-                .voices
-                .iter()
-                .find(|v| v.track == track && v.slot == slot && v.launch > beat)
-        {
-            return Ok(pending.launch);
-        }
         let quantisation = origin.grid(clip.quantisation, self.project.global_quantisation);
         let launch = if stopped {
             BeatTime::ZERO
@@ -53,12 +46,43 @@ impl Planner {
             follow::grid_boundary(origin, quantisation, beat, clock)
                 .map_err(|e| invalid(&e.to_string()))?
         };
+        if !stopped
+            && let Some(pending) = self
+                .voices
+                .iter_mut()
+                .find(|v| v.track == track && v.slot == slot && v.launch > beat)
+        {
+            // A press on the clip a follow action has queued makes the launch the hand's, and it
+            // comes no later than the press alone would have it.
+            let by_hand = origin == LaunchOrigin::Manual && pending.followed.is_some();
+            if !by_hand || pending.launch <= launch {
+                if by_hand {
+                    pending.followed = None;
+                }
+                return Ok(pending.launch);
+            }
+        }
+        let ahead = origin == LaunchOrigin::SceneFollow { ahead: true };
+        if ahead {
+            self.keep_tail(track, beat);
+        }
         // Validate before replacing a trigger or starting the transport.
         // Replace the trigger, undoing its cutoff on the old playing voice.
         self.cancel_triggers(track, beat);
-        self.stops.remove(&track);
+        let stop = self.stops.remove(&track);
+        if !ahead {
+            self.stops_before.remove(&track);
+        } else if let Some(stop) = stop.filter(|stop| stop.beat <= beat && stop.beat < launch) {
+            // The track still stops there, and is silent until the launch. With a stop before it that
+            // stands already, this one ends a clip still waiting, and the first is kept.
+            self.cut_off(track, stop.beat);
+            self.stops_before.entry(track).or_insert(stop);
+        }
         debug_assert!(launch >= beat, "launch precedes current position");
         self.launch_at(track, slot, launch)?;
+        if ahead {
+            self.note_followed(beat, By::Scene);
+        }
         if stopped {
             clock.play(now);
         }
@@ -75,7 +99,7 @@ impl Planner {
         clock: &impl TempoClock,
         now: Instant,
     ) -> io::Result<BeatTime> {
-        self.request_slot_stop(track, slot, clock, now)?;
+        self.request_slot_stop(LaunchOrigin::Manual, track, slot, clock, now)?;
         match self.stops.get(&track) {
             Some(stop) => Ok(stop.beat),
             None => clock
@@ -100,7 +124,7 @@ impl Planner {
             self.launch(track, slot, clock, now)?;
             Ok(false)
         } else if item.has_stop_button {
-            self.request_slot_stop(track, slot, clock, now)
+            self.request_slot_stop(LaunchOrigin::Manual, track, slot, clock, now)
         } else {
             Ok(false)
         }
@@ -137,10 +161,12 @@ impl Planner {
         now: Instant,
     ) -> io::Result<Vec<TrackId>> {
         let immediate = self.launch_scene_from(LaunchOrigin::Manual, scene, clock, now)?;
-        // A launch by hand replaces whatever waited.
+        // A launch by hand replaces the tempo and signature that waited. A stop or a clip a scene's
+        // follow action has queued stays on the tracks this row leaves alone.
         if let Some(change) = self.transport_change.take() {
             clock.schedule(change);
         }
+        self.scenes_ahead.clear();
         Ok(immediate)
     }
 
@@ -165,10 +191,13 @@ impl Planner {
         // A repeated launch reuses pending voices instead of creating new ids.
         // Track the whole row, including those reused voices; cancellation only
         // removes voices still waiting and leaves later manual launches alone.
+        // One launched ahead of its beat may find the scene before it still waiting: both are held.
+        let ahead = origin == LaunchOrigin::SceneFollow { ahead: true };
+        let held = std::mem::take(&mut staged.scene_voices);
         staged.scene_voices = staged
             .voices
             .iter()
-            .filter(|v| v.slot == row)
+            .filter(|v| v.slot == row || ahead && held.contains(&v.id))
             .map(|v| v.id)
             .collect();
         *self = staged;
@@ -197,7 +226,7 @@ impl Planner {
             if slot.clip.as_ref().is_some_and(|clip| !clip.active) {
                 // A deactivated clip stops its track at the scene's launch point, whatever its
                 // stop button (Live 12.1, observed 2026-12-15).
-                if staged.request_slot_stop(track, row, clock, now)? {
+                if staged.request_slot_stop(origin, track, row, clock, now)? {
                     immediate.push(track);
                 }
             } else if slot.clip.is_some() {
@@ -206,7 +235,9 @@ impl Planner {
                     staged_clock = clock.clone();
                 }
                 staged.launch_from(origin, track, row, &mut staged_clock, now)?;
-            } else if slot.has_stop_button && staged.request_slot_stop(track, row, clock, now)? {
+            } else if slot.has_stop_button
+                && staged.request_slot_stop(origin, track, row, clock, now)?
+            {
                 immediate.push(track);
             }
         }
@@ -243,31 +274,32 @@ impl Planner {
     ///
     /// A track whose only voice is a queued launch counts as sounding, so
     /// cancelling it reports silence although nothing played (review 2 #7,
-    /// pinned by the stop tests). A future "stop messages only when the track
-    /// goes silent" option must tell the two apart, and must apply the track
-    /// delay itself: silence is reported at the musical end, before delayed sends.
+    /// pinned by the stop tests). A Triggers row that fires on a stop goes by a
+    /// check of its own, which tells the two apart (`on_stop`).
     pub fn request_stop(
         &mut self,
         track: TrackId,
         clock: &impl TempoClock,
         now: Instant,
     ) -> io::Result<bool> {
-        self.request_stop_from(track, None, clock, now)
+        self.request_stop_from(LaunchOrigin::Manual, track, None, clock, now)
     }
 
     fn request_slot_stop(
         &mut self,
+        origin: LaunchOrigin,
         track: TrackId,
         slot: usize,
         clock: &impl TempoClock,
         now: Instant,
     ) -> io::Result<bool> {
         let scene = self.project.scenes.get(slot).map(|scene| scene.id);
-        self.request_stop_from(track, scene, clock, now)
+        self.request_stop_from(origin, track, scene, clock, now)
     }
 
     fn request_stop_from(
         &mut self,
+        origin: LaunchOrigin,
         track: TrackId,
         scene: Option<SceneId>,
         clock: &impl TempoClock,
@@ -278,12 +310,20 @@ impl Planner {
             .beat_at(now)
             .ok_or_else(|| invalid("clock position unavailable"))?;
         let had_voice = self.sounding_tracks().contains(&track);
+        let ahead = origin == LaunchOrigin::SceneFollow { ahead: true };
+        if ahead {
+            self.keep_tail(track, beat);
+        }
         self.cancel_triggers(track, beat);
-        let playing = self.voices.iter().any(|v| v.track == track);
-        if !playing
-            || !clock.is_playing()
-            || self.project.global_quantisation == GlobalQuantisation::None
-        {
+        let playing = |v: &Voice| v.track == track && !(ahead && v.silent);
+        let playing = self.voices.iter().any(playing);
+        // A press has undone the cutoff it made, and queues it again.
+        let before = match ahead {
+            true => None,
+            false => self.stops_before.remove(&track),
+        };
+        let quantised = self.project.global_quantisation != GlobalQuantisation::None;
+        if !playing || !clock.is_playing() || !quantised && !ahead {
             self.stop_at(track, beat, Some(now));
             return Ok(had_voice);
         }
@@ -296,10 +336,31 @@ impl Planner {
             clock,
         )
         .map_err(|e| invalid(&e.to_string()))?;
-        let earlier = self.stops.get(&track).filter(|stop| !stop.left);
-        let beat = earlier.map_or(boundary, |stop| stop.beat);
-        let left = false;
-        self.stops.insert(track, PendingStop { beat, scene, left });
+        // One due before a follow action carried out ahead of its beat comes first, whoever left it.
+        let earlier = before
+            .or_else(|| self.stops.get(&track).copied())
+            .filter(|stop| quantised && !stop.left || ahead && stop.beat <= beat);
+        // A press of Stop makes a follow action's stop its own, and comes no later than its own boundary.
+        let (beat, followed) = match earlier {
+            Some(stop) if ahead => (stop.beat, stop.followed),
+            Some(stop) if stop.followed.is_some() => (stop.beat.min(boundary), None),
+            Some(stop) => (stop.beat, None),
+            None if ahead => (
+                boundary,
+                Some(Followed {
+                    beat,
+                    by: By::Scene,
+                }),
+            ),
+            None => (boundary, None),
+        };
+        let stop = PendingStop {
+            beat,
+            scene,
+            left: false,
+            followed,
+        };
+        self.stops.insert(track, stop);
         self.clean_deadlines();
         Ok(false)
     }
@@ -312,6 +373,7 @@ impl Planner {
         self.resume_clips.clear();
         self.scene_timer = None;
         self.scene_queued = None;
+        self.scenes_ahead.clear();
         let mut tracks: Vec<_> = self.voices.iter().map(|v| v.track).collect();
         tracks.sort_by_key(|t| t.0);
         tracks.dedup();
@@ -349,7 +411,9 @@ impl Planner {
         let order = rebase::event_order(&self.project, track, clip);
         let lane_orders = rebase::lane_orders(self.project.track(track), clip, &order);
         let runs = runs::Runs::new(self, track, clip, &order, launch);
-        let (origin, cursor) = self.start_position(track, clip, &order, launch);
+        let source = self.legato_source(track, clip, launch);
+        let (origin, cursor) = self.start_position(source, clip, &order, launch);
+        let takes_over = source.map(|source| source.id);
         // Live chooses the follow destination when the clip launches.
         let queued = (!follow_done).then(|| self.draw_follow(&actions));
         self.voices
@@ -370,7 +434,10 @@ impl Planner {
             clip: clip_id,
             slot,
             launch,
+            followed: None,
             origin,
+            takes_over,
+            linked_from: launch.into(),
             passes: 1,
             continuation: None,
             envelope_origins: HashMap::new(),
@@ -389,6 +456,7 @@ impl Planner {
             jump_cursors: HashMap::new(),
             lane_orders,
             order,
+            kept: Vec::new(),
             runs,
             follow_done,
             queued,
@@ -400,35 +468,41 @@ impl Planner {
         Ok(())
     }
 
+    /// The voice a Legato `clip` launching on `track` at `launch` takes over from, if that one's own clip
+    /// lasts so long.
+    fn legato_source(&self, track: TrackId, clip: &Clip, launch: BeatTime) -> Option<&Voice> {
+        let voices = self.voices.iter().filter(|_| clip.legato);
+        voices
+            .filter(|v| v.track == track && !v.silent && v.launch < launch)
+            .filter(|v| v.cutoff.is_none_or(|end| end > launch))
+            .max_by_key(|v| v.launch)
+    }
+
+    /// Whether the clip of `voice` has not ended by itself at `beat`.
+    fn plays_on_at(&self, voice: &Voice, beat: BeatTime) -> bool {
+        let clip = self.project.clip(voice.track, voice.slot);
+        clip.is_some_and(|clip| {
+            clip.looping
+                || voice
+                    .timeline(clip)
+                    .pass_end()
+                    .is_some_and(|end| beat < end)
+        })
+    }
+
     /// Content origin and first event cursor for a voice launching at `launch`.
-    /// A legato clip takes over the unwrapped time since the playing clip's
-    /// origin, mapped through its own timeline (Live 12.1 via AbletonOSC, 2026-10-12);
+    /// A legato clip takes over the unwrapped time since the origin of `source`, the clip that
+    /// plays, mapped through its own timeline (Live 12.1 via AbletonOSC, 2026-10-12);
     /// a non-looping clip past its end starts finished. Otherwise it starts at Start.
     fn start_position(
         &self,
-        track: TrackId,
+        source: Option<&Voice>,
         clip: &Clip,
         order: &[usize],
         launch: BeatTime,
-    ) -> (BeatTime, u64) {
-        let playing = clip
-            .legato
-            .then(|| {
-                self.voices
-                    .iter()
-                    .filter(|v| v.track == track && !v.silent && v.launch < launch)
-                    .filter(|v| v.cutoff.is_none_or(|end| end > launch))
-                    .filter(|v| {
-                        let source = self.project.clip(v.track, v.slot);
-                        source.is_some_and(|c| {
-                            c.looping || v.timeline(c).pass_end().is_some_and(|end| launch < end)
-                        })
-                    })
-                    .max_by_key(|v| v.launch)
-            })
-            .flatten();
-        let Some(source) = playing else {
-            return (launch, 0);
+    ) -> (timeline::Origin, u64) {
+        let Some(source) = source.filter(|source| self.plays_on_at(source, launch)) else {
+            return (launch.into(), 0);
         };
         let timeline = Timeline::new(launch, launch, 1, None, Region::of(clip));
         let origin = timeline.legato_origin(source.origin);
@@ -436,9 +510,80 @@ impl Planner {
         (origin, timeline.dispatched_events(clip, order, launch))
     }
 
+    /// A clip on each of `tracks` has changed speed at `now`: a Legato clip still waiting there takes over
+    /// the place the clip before it will have by then. One an early output has sent some of goes on from
+    /// the place it sent, and so does one whose Loop was turned off while it waited.
+    pub(super) fn take_over_again(&mut self, tracks: &[TrackId], now: BeatTime) {
+        let mut waiting: Vec<_> = self
+            .voices
+            .iter()
+            .filter(|v| tracks.contains(&v.track) && v.launch > now && v.takes_over.is_some())
+            .map(|v| (v.launch, v.id))
+            .collect();
+        // One may take over from another.
+        waiting.sort_unstable();
+        for (launch, id) in waiting {
+            let find = |id| self.voices.iter().position(|v| v.id == id);
+            let Some(at) = find(id) else { continue };
+            let voice = &self.voices[at];
+            let Some(clip) = self.project.clip(voice.track, voice.slot) else {
+                continue;
+            };
+            let start = voice
+                .timeline(clip)
+                .dispatched_events(clip, &voice.order, launch);
+            if voice.output_cursors.values().any(|&sent| sent > start)
+                || voice.continuation.is_some()
+                || !voice.envelope_continuations.is_empty()
+            {
+                continue;
+            }
+            // One that has gone was stopped before then: its place at the launch stands.
+            let Some(source) = voice.takes_over.and_then(find).map(|at| &self.voices[at]) else {
+                continue;
+            };
+            let (origin, cursor) = self.start_position(Some(source), clip, &voice.order, launch);
+            let voice = &mut self.voices[at];
+            // A lane unlinked while it waited took the clip's own origin with it.
+            voice.envelope_origins.clear();
+            voice.origin = origin;
+            voice.cursor = cursor;
+            voice.output_cursors.clear();
+            voice.kept.clear();
+        }
+    }
+
+    /// Stop `track` at `beat`, still to come: what a follow action's Stop does when it is carried out
+    /// ahead. A stop already due by then stands.
+    pub(super) fn stop_by(&mut self, track: TrackId, beat: BeatTime, by: By) {
+        self.resume_clips.retain(|(id, _)| *id != track);
+        if self.stops.get(&track).is_none_or(|stop| stop.beat > beat) {
+            let stop = PendingStop {
+                beat,
+                scene: None,
+                left: false,
+                followed: Some(Followed { beat, by }),
+            };
+            self.stops.insert(track, stop);
+        }
+        self.clean_deadlines();
+    }
+
+    /// A scene's `stop_by` for every track with a clip playing or waiting.
+    pub(super) fn stop_all_by(&mut self, beat: BeatTime) {
+        self.scene_timer = None;
+        self.scene_queued = None;
+        let tracks: Vec<_> = self.voices.iter().map(|v| v.track).collect();
+        self.stops.retain(|track, _| tracks.contains(track));
+        for track in tracks {
+            self.stop_by(track, beat, By::Scene);
+        }
+    }
+
     pub fn stop_now(&mut self, track: TrackId) -> bool {
         self.resume_clips.retain(|(id, _)| *id != track);
         self.stops.remove(&track);
+        self.stops_before.remove(&track);
         let active = self.sounding_tracks().contains(&track);
         self.voices.retain(|v| v.track != track);
         self.deadlines
@@ -452,6 +597,7 @@ impl Planner {
         self.scene_queued = None;
         self.voices.clear();
         self.stops.clear();
+        self.stops_before.clear();
         self.deadlines.clear();
         tracks
     }

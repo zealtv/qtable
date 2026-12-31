@@ -138,6 +138,7 @@ pub(crate) fn view<'a>(app: &'a App, track: &'a Track, location: View) -> Elemen
             scrolling,
             iced::widget::Id::new(SCROLL),
             dragging,
+            std::time::Duration::ZERO,
             app.device_chain.scroll_offset.clone(),
         )
     };

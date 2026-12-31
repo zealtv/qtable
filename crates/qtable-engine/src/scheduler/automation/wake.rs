@@ -196,7 +196,9 @@ mod tests {
                 return Some(launch);
             }
             let length = self.clip().length().0 as f64;
-            let cycle = ((ticks - self.origin.0 as f64) / length).floor().max(0.0);
+            let cycle = ((ticks - self.origin.beat().0 as f64) / length)
+                .floor()
+                .max(0.0);
             let mut next: Option<f64> = None;
             let mut offer = |at: f64| {
                 if at >= ticks && self.end.is_none_or(|end| at <= end.0 as f64) {
@@ -205,7 +207,7 @@ mod tests {
             };
             let points = &self.envelope().points;
             for pass in [cycle, cycle + 1.0] {
-                let base = self.origin.0 as f64 + pass * length;
+                let base = self.origin.beat().0 as f64 + pass * length;
                 if self.clip().looping && points.first()?.value != points.last()?.value {
                     offer(base);
                 }
@@ -277,7 +279,7 @@ mod tests {
                                 slot: 0,
                                 lane: 0,
                                 launch: BeatTime(9),
-                                origin: BeatTime(5),
+                                origin: BeatTime(5).into(),
                                 continuation: None,
                                 end,
                                 changes: changing_segments(&reader, &points),

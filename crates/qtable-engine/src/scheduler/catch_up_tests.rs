@@ -84,6 +84,7 @@ fn skipping_leaves_events_inside_the_bound_and_respects_stops() {
             beat: BeatTime(480),
             scene: None,
             left: false,
+            followed: None,
         },
     );
     let now = start + Duration::from_secs(10);

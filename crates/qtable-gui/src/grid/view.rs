@@ -596,6 +596,32 @@ fn build<'a, M: 'a>(
             crate::control::viewport::clip_top(rows, header_h),
             iced::widget::opaque(header)
         ];
+        // Something held from the Browser scrolls the tracks and the Outputs at their sides. The wait keeps
+        // it from scrolling them on its way in. A column that would refuse the drop, a group at the edge
+        // say, still scrolls: the one it is meant for may lie past it.
+        let held = device_drag
+            .filter(|drag| drag.moved)
+            .map(|drag| drag.cursor);
+        // The wrappers also report how far each is scrolled, so a drop lands on the column it shows.
+        let scrolls = device_geometry
+            .as_ref()
+            .map(|geometry| geometry.borrow().scrolls.clone())
+            .unwrap_or_default();
+        let rows = [
+            (CLIP_COLUMNS, held, scrolls.tracks),
+            (OUTPUT_COLUMNS, held, scrolls.outputs),
+            (SCENE_ROWS, None, scrolls.rows),
+        ]
+        .into_iter()
+        .fold(Element::from(rows), |rows, (id, held, scroll)| {
+            crate::control::drag_scroll::horizontal(
+                rows,
+                iced::widget::Id::new(id),
+                held,
+                super::edge_scroll::DELAY,
+                scroll,
+            )
+        });
         let mut status = grid.clone();
         status.status_row = true;
         let mut pinned = column![Element::from(status.with_help(width, FOOTER_H)).map(wrap)]
@@ -693,6 +719,12 @@ fn build<'a, M: 'a>(
                 ));
             }
         }
+        let output_pinned = crate::browser::outputs_foot(
+            output_pinned.into(),
+            device_geometry.clone(),
+            device_drag,
+            theme,
+        );
         let output_footer =
             crate::control::viewport::scrolled(theme.pixels, output_pinned, |shown| {
                 scrollable(shown)
@@ -869,11 +901,19 @@ pub(crate) fn scroll_columns(
     }))
 }
 
-/// Scroll the track columns just far enough to show `track`'s whole column, or not at all when
-/// it already shows (or isn't a shown track column). The header row, the slot rows and the footer
+/// Scroll the tracks or the Outputs just far enough to show `track`'s whole column, or not at all when
+/// it already shows (or isn't a shown column). The header row, the slot rows and the footer
 /// each read their own offset and width, which they share, so they move together.
 pub(crate) fn reveal_column(project: &Project, track: TrackId) -> iced::Task<Message> {
-    let columns = super::layout::columns(project, qtable_engine::model::Region::Tracks);
+    use qtable_engine::model::Region;
+    let region = match project.track(track) {
+        Some(track) => track.capabilities().region,
+        None => return iced::Task::none(),
+    };
+    if region == Region::Main {
+        return iced::Task::none();
+    }
+    let columns = super::layout::columns(project, region);
     let Some(index) = columns
         .iter()
         .position(|column| column.key == super::layout::ColumnKey::Track(track))
@@ -883,17 +923,13 @@ pub(crate) fn reveal_column(project: &Project, track: TrackId) -> iced::Task<Mes
     // The gaps either side come along, so the first column scrolls fully home.
     let left = super::layout::x_positions(&columns)[index] - super::GAP;
     let width = columns[index].width + 2.0 * super::GAP;
-    iced::Task::batch(
-        scroll_targets(qtable_engine::model::Region::Tracks)
-            .iter()
-            .map(|target| {
-                iced::advanced::widget::operate(crate::control::viewport::reveal_horizontal(
-                    iced::widget::Id::new(target),
-                    left,
-                    width,
-                ))
-            }),
-    )
+    iced::Task::batch(scroll_targets(region).iter().map(|target| {
+        iced::advanced::widget::operate(crate::control::viewport::reveal_horizontal(
+            iced::widget::Id::new(target),
+            left,
+            width,
+        ))
+    }))
 }
 
 /// Scroll the scene rows to this offset in px, below the pinned header row.

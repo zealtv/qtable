@@ -194,6 +194,7 @@ pub(crate) fn item<'a, M: Clone + 'a, H>(
         Lead::Glyph(shape) => Some(glyph_view(
             theme.pixels,
             shape,
+            Glyph::SIZE,
             ink(theme, dim || press.is_none()),
         )),
         Lead::Swatch(swatch) => Some(pip(theme, swatch)),
@@ -233,8 +234,13 @@ pub(crate) fn item<'a, M: Clone + 'a, H>(
     help(button.into(), id)
 }
 
-/// A glyph at its own size, in `ink`.
-fn glyph_view<'a, M: 'a>(pixels: Pixels, glyph: Glyph, ink: Color) -> Element<'a, M> {
+/// A glyph `size` across, in `ink`, that takes no press.
+pub(crate) fn glyph_view<'a, M: 'a>(
+    pixels: Pixels,
+    glyph: Glyph,
+    size: f32,
+    ink: Color,
+) -> Element<'a, M> {
     struct Drawn(Pixels, Glyph, Color);
     impl<M> iced::widget::canvas::Program<M> for Drawn {
         type State = ();
@@ -256,8 +262,8 @@ fn glyph_view<'a, M: 'a>(pixels: Pixels, glyph: Glyph, ink: Color) -> Element<'a
         }
     }
     Canvas::new(pixels, Drawn(pixels, glyph, ink))
-        .width(Length::Fixed(Glyph::SIZE))
-        .height(Length::Fixed(Glyph::SIZE))
+        .width(Length::Fixed(size))
+        .height(Length::Fixed(size))
         .into()
 }
 

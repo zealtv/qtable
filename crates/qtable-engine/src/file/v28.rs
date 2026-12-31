@@ -104,6 +104,7 @@ impl Project28 {
             mappings: super::v30::RemoteMapping30::upgrade_all(self.mappings),
             definitions: self.definitions.upgrade(),
             lane_label_width: self.lane_label_width,
+            issued_devices: Default::default(),
         }
     }
 }
@@ -433,6 +434,7 @@ impl TriggersDevice28 {
                     key: r.key,
                     name: r.name,
                     block: MessageBlock::single(r.path, r.arguments),
+                    on_stop: false,
                 })
                 .collect(),
         }

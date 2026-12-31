@@ -4,7 +4,7 @@ use super::{
 };
 use crate::model::{
     BeatTime, Clip, ClipFollowActions, Colour, Event, HitRef, LaunchQuantisation, ModelError,
-    PathValue, Project, TrackId, VariableKey,
+    PathValue, Project, SpeedChange, TrackId, VariableKey,
 };
 
 fn err(message: &str) -> ModelError {
@@ -368,6 +368,30 @@ pub(super) fn set_length(
             .ok_or_else(|| err("loop end overflow"))?,
     );
     set_markers(project, track, slot, markers)
+}
+
+/// `ProjectEdit::ChangeClipSpeed`. A refusal names the marker or the lane that stopped it.
+pub(super) fn change_speed(
+    project: &mut Project,
+    track: TrackId,
+    slot: usize,
+    change: SpeedChange,
+) -> Result<EditReport, ModelError> {
+    let owner = project.track(track).ok_or_else(|| err("unknown track"))?;
+    let clip = owner.clip(slot).ok_or_else(|| err("slot is empty"))?;
+    let (clip, rounded) = clip.at_speed(change).map_err(|refusal| {
+        ModelError(refusal.text(|lane| {
+            owner
+                .lane_name(&project.definitions, lane)
+                .unwrap_or_default()
+        }))
+    })?;
+    *get_clip(project, track, slot)? = clip;
+    Ok(EditReport {
+        rounded_hits: rounded.hits,
+        rounded_points: rounded.points,
+        ..EditReport::default()
+    })
 }
 
 pub(super) fn set_looping(

@@ -112,7 +112,6 @@ fn early_hits_keep_their_time_when_a_scene_is_launched_by_hand() {
 }
 
 #[test]
-#[ignore = "a follow action's tempo isn't known before its beat, so a track that sends early plans past it on the old one (seen 2026-12-30)"]
 fn early_hits_keep_their_time_when_a_follow_action_slows_the_tempo() {
     let mut project = project([480.0, 240.0, 240.0], -100.0, 240);
     follow(&mut project, 0, 4 * 960);
@@ -122,7 +121,6 @@ fn early_hits_keep_their_time_when_a_follow_action_slows_the_tempo() {
 }
 
 #[test]
-#[ignore = "a follow action's tempo isn't known before its beat, so a track that sends early plans past it on the old one (seen 2026-12-30)"]
 fn early_hits_keep_their_time_when_a_follow_action_quickens_the_tempo() {
     let mut project = project([240.0, 480.0, 480.0], -100.0, 240);
     follow(&mut project, 0, 4 * 960);
@@ -133,7 +131,6 @@ fn early_hits_keep_their_time_when_a_follow_action_quickens_the_tempo() {
 
 /// The second within the first's 100 ms lead.
 #[test]
-#[ignore = "a follow action's tempo isn't known before its beat, so a track that sends early plans past it on the old one (seen 2026-12-30)"]
 fn early_hits_keep_their_time_through_two_changes_close_together() {
     let mut project = project([480.0, 240.0, 120.0], -100.0, 240);
     follow(&mut project, 0, 4 * 960);
@@ -170,7 +167,6 @@ fn an_early_track_changes_clips_early_when_a_scene_is_launched_by_hand() {
 }
 
 #[test]
-#[ignore = "a follow action isn't carried out before its beat, so a track that sends early goes on with the old clip up to it (seen 2026-12-30)"]
 fn an_early_track_changes_clips_early_at_a_follow_action() {
     let sent = hits_around_a_relaunch(None);
     assert_eq!(sent, RELAUNCHED);

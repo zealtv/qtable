@@ -20,6 +20,10 @@
 //! at the moment of the press for a fire. A row's hit in a clip draws as a lane's hit does, from
 //! where it falls; a fire by hand, note or key has no beat and draws from the row's fire count
 //! instead (`Draw::fired`).
+//!
+//! A row may be marked to fire when its track stops playing as well (`TriggerRow::on_stop`, decided
+//! 2026-12-30): once, after the last hit, and never when one clip takes over from another. The
+//! scheduler decides when, and it goes as a press of the row does.
 use super::*;
 use std::borrow::Cow;
 
@@ -45,6 +49,9 @@ pub struct TriggerRow {
     pub key: EntryKey,
     pub name: String,
     pub block: MessageBlock,
+    /// Whether the row also fires when its track stops playing (format 33). Left out of a file
+    /// when off.
+    pub on_stop: bool,
 }
 
 impl TriggerRow {
@@ -56,6 +63,7 @@ impl TriggerRow {
             key,
             name: name.into(),
             block,
+            on_stop: false,
         })
     }
 

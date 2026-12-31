@@ -392,20 +392,22 @@ fn a_clip_pasted_into_another_set_adopts_a_ref_that_names_another_event_there() 
 }
 
 #[test]
-fn a_device_id_freed_and_reused_doesnt_capture_a_copied_clip() {
+fn a_device_id_given_out_again_after_a_reload_doesnt_capture_a_copied_clip() {
     let mut p = set_with(relative("/kick"), vec![OscArgument::Int(1)]);
     let (clip, carried) = copy(&p, 0);
     let remove = ProjectEdit::RemoveDevices {
         devices: vec![DeviceId(1)],
     };
     edit::apply(&mut p, remove).unwrap();
+    // The set is saved and opened again: the ids it gave out aren't stored.
+    p.issued_devices = IssuedDevices::default();
     let add = ProjectEdit::AddDevice {
         track: TrackId(1),
         kind: NewDevice::Surface,
         at: None,
     };
     edit::apply(&mut p, add).unwrap();
-    // The new device reuses id 1, and its `kick` entry now sends /snare with the same type.
+    // The new device takes id 1 again, and its `kick` entry now sends /snare with the same type.
     let kick = EntryKey("kick".into());
     for edit in [
         DefinitionEdit::AddEvent {

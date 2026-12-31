@@ -195,6 +195,31 @@ fn a_row_write_says_how_many_smooth_points_became_corners() {
 }
 
 #[test]
+fn double_speed_says_what_it_rounded() {
+    let said = |rounded_hits, rounded_points| {
+        let report = EditReport {
+            rounded_hits,
+            rounded_points,
+            ..EditReport::default()
+        };
+        conversions_text(&report, false)
+    };
+    assert_eq!(said(0, 0), None);
+    assert_eq!(
+        said(1, 0).as_deref(),
+        Some("Moved 1 hit half a tick earlier, to a whole tick")
+    );
+    assert_eq!(
+        said(2, 1).as_deref(),
+        Some("Moved 2 hits and 1 envelope point half a tick earlier, to whole ticks")
+    );
+    assert_eq!(
+        said(0, 3).as_deref(),
+        Some("Moved 3 envelope points half a tick earlier, to whole ticks")
+    );
+}
+
+#[test]
 fn a_row_write_says_how_many_fades_of_a_colour_became_wheel_fades() {
     let said = |wheel_fades| {
         let report = EditReport {

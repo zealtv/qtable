@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 // Qtable assumptions, not measurements of Live (tour, 2026-11-07).
 const ZONE: f32 = 24.0;
-const DELAY: Duration = Duration::from_millis(250);
+pub(super) const DELAY: Duration = Duration::from_millis(250);
 const FRAME: Duration = Duration::from_millis(16);
 const SPEED: f32 = 180.0;
 const MAX_STEP_TIME: Duration = Duration::from_millis(50);

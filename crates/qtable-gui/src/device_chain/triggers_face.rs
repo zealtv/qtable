@@ -8,12 +8,13 @@
 //! are typed in place. The foot (`foot`) holds the device's Path and takes a new message; Return adds it at
 //! the end of the list and leaves the keyboard there, so a list types in line by line. Closed, the foot reads
 //! what the row under the pointer, or the one last clicked, sends. Rows drag to reorder with the chain's reorder
-//! widgets, as the Surface face's entries do; closed, nothing selects or drags. A right click on a row opens Rename and Delete.
+//! widgets, as the Surface face's entries do; closed, nothing selects or drags. A right click on a row opens Rename, Delete and Fire on Stop, which marks
+//! the row with a small square at its right, open and closed.
 use super::Action as ChainAction;
 use super::foot_line::{self, Touched};
 use super::reorder::{self, Landing};
 use crate::app::App;
-use crate::context_menu::{Entry, MenuTarget};
+use crate::context_menu::{self, Entry, MenuTarget};
 use crate::drafts::{DraftKey, TriggersField};
 use crate::info::Id;
 use crate::messages::Message;
@@ -59,6 +60,8 @@ pub(crate) enum Action {
     /// The menu's rows: open the device with the row's name to type, and delete the row.
     Rename(DeviceId, EntryKey),
     Remove(DeviceId, EntryKey),
+    /// The menu's Fire on Stop: whether the row fires when its track stops playing.
+    OnStop(DeviceId, EntryKey, bool),
     /// A press on a row's text while expanded: select the row and arm a reorder drag.
     Grab(DeviceId, EntryKey),
     /// A press on the new-row prompt while a row is selected: clear the selection and type a new row.
@@ -257,15 +260,19 @@ fn remove(app: &mut App, id: DeviceId, row: EntryKey) {
     run(app, id, TriggersEdit::Remove(vec![row]), None, "Delete");
 }
 
-/// Rename and Delete for the row `key`; none once it has gone.
+/// Rename, Delete and Fire on Stop for the row `key`; none once it has gone.
 pub(crate) fn menu_rows(app: &App, id: DeviceId, key: &EntryKey) -> Vec<Entry> {
-    if list(app, id).is_none_or(|(_, list, _)| list.row(key).is_none()) {
+    let Some(row) = list(app, id).and_then(|(_, list, _)| list.row(key)) else {
         return Vec::new();
-    }
-    super::entry_menu::rows(
+    };
+    let mut rows = super::entry_menu::rows(
         (msg(Action::Rename(id, key.clone())), Id::RenameTriggerRow),
         (msg(Action::Remove(id, key.clone())), Id::DeleteTriggerRow),
-    )
+    );
+    let turn = msg(Action::OnStop(id, key.clone(), !row.on_stop));
+    let on_stop = context_menu::command("Fire on Stop", "", turn, Id::TriggerRowOnStop, true);
+    rows.push(on_stop.ticked(row.on_stop));
+    rows
 }
 
 /// The menu's Rename: opens the device, selects the row and takes its Name field, all of it selected.
@@ -381,6 +388,16 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         }
         Action::Rename(id, row) => return rename(app, id, row),
         Action::Remove(id, row) => remove(app, id, row),
+        Action::OnStop(id, row, on) => {
+            app.close_overlay();
+            run(
+                app,
+                id,
+                TriggersEdit::SetOnStop { row, on },
+                None,
+                "Fire on Stop",
+            );
+        }
         Action::Grab(id, row) => {
             select(app, id, Some(row.clone()));
             app.control_focus.clear();

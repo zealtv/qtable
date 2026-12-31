@@ -377,6 +377,7 @@ fn every_older_format_refuses_a_colour_wherever_a_set_holds_one() {
                 key: EntryKey("t".into()),
                 name: String::new(),
                 block: block(),
+                on_stop: false,
             };
             let triggers = TriggersDevice {
                 entries: vec![row],

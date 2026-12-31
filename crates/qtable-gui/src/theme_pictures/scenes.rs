@@ -145,6 +145,9 @@ pub(super) const ALL: &[Scene] = &[
     ("pads-map", pads_map),
     ("pads-hit", pads_hit),
     ("pads-off", pads_off),
+    ("pads-on-stop", || on_stop(false).0),
+    ("pads-on-stop-open", || on_stop(true).0),
+    ("pads-on-stop-menu", on_stop_menu),
     ("delivery", || delivery(true)),
     ("delivery-closed", || delivery(false)),
     ("delivery-off", delivery_off),
@@ -191,6 +194,8 @@ pub(super) const ALL: &[Scene] = &[
     ("dropdown-hover", dropdown_hover),
     ("number-pressed", number_pressed),
     ("browser", browser),
+    ("browser-app", || browser_app(false)),
+    ("browser-app-menu", || browser_app(true)),
     ("pads-refused", pads_refused),
     ("map-mode-keys", map_mode_keys),
     ("map-mode-scrolled", map_mode_scrolled),
@@ -1447,6 +1452,75 @@ fn pads() -> App {
     app
 }
 
+/// A short list of triggers whose last two rows fire when the track stops, one with a note of its own, and
+/// the device.
+fn on_stop(expanded: bool) -> (Window, qtable_engine::model::DeviceId) {
+    use qtable_engine::edit::{MappingEdit, NewTriggerRow, TriggersEdit};
+    use qtable_engine::model::{ControlRef, EntryKey, EventRef, MidiMessage, MidiSource, Source};
+    let mut app = demo();
+    let track = clip_tracks(&app)[0];
+    let (kind, at) = (NewDevice::Triggers, None);
+    edit(&mut app, ProjectEdit::AddDevice { track, kind, at });
+    let device = app.project().track(track).unwrap().devices.last();
+    let device = device.unwrap().id;
+    edit(
+        &mut app,
+        ProjectEdit::SetDeviceExpanded { device, expanded },
+    );
+    let row = |name: &str, text: &str| NewTriggerRow {
+        name: name.into(),
+        text: text.into(),
+    };
+    let rows = vec![
+        row("House to half", "/house 0.5"),
+        row("", "/cue/go 14"),
+        row("Blackout", "abs /lx/blackout 1"),
+        row("", "/house/lights/to/full/over/several/seconds 1.0 2000"),
+    ];
+    let mut change = |change| {
+        let edit = ProjectEdit::EditTriggers {
+            device,
+            edit: change,
+        };
+        self::edit(&mut app, edit);
+    };
+    change(TriggersEdit::Add { before: None, rows });
+    for row in ["t3", "t4"] {
+        let row = EntryKey(row.into());
+        change(TriggersEdit::SetOnStop { row, on: true });
+    }
+    for (note, key) in [(36, "t1"), (38, "t3")] {
+        let key = EntryKey(key.into());
+        let event = EventRef { device, key };
+        let message = MidiMessage::Note(note);
+        let mapping = MappingEdit::Add {
+            source: Source::Midi(MidiSource {
+                channel: 1,
+                message,
+            }),
+            control: ControlRef::Event { track, event },
+            min: 0.0,
+            max: 1.0,
+        };
+        edit(&mut app, ProjectEdit::EditMapping(mapping));
+    }
+    act(&mut app, Grid::SelectTrack(track, false));
+    let devices = crate::detail_switch::View::Devices;
+    boxes::send(&mut app, Message::ShowDetailView(devices));
+    (shown(app), device)
+}
+
+/// The menu of a marked row, Fire on Stop ticked in it.
+fn on_stop_menu() -> Window {
+    use crate::drafts::{ControlId, DraftKey, TriggersField};
+    let (mut window, device) = on_stop(false);
+    let pad = DraftKey::Triggers(device, TriggersField::Fire(2));
+    let pad = ControlId::field_action(crate::control_focus::View::Track, pad, "fire");
+    let at = window.bounds(pad).center();
+    window.click_with(at, mouse::Button::Right);
+    window
+}
+
 fn pads_map() -> Window {
     let mut app = pads();
     app.map_mode.on = true;
@@ -1960,6 +2034,14 @@ fn browser() -> Window {
     let mut app = demo();
     crate::sidebar::show(&mut app, crate::sidebar::ColumnView::Browser);
     app.focus = crate::focus::Focus::Browser;
+    shown(app)
+}
+
+/// An app that takes OSC and serves no namespace beside an OSCQuery server, its row chosen.
+fn browser_app(menu: bool) -> Window {
+    let mut app = browser().app;
+    app.chrome.info_open = true;
+    crate::browser::receivers::capture::show_beside_a_server(&mut app, menu);
     shown(app)
 }
 

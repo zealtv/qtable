@@ -40,11 +40,17 @@ impl Timeline {
 
     /// Sequential cursor → event index and musical deadline, including a distinct intro pass.
     pub fn event_at(self, clip: &Clip, order: &[usize], cursor: u64) -> Option<(usize, BeatTime)> {
+        let (index, at) = self.event_from(clip, order, cursor)?;
+        Some((index, at.plus(0)?))
+    }
+
+    /// As `event_at`, for a hit that may lie before the set's first beat (`Origin`).
+    pub fn event_from(self, clip: &Clip, order: &[usize], cursor: u64) -> Option<(usize, Origin)> {
         if let Some(c) = self.continuation {
             let old = self.previous(c);
             let prefix = old.dispatched_events(clip, order, c.at);
             if cursor < prefix {
-                return old.event_at(clip, order, cursor);
+                return old.event_from(clip, order, cursor);
             }
             let range = self.range(clip, order, c.position, self.region.end);
             let index = *order.get(
@@ -57,10 +63,7 @@ impl Timeline {
             }
             return Some((
                 index,
-                BeatTime(
-                    c.at.0
-                        .checked_add(clip.events[index].position.0 - c.position.0)?,
-                ),
+                c.at.later(clip.events[index].position.0 - c.position.0)?,
             ));
         }
         let first = self.first_range(clip, order);
@@ -77,7 +80,8 @@ impl Timeline {
             (remaining % count, pass, repeat)
         };
         let index = order[range.start + offset as usize];
-        Some((index, self.time_at(clip.events[index].position, pass)?))
+        let elapsed = self.region.elapsed_at(clip.events[index].position, pass)?;
+        Some((index, self.origin.later(elapsed)?))
     }
     pub fn event_limit(self, clip: &Clip, order: &[usize]) -> u64 {
         if let Some(c) = self.continuation {
@@ -135,29 +139,33 @@ impl Timeline {
     }
 
     /// Hits strictly before `beat` have gone; boundary hits remain pending.
-    pub fn dispatched_events(self, clip: &Clip, order: &[usize], beat: BeatTime) -> u64 {
+    pub fn dispatched_events(self, clip: &Clip, order: &[usize], beat: impl Into<Origin>) -> u64 {
+        let beat = beat.into();
         if let Some(c) = self.continuation {
             let old = self.previous(c);
-            if beat < c.at {
+            if c.at > beat {
                 return old.dispatched_events(clip, order, beat);
             }
             let position = c
                 .position
                 .0
-                .saturating_add(beat.0 - c.at.0)
+                .saturating_add(beat.since(c.at))
                 .min(self.region.end.0);
             return old.dispatched_events(clip, order, c.at).saturating_add(
                 self.range(clip, order, c.position, BeatTime(position))
                     .len() as u64,
             );
         }
-        let pass = self.pass_at(beat);
+        self.dispatched_after(clip, order, beat.since(self.origin))
+    }
+
+    fn dispatched_after(self, clip: &Clip, order: &[usize], elapsed: u64) -> u64 {
+        let pass = self.pass_after(elapsed);
         if !self.region.looping && pass >= self.passes {
             return self.event_limit(clip, order);
         }
         let first = self.first_range(clip, order);
         let repeat = self.repeat_range(clip, order);
-        let elapsed = self.elapsed(beat);
         let position = self.region.position_after(elapsed, self.passes);
         let range = if pass == 0 {
             first.clone()

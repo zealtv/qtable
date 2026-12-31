@@ -91,6 +91,10 @@ fn last_scene_hit_testing_includes_the_whole_row() {
 /// The responsive grid column: scene rows above each region's pinned footer.
 fn grid_stack(node: &layout::Node) -> WidgetLayout<'_> {
     WidgetLayout::new(node)
+        // The Browser drag's stack, there whether or not anything is dragged (`browser::ghost`).
+        .children()
+        .next()
+        .unwrap()
         // The window is the first child of the overlay's stack, which is there whether or not a
         // menu is open (`overlay::view`).
         .children()

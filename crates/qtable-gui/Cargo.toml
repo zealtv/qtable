@@ -22,12 +22,12 @@ libc = "=0.2.190"
 # Finds OSCQuery servers (`_oscjson._tcp`) for the Browser's Receivers; pure Rust, so no system library.
 mdns-sd = "=0.22.1"
 
-# The Dock and Cmd+Tab icon of a binary run outside an app bundle (`src/dock_icon.rs`), and the
-# question before quitting (`src/quit.rs`). Same versions as winit's, so no second copy of AppKit's bindings is built; Linux builds none of it.
+# The Dock and Cmd+Tab icon of a binary run outside an app bundle (`src/dock_icon.rs`), the
+# question before quitting (`src/quit.rs`) and the files Finder opens (`src/handed.rs`). Same versions as winit's, so no second copy of AppKit's bindings is built; Linux builds none of it.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "=0.5.3"
 objc2-app-kit = { version = "=0.2.2", default-features = false, features = ["std", "NSApplication", "NSImage", "NSResponder"] }
-objc2-foundation = { version = "=0.2.2", default-features = false, features = ["std", "NSData"] }
+objc2-foundation = { version = "=0.2.2", default-features = false, features = ["std", "NSArray", "NSData", "NSString", "NSURL"] }
 
 [dev-dependencies]
 # Execute the app's returned widget tasks in retained-tree interaction tests.

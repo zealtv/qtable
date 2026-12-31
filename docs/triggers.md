@@ -80,6 +80,39 @@ quotes, or with any other number of digits, they send text.
 Device On stops the device sending: while it is off, a clip's hits on its rows and a
 press, note or key send nothing.
 
+## Firing a row when the track stops
+
+Right-click a row and choose **Fire on Stop** to have it fire by itself when its track stops playing: a blackout, a
+fader back to zero, a "stopped" for the receiver. The item has a tick while it is on, and the row shows a small
+square at its right, open and closed. It is still an ordinary row, which a clip, a click, a note or a key fires too.
+
+The rule: a clip was playing on the track, and from this moment none is.
+
+| What happens | Does it fire? |
+|---|---|
+| Another clip takes over, by hand, with a scene or by a follow action | No |
+| The same clip is launched again | No |
+| The clip or the track is stopped, by an empty slot, a group or Stop All too | Yes, on the beat the stop lands on |
+| A follow action's Stop, a clip's or a scene's | Yes, on its beat |
+| The transport is stopped | Yes, at once. A second Stop: no |
+| The playing clip is turned off, deleted or moved to another track | Yes, at once |
+| A clip that is turned off is launched, which stops the track | Yes, on that beat |
+| A clip that doesn't loop reaches its end | Yes, unless another clip starts on that beat |
+| A waiting clip is cancelled before it played | No |
+| The set is closed or replaced, or qtable quits | No: press Stop first |
+
+- **It fires once a stop, as a press of the row does.** Device On, mute, solo and an Output that is off silence it.
+  Several marked rows on a track fire in the order of the list. No clip plays any more, so a row that reads
+  `clip.phase` or `clip.beat` has nothing to send.
+- **It goes after the clip's last hit.** Each Output gets it at the stop, later by the track's delay and that
+  Output's latency. On a track that sends early it goes on the beat itself, not early, since the stop may still be
+  taken back until then: for the receiver it is late by as much as the track is early.
+  If the next clip starts sooner after the stop than the track is early, its first hits go before the row's message.
+  Its time is set at the stop: a longer delay set while it is on its way puts off the last hits, not the message.
+- **An envelope may have the last word.** An envelope's last value goes on its Output's next frame, a moment after the
+  message. If the message is about the same value, such as a layer's opacity, write the value instead: a row that says
+  `surface.opacity = 0` sends its 0 last.
+
 ## What the device shows
 
 **What a row sends.** While the device is collapsed, the line under the rows reads the row under the pointer, or else the
@@ -91,7 +124,9 @@ nothing: the row holds no message, or it reads something its Surface doesn't hav
 the track. It is missing on every row while the device is off, or while the track is muted or has no active output to send
 to. Pointing at a row sends nothing, and a note, a key or a clip leaves the line as it is.
 
-**That a row fired.** Its pad flashes, however it was fired: by hand, by a note, by a key or by a clip.
+**That a row fired.** Its pad flashes, however it was fired: by hand, by a note, by a key, by a clip or by a stop.
+
+**That a row fires on a stop.** A small square at its right.
 
 **Where it is in a long list.** From eight rows the list scrolls, and its scrollbar has a tick for each row.
 A tick lights white when its row fires and fades within a second, so you see a row fire that is out of view. While the device
@@ -182,11 +217,12 @@ one. A row that names nothing on its track sends nothing and says so. See
 ## Info View
 
 Point at a row for its message, the addresses it reaches, and what fires it besides a click: its own mappings and
-the range of notes that reaches it. A row of setters alone reaches no address, so it says what each one does
+the range of notes that reaches it, and a stop when it is marked. A row of setters alone reaches no address, so it says what each one does
 instead: "surface.cue += 1: adds 1 to Cue on Lights at each hit; now 4". Point at the device's Path
 for the addresses it reaches.
 
 ## In the set file
 
 See "The Triggers device (format 28)" in [file-format.md](file-format.md). Format 28 is the first to
-store a Triggers device; an older qtable reports a set that holds one as from a newer qtable.
+store a Triggers device; an older qtable reports a set that holds one as from a newer qtable. Fire on Stop is
+stored from format 33.

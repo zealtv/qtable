@@ -107,6 +107,8 @@ pub(crate) enum Subject {
     ReceiverNode(crate::browser::receivers::NodeRef),
     /// One of a node's other forms (an `OVERLOADS` entry), by its place in the node's list.
     ReceiverForm(crate::browser::receivers::NodeRef, usize),
+    /// The row, or its menu's item, of an app that takes OSC and serves no namespace.
+    ReceiverApp(crate::browser::receivers::apps::AppRef),
     /// An item of the menu on a receiver's row.
     ReceiverImport(
         crate::browser::receivers::NodeRef,
@@ -348,6 +350,7 @@ fn path_subject(
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
         | Subject::ReceiverImport(..)
+        | Subject::ReceiverApp(_)
         | Subject::PresetFolder(_)
         | Subject::Preset(_)
         | Subject::Line(_)
@@ -401,6 +404,9 @@ pub(crate) fn trigger_lines(
     } else {
         format!("Also fired by {}", sources.join(", "))
     });
+    if row.on_stop {
+        lines.push("Fires when the track stops playing".to_owned());
+    }
     lines
 }
 

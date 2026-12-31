@@ -1,5 +1,6 @@
 //! Live source status as of 2026-10-11; IDs refer to the Live checklist.
 use super::follow_choice::{FollowOutcome, QueuedFollow, scale};
+use super::planner::{By, SceneAhead};
 use super::*;
 // S03: Live 12 check 2 (2026-10-11) observed clip Next wrapping;
 // scene Next remains inferred, as does scene Previous. See the Live observations.
@@ -29,11 +30,13 @@ impl Planner {
     /// drop the scene's follow chain and the clip launches it still holds at their quantize
     /// points. Each affected track carries on as before: a playing clip keeps playing and
     /// a stopped track stays stopped. Clips already started are not stopped, and stops
-    /// the scene requested for its empty stop-button slots are left to run.
+    /// the scene requested for its empty stop-button slots are left to run, except those of a follow action
+    /// whose beat is still to come: it hasn't happened yet, its Stop of every track included.
     pub(super) fn cancel_scene_launch(&mut self, clock: &impl TempoClock, now: Instant) {
         self.last_triggered_scene = None;
         self.scene_timer = None;
         self.scene_queued = None;
+        self.scenes_ahead.clear();
         let waiting = std::mem::take(&mut self.scene_voices);
         let Some(beat) = clock.is_playing().then(|| clock.beat_at(now)).flatten() else {
             return;
@@ -49,7 +52,20 @@ impl Planner {
         for track in tracks {
             // Removes the waiting trigger and undoes its cutoff on the playing clip.
             self.cancel_triggers(track, beat);
+            // With the launch after it gone, a stop is an ordinary one again.
+            if let Some(stop) = self.stops_before.remove(&track) {
+                self.stops.insert(track, stop);
+            }
         }
+        // A Stop of a clip that waited goes with the clip.
+        let voices = &self.voices;
+        self.stops.retain(|_, stop| match stop.followed {
+            Some(followed) if followed.beat > beat => match followed.by {
+                By::Scene => false,
+                By::Clip(id) => voices.iter().any(|voice| voice.id == id),
+            },
+            _ => true,
+        });
         self.clean_deadlines();
     }
 
@@ -185,7 +201,14 @@ impl Planner {
         {
             return None;
         }
-        let (launch_beat, at) = follow::follow_position(clock, beat, now)?;
+        let (launch_beat, due) = follow::follow_position(clock, beat, now)?;
+        // Ahead of every hit any track sends for the beat or after it (`clip_follow_at`). One missed
+        // and only to be spent keeps its place.
+        let at = if launch_beat > beat {
+            due
+        } else {
+            due.checked_sub(self.early).unwrap_or(due)
+        };
         Some(DueEvent {
             at,
             action: PlannedAction::SceneFollow {
@@ -194,6 +217,7 @@ impl Planner {
                 launch_beat,
                 tempo: clock.tempo_at(launch_beat),
                 meter: clock.meter_at(launch_beat),
+                due,
             },
             voice: 0,
             cursor: 0,
@@ -204,9 +228,9 @@ impl Planner {
         scene: SceneId,
         beat: BeatTime,
         launch_beat: BeatTime,
-        tempo: Tempo,
-        meter: crate::model::Meter,
-        at: Instant,
+        mut clock: InternalClock,
+        due: Instant,
+        ahead: bool,
     ) -> io::Result<()> {
         if self.scene_timer != Some((scene, beat)) || !self.project.follow_actions_enabled {
             return Ok(());
@@ -230,10 +254,21 @@ impl Planner {
         let Some(queued) = queued else {
             return Ok(());
         };
-        let destination = match self.scene_follow_outcome(row, queued) {
+        let outcome = self.scene_follow_outcome(row, queued);
+        if ahead && outcome != FollowOutcome::Nothing {
+            self.scenes_ahead.push(SceneAhead {
+                beat,
+                scene,
+                queued,
+                last: self.last_triggered_scene,
+            });
+        }
+        let destination = match outcome {
             FollowOutcome::Nothing => return Ok(()),
             FollowOutcome::Stop => {
-                if STOP_ALL_TRACKS {
+                if STOP_ALL_TRACKS && ahead {
+                    self.stop_all_by(launch_beat);
+                } else if STOP_ALL_TRACKS {
                     self.stop_all();
                 }
                 return Ok(());
@@ -241,9 +276,8 @@ impl Planner {
             FollowOutcome::Launch(row) => row,
         };
         debug_assert!(launch_beat >= beat, "scene follow launch precedes timer");
-        let mut clock = InternalClock::at_position(tempo, meter, launch_beat, at);
         let id = self.project.scenes[destination].id;
-        self.launch_scene_from(LaunchOrigin::SceneFollow, id, &mut clock, at)?;
+        self.launch_scene_from(LaunchOrigin::SceneFollow { ahead }, id, &mut clock, due)?;
         Ok(())
     }
 

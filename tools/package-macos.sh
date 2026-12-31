@@ -87,6 +87,9 @@ app=$dir/qtable.app
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$gui" "$app/Contents/MacOS/qtable-gui"
 cp assets/icon/qtable.icns "$app/Contents/Resources/qtable.icns"
+# The document types make a double-click in Finder open a .qtable or .qpreset file in qtable. Both are
+# text, so they conform to it and a text editor can still open one. Sets from before 2026-12-22 end in
+# .ron, a general format that other programs use too, so qtable doesn't claim that: its Open dialog takes them.
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -102,6 +105,38 @@ cat > "$app/Contents/Info.plist" <<PLIST
     <key>CFBundleVersion</key><string>$version</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key><string>qtable set</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+            <key>LSItemContentTypes</key><array><string>io.github.zealtv.qtable.set</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>qtable preset</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+            <key>LSItemContentTypes</key><array><string>io.github.zealtv.qtable.preset</string></array>
+        </dict>
+    </array>
+    <key>UTExportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>io.github.zealtv.qtable.set</string>
+            <key>UTTypeDescription</key><string>qtable set</string>
+            <key>UTTypeConformsTo</key><array><string>public.utf8-plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>qtable</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>io.github.zealtv.qtable.preset</string>
+            <key>UTTypeDescription</key><string>qtable preset</string>
+            <key>UTTypeConformsTo</key><array><string>public.utf8-plain-text</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>qpreset</string></array></dict>
+        </dict>
+    </array>
 </dict>
 </plist>
 PLIST
@@ -131,7 +166,8 @@ examples/    example sets to open and take apart, for example
 qtable is free software under the GNU GPL, version 3 or any later version
 (LICENSE). THIRD_PARTY_NOTICES.md lists the libraries built into the binaries.
 
-To install, drag qtable.app onto the Applications link beside it.
+To install, drag qtable.app onto the Applications link beside it. After that,
+double-clicking a .qtable or .qpreset file opens it in qtable.
 
 The first time you open it, macOS says it can't check qtable for malicious
 software, because qtable is not notarised by Apple. Click Done, then open

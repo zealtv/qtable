@@ -154,3 +154,42 @@ fn quantised_stop_after_clip_end_does_not_notify_twice() {
     );
     assert!(advance(&mut planner, &clock, start + Duration::from_secs(2)).is_empty());
 }
+
+/// A clip that doesn't loop ends on its beat on a track that sends nothing, as on any other: clients hear it
+/// then, once, and it is no longer published as playing.
+#[test]
+fn a_clip_on_a_silenced_track_ends_on_its_beat() {
+    for delay in [0.0, 1000.0, -100.0] {
+        let (start, clock, mut planner) = setup(delay, false, None);
+        Arc::make_mut(&mut planner.project).tracks[0].mixer.active = false;
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(advance(&mut planner, &clock, at(490)).is_empty());
+        assert_eq!(advance(&mut planner, &clock, at(500)), [TrackId(1)]);
+        let published = super::follow_queue_tests::published(&planner, &clock);
+        assert!(published.tracks.is_empty());
+        let mut heard = (*planner.project).clone();
+        heard.tracks[0].mixer.active = true;
+        planner.update_project(heard, &clock, at(700)).unwrap();
+        assert!(advance(&mut planner, &clock, at(3000)).is_empty());
+    }
+}
+
+/// So does one whose end an edit moved back past the clock's last change of tempo.
+#[test]
+fn a_clip_shortened_to_before_a_change_of_tempo_ends_at_once() {
+    let (start, mut clock, mut planner) = setup(0.0, false, None);
+    let at = |ms| start + Duration::from_millis(ms);
+    let length = |planner: &Planner, end| {
+        let mut project = (*planner.project).clone();
+        let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();
+        (clip.end, clip.loop_end) = (BeatTime(end), BeatTime(end));
+        project
+    };
+    let long = length(&planner, 8 * 960);
+    planner.update_project(long, &clock, start).unwrap();
+    assert!(advance(&mut planner, &clock, at(1500)).is_empty());
+    clock.set_tempo(Tempo::new(121.0).unwrap(), at(1500));
+    let short = length(&planner, 2 * 960);
+    planner.update_project(short, &clock, at(1700)).unwrap();
+    assert_eq!(advance(&mut planner, &clock, at(1700)), [TrackId(1)]);
+}

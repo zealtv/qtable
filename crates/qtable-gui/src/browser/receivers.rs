@@ -28,6 +28,9 @@
 //! `ImportRequest::forms` and comes in as an event; an unticked one adds nothing, and its reason
 //! reads in the Info View. Until the chip is clicked the section looks as it did without them.
 //!
+//! An app that announces an OSC port and serves no namespace has a row too, after the servers'
+//! (`apps`): it opens nothing, and dropping it routes the track to an Output at its address.
+//!
 //! The servers are GUI session state about the network, not part of the set: they stay when
 //! another set is opened, and go when the app quits.
 use crate::app::App;
@@ -48,6 +51,9 @@ use std::time::{Duration, Instant};
 /// again: a few seconds, so a drop straight after opening a row asks nothing twice.
 pub(crate) const FRESH: Duration = Duration::from_secs(5);
 
+pub(crate) mod apps;
+#[cfg(test)]
+mod apps_tests;
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(crate) mod capture;
 pub(crate) mod discovery;
@@ -90,6 +96,8 @@ pub(crate) struct State {
     /// The address field's text.
     pub(crate) address: String,
     servers: Vec<Server>,
+    /// The apps announced now that take OSC and serve no namespace, in the order they were heard.
+    apps: Vec<apps::OscApp>,
     /// The last id and fetch serial handed out.
     next_id: u64,
     serial: u64,
@@ -251,6 +259,10 @@ pub(crate) enum Action {
     Menu(NodeRef),
     /// An item of that menu: import the node onto the selected track.
     Import(NodeRef, ImportKind),
+    /// A right-click on an app's row: select it and open its menu at the pointer.
+    AppMenu(apps::AppRef),
+    /// The item of that menu: add an Output at the app's address, or find it, and go to it.
+    AddOutput(apps::AppRef),
     /// The reply to fetch number `serial` of a server.
     Fetched(ServerId, u64, Result<Arc<Reply>, String>),
     /// What the network search heard.
@@ -258,6 +270,12 @@ pub(crate) enum Action {
 }
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
+    let task = act(app, action);
+    apps::unchoose_hidden(app);
+    task
+}
+
+fn act(app: &mut App, action: Action) -> Task<Message> {
     match action {
         Action::AddressChanged(address) => {
             app.receivers.address = address;
@@ -296,6 +314,14 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         Action::Import(node, kind) => {
             app.close_overlay();
             crate::browser::import_selected(app, &node, kind)
+        }
+        Action::AppMenu(id) => {
+            apps::open_menu(app, id);
+            Task::none()
+        }
+        Action::AddOutput(id) => {
+            app.close_overlay();
+            crate::browser::load_chosen(app, &crate::browser::Item::App(id))
         }
         Action::Fetched(id, serial, reply) => {
             let Some(server) = app.receivers.server_mut(id) else {
@@ -999,6 +1025,7 @@ pub(crate) fn info_lines(state: &State, subject: &crate::info::Subject) -> Vec<(
                 }
             });
         }
+        Subject::ReceiverApp(id) => return apps::info_lines(state, id),
         Subject::ReceiverImport(node, kind) => return menu::info_lines(state, node, *kind),
         // A VARIABLES cell of a Surface whose import left siblings out of the variable.
         Subject::SurfaceField(entry, field) if entry.key() == qtable_engine::model::TARGET_PATH => {
@@ -1104,7 +1131,7 @@ fn import_now(app: &mut App, node: &NodeRef, target: DropTarget, kind: ImportKin
     let (track, gap) = match target {
         DropTarget::Column(track) => (track, None),
         DropTarget::Chain { track, before } => (track, Some(ChainGap::before(before))),
-        DropTarget::Empty => return,
+        DropTarget::Empty | DropTarget::Outputs => return,
     };
     let Some((server, namespace, found)) = app.receivers.node(node) else {
         let fetched = app

@@ -84,13 +84,15 @@
 # second one on the same track and one on the second track that use its definition (Use Definition…), so three Targets share it: the
 # editor's Definition row ("used by 3 Targets"; the row shows only while a definition is shared); -edit adds an event to it; -quiet turns the first's Send at Play off; -menu opens
 # the second Target's menu (Make Unique, Use Definition…); -choice opens the Use Definition… list.
-# QTABLE_CAPTURE_RECEIVERS=empty|discovery|open|server|forms|drag|imported|menu|relative|variable opens the Browser and the Info View; from open on it starts a stub OSCQuery receiver
+# QTABLE_CAPTURE_RECEIVERS=empty|discovery|apps|app-menu|app-drag|open|server|forms|drag|imported|menu|relative|variable opens the Browser and the Info View; all but the first two start a stub OSCQuery receiver
 # in the app (crates/qtable-gui/tests/fixtures/receivers.json) and adds it by its typed address: open (/strings and /strings/p opened, the dim
 # /strings/p/wide chosen with its reason in the Info View); server (its row chosen, the grouped notices shown); drag (/strings held over the
 # second track); imported (/strings dropped on the first track of its own three-track set, whose Output already sends there and is reused);
 # menu (the menu a right-click on /brass opens, the Info View on the item QTABLE_CAPTURE_RECEIVER_ITEM names: import|relative|variable, the
 # default); relative, variable (as imported, but /brass by that menu's Import Relative, or Import Relative with Variable).
-# `discovery` leaves the list to the network search (servers advertising _oscjson._tcp, bopOS when it runs); the other steps silence it.
+# `apps` puts a made-up app that takes OSC and serves no namespace beside the stub, its row chosen; `app-menu` opens that row's menu.
+# `discovery` leaves the list to the network search (servers advertising _oscjson._tcp, bopOS when it runs, and apps advertising _osc._udp);
+# the other steps silence it.
 # QTABLE_CAPTURE_PRESETS=folded|open|unreadable|menu|drag|loaded|save-menu|saved|shipped-Song|shipped-Track|shipped-Clip opens the Browser on a library of presets made for the
 # capture (crates/qtable-gui/src/browser/presets/capture.rs). Every capture gets an empty library folder of its own,
 # removed at the end, so none lists or changes yours; set QTABLE_LIBRARY_PATH to show another.

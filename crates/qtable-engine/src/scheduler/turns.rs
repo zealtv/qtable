@@ -251,9 +251,11 @@ mod tests {
             PlannedAction::StopTrack(TrackId(1)),
             PlannedAction::RetireVoice,
             PlannedAction::Follow {
+                track: TrackId(1),
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
                 meter,
+                due: now,
             },
             PlannedAction::SceneFollow {
                 scene: crate::model::SceneId(1),
@@ -261,6 +263,7 @@ mod tests {
                 launch_beat: BeatTime::ZERO,
                 tempo: crate::model::Tempo::new(120.0).unwrap(),
                 meter,
+                due: now,
             },
         ];
         for barrier in barriers {
@@ -402,9 +405,11 @@ mod tests {
             PlannedAction::StopTrack(TrackId(1)),
             PlannedAction::RetireVoice,
             PlannedAction::Follow {
+                track: TrackId(1),
                 beat: BeatTime::ZERO,
                 launch_beat: BeatTime::ZERO,
                 meter,
+                due: t,
             },
             PlannedAction::SceneFollow {
                 scene: crate::model::SceneId(1),
@@ -412,6 +417,7 @@ mod tests {
                 launch_beat: BeatTime::ZERO,
                 tempo: crate::model::Tempo::new(120.0).unwrap(),
                 meter,
+                due: t,
             },
             PlannedAction::Automate {
                 output: A,

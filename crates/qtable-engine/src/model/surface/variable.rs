@@ -428,6 +428,14 @@ impl VariableValues {
         step as u32
     }
 
+    /// The number on `new`, what this set became, for the control number `number` here: that of the
+    /// value it reads to where `new` holds it, else the nearest step of `new`. The one rule for what
+    /// stands on a variable when its values change: a lane's points and a value playback holds.
+    pub(crate) fn followed(&self, number: f64, new: &Self) -> f64 {
+        new.number(&self.quantise(number))
+            .unwrap_or_else(|| f64::from(new.quantised_step(number)))
+    }
+
     /// `value`'s step (`quantised_step`); None for a value outside the set.
     pub(crate) fn step(&self, value: &PathValue) -> Option<u32> {
         self.step_of(value.borrowed())

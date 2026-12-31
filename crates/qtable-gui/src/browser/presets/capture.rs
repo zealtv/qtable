@@ -40,7 +40,7 @@ pub(crate) fn held(app: &App) -> Option<Item> {
 }
 
 /// A preset of a new `kind` called `name`, sending to bopOS.
-pub(super) fn preset(kind: NewDevice, name: &str) -> Preset {
+pub(crate) fn preset(kind: NewDevice, name: &str) -> Preset {
     let mut set = Project::default();
     let mut change = |change| edit(&mut set, change).expect("a preset's own edits hold");
     change(ProjectEdit::AddTrack { name: name.into() });
@@ -114,7 +114,7 @@ fn fill(root: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(surfaces.join("Resolume"))?;
     std::fs::write(
         surfaces.join(format!("{}.{}", BROKEN[0], library::EXTENSION)),
-        "(\n    version: 32,\n    project: (",
+        "(\n    version: 33,\n    project: (",
     )
 }
 

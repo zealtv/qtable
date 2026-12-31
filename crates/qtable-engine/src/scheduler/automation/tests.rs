@@ -447,6 +447,159 @@ fn manual_edit_replaces_held_value_even_while_an_ended_driver_has_a_tail() {
     );
 }
 
+/// A set whose clip drives a path variable that takes `values` with a lane of `points`, playing.
+struct Boxes {
+    planner: Planner,
+    clock: InternalClock,
+    automation: Automation,
+    now: Instant,
+    device: DeviceId,
+    field: FieldRef,
+}
+
+impl Boxes {
+    fn play(values: &str, points: Vec<Breakpoint>) -> Self {
+        let mut project = super::super::tests::project(0.0, true);
+        let device = project.tracks[0].devices[0].id;
+        let add = crate::edit::SurfaceEdit::AddVariable {
+            name: "box".into(),
+            values: VariableValues::parse(values).unwrap(),
+        };
+        crate::edit::apply(
+            &mut project,
+            crate::edit::ProjectEdit::EditSurface { device, edit: add },
+        )
+        .unwrap();
+        let target = ArgumentRef {
+            device: DeviceRef::Chain(device),
+            parameter: ParameterKey(TARGET_PATH.into()),
+            field: FieldKey("box".into()),
+        };
+        let clip = project.tracks[0].slots[0].clip.as_mut().unwrap();
+        clip.lanes.push(Lane::Envelope(AutomationEnvelope {
+            region: None,
+            target: target.clone(),
+            points,
+        }));
+        let mut boxes = Self {
+            planner: Planner::new(project, Duration::ZERO).unwrap(),
+            clock: InternalClock::default(),
+            automation: Automation::default(),
+            now: Instant::now(),
+            device,
+            field: target.on(TrackId(1)),
+        };
+        let planner = &mut boxes.planner;
+        planner
+            .launch(TrackId(1), 0, &mut boxes.clock, boxes.now)
+            .unwrap();
+        boxes.automation.sync(planner, &boxes.clock, boxes.now);
+        boxes
+    }
+
+    fn at(&self, ms: u64) -> Instant {
+        self.now + Duration::from_millis(ms)
+    }
+
+    /// A hand turns the control to `value`.
+    fn hand(&mut self, ms: u64, value: &str) {
+        let mut project = (*self.planner.project).clone();
+        let number = self
+            .values()
+            .number(&self.values().value_of(value).unwrap());
+        let field = self.field.field.clone();
+        project
+            .set_parameter_values(&self.field.parameter, vec![(field, number.unwrap())])
+            .unwrap();
+        self.planner.project = Arc::new(project);
+        let (at, moved) = (self.at(ms), [self.field.clone()]);
+        self.automation
+            .update_parameters(&self.planner.project, at, &moved);
+    }
+
+    fn set_project(&mut self, ms: u64, project: Project) {
+        self.planner.project = Arc::new(project);
+        self.automation
+            .sync(&self.planner, &self.clock, self.at(ms));
+    }
+
+    /// The variable's list becomes `values`, as the Values field makes it.
+    fn list(&mut self, ms: u64, values: &str) {
+        let mut project = (*self.planner.project).clone();
+        let edit = crate::edit::SurfaceEdit::SetVariableValues {
+            variable: VariableKey("box".into()),
+            values: VariableValues::parse(values).unwrap(),
+        };
+        let device = self.device;
+        crate::edit::apply(
+            &mut project,
+            crate::edit::ProjectEdit::EditSurface { device, edit },
+        )
+        .unwrap();
+        self.set_project(ms, project);
+    }
+
+    fn values(&self) -> &VariableValues {
+        let (_, device) = self.planner.project.device(self.device).unwrap();
+        &device.path_variables()[0].values
+    }
+
+    /// What the control stands at, by value, and what set it.
+    fn stands(&self, ms: u64) -> (String, AutomationState) {
+        let values = self.automation.values(self.at(ms));
+        let value = values.iter().find(|v| v.field == self.field).unwrap();
+        let text = self.values().quantise(value.value).text().into_owned();
+        (text, value.state)
+    }
+}
+
+#[test]
+fn a_hand_moved_path_variable_keeps_its_value_when_its_list_changes() {
+    use AutomationState::Overridden;
+    for (list, hand, changed, stands) in [
+        ("2..5", "3", "2..5, all", "3"),
+        ("2..5, all", "all", "all, 2..5", "all"),
+        ("2..5", "3", "5..2", "3"),
+        // A value that left goes to the nearest step, as a lane's point there does.
+        ("0..9", "7", "0..5", "5"),
+        ("a, b, c, d", "c", "a, b, d, e", "d"),
+    ] {
+        let mut boxes = Boxes::play(list, vec![Breakpoint::new(BeatTime(0), 2.0)]);
+        boxes.hand(10, hand);
+        assert_eq!(boxes.stands(10), (hand.into(), Overridden));
+        boxes.list(20, changed);
+        let case = format!("{list} to {changed}");
+        assert_eq!(boxes.stands(20), (stands.into(), Overridden), "{case}");
+    }
+}
+
+#[test]
+fn a_value_a_clip_left_on_a_path_variable_follows_its_list() {
+    let mut boxes = Boxes::play("2..5", vec![Breakpoint::new(BeatTime(0), 4.0)]);
+    let stop = boxes.at(10);
+    boxes.planner.stop_transport(&boxes.clock, stop);
+    boxes.clock.stop(stop);
+    boxes.automation.sync(&boxes.planner, &boxes.clock, stop);
+    assert_eq!(boxes.stands(10), ("4".into(), AutomationState::Held));
+    boxes.list(20, "2..5, all");
+    assert_eq!(boxes.stands(20), ("4".into(), AutomationState::Held));
+}
+
+/// The value the hand left has gone from the list, and an undo brings both back. The stored value has the
+/// same number on both sides, so no value is sent beside the list: the sync alone must restore it.
+#[test]
+fn an_undone_list_gives_a_hand_moved_path_variable_its_value_again() {
+    let mut boxes = Boxes::play("kick, snare, hat", vec![Breakpoint::new(BeatTime(0), 2.0)]);
+    boxes.hand(10, "kick");
+    let before = (*boxes.planner.project).clone();
+    boxes.list(20, "snare, hat");
+    let left = ("snare".into(), AutomationState::Overridden);
+    assert_eq!(boxes.stands(20), left);
+    boxes.set_project(30, before);
+    let back = ("kick".into(), AutomationState::Overridden);
+    assert_eq!(boxes.stands(30), back);
+}
+
 #[test]
 fn named_updates_match_full_sync_for_following_held_and_delayed_values() {
     for looping in [false, true] {

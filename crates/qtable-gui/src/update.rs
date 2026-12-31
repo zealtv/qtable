@@ -103,10 +103,12 @@ pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
     } else {
         task
     };
-    match crate::browser::presets::read_wanted(app) {
-        Some(reads) => Task::batch([task, reads]),
-        None => task,
+    let reads = crate::browser::presets::read_wanted(app);
+    let handed = crate::handed::next(app);
+    if reads.is_none() && handed.is_none() {
+        return task;
     }
+    Task::batch([Some(task), reads, handed].into_iter().flatten())
 }
 
 fn shows_browser(app: &App) -> bool {
@@ -207,6 +209,11 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                     crate::messages::FileMessage::ProjectSaved(..)
                         | crate::messages::FileMessage::ProjectLoaded(..)
                         | crate::messages::FileMessage::OpenPicked(..)
+                        | crate::messages::FileMessage::Handed(_)
+                        | crate::messages::FileMessage::HandedRead(crate::handed::Read {
+                            set: Some(_),
+                            ..
+                        })
                         | crate::messages::FileMessage::SavePicked(..)
                         | crate::messages::FileMessage::DiscardChoice(..)
                 )
@@ -401,7 +408,10 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             }
         }
         Message::WindowResized(size) => app.dividers.resize_window(size),
-        Message::WindowOpened(size) => return crate::zoom::opened(app, size),
+        Message::WindowOpened(size) => {
+            crate::handed::window_opened(app);
+            return crate::zoom::opened(app, size);
+        }
         Message::ScreenMeasured(size) => crate::zoom::screen_measured(app, size),
         Message::ScreenScale(scale) => crate::zoom::on_screen(app, scale),
         Message::CloseOverlay => app.close_overlay(),
@@ -756,6 +766,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             );
             app.status
                 .poll(&app.snapshot.status, std::time::Instant::now());
+            crate::browser::follow(app);
             crate::device_chain::triggers_face::poll(app);
             crate::device_chain::monitor_face::poll(app);
             crate::device_chain::delivery_face::poll(app);
@@ -833,6 +844,8 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             };
             if *current != offset {
                 *current = offset;
+                // The columns moved under a still pointer: what a held drag is over may have changed.
+                crate::browser::follow(app);
                 return grid::scroll_columns(region, footer, offset);
             }
         }

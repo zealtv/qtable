@@ -22,7 +22,7 @@ pub(super) fn event_order(project: &Project, track: TrackId, clip: &Clip) -> Vec
 
 /// Whether hits of two lanes fall on one beat, so that the lanes' order decides which goes
 /// first. `order` is sorted by position. Allocates nothing.
-fn stacks_lanes(clip: &Clip, order: &[usize]) -> bool {
+pub(super) fn stacks_lanes(clip: &Clip, order: &[usize]) -> bool {
     order.windows(2).any(|pair| {
         let (a, b) = (&clip.events[pair[0]], &clip.events[pair[1]]);
         a.position == b.position && a.definition != b.definition
@@ -183,10 +183,10 @@ impl Planner {
         clock: &impl TempoClock,
         now: Instant,
     ) -> io::Result<Vec<TrackId>> {
-        let project = project.into_project();
-        let lookahead = delay::lookahead(&project, self.base_lookahead)?;
+        let (project, speeds) = project.into_parts();
+        let early = delay::max_early(&project)?;
         let before = self.sounding_tracks();
-        let mut rebuilt = Vec::new();
+        let (mut rebuilt, mut pressed) = (Vec::new(), Vec::new());
         // A clip kept at Stop for the next Play is forgotten once it is turned off, and turning it
         // on again doesn't bring it back (Live 12.1, observed 2026-12-16).
         self.resume_clips.retain(|&(track, clip)| {
@@ -213,12 +213,20 @@ impl Planner {
             let gone = previous
                 .zip(old_timeline)
                 .is_some_and(|(old, timeline)| sent_on(&self.project, &voice, old, timeline, beat));
+            let moved = send_path(&self.project, voice.track) != send_path(&project, voice.track);
+            // A clip whose speed changed goes on from its place in the content (`keep_place`).
+            let kept = !moved
+                && previous
+                    .zip(keep_place::doublings(&speeds, voice.track, voice.clip))
+                    .is_some_and(|(old, doublings)| {
+                        self.keep_place(&mut voice, &project, (old, clip), doublings, beat)
+                    });
             if clip.looping {
                 voice.passes = 1;
                 voice.continuation = None;
             } else if let Some(old) = previous.filter(|old| old.looping) {
                 voice.continuation = Some(timeline::Continuation {
-                    at: beat,
+                    at: beat.into(),
                     position: voice.timeline(old).position_at(beat),
                     previous: Region::of(old),
                 });
@@ -258,7 +266,7 @@ impl Planner {
                     continuations.insert(
                         envelope.target.clone(),
                         timeline::Continuation {
-                            at: beat,
+                            at: beat.into(),
                             position: voice
                                 .envelope_timeline(previous.unwrap(), old)
                                 .position_at(beat),
@@ -273,7 +281,6 @@ impl Planner {
             }
             voice.envelope_origins = origins;
             voice.envelope_continuations = continuations;
-            let moved = send_path(&self.project, voice.track) != send_path(&project, voice.track);
             voice.slot = slot;
             let jump_region = voice.continuation.map_or(Region::of(clip), |c| c.previous);
             let jumps = Arc::new(jumps::Jumps::new(
@@ -322,6 +329,12 @@ impl Planner {
             let reordered = unchanged
                 && stacks_lanes(clip, &voice.order)
                 && event_order(&project, voice.track, clip) != voice.order;
+            if kept {
+                pressed.push(voice.track);
+                self.run_deadlines.retain(|(id, _), _| *id != voice.id);
+                self.voices.push(voice);
+                continue;
+            }
             if !unchanged || moved || reordered {
                 self.rebase_voice(&mut voice, clip, &project, clock, now, old_timeline);
                 rebuilt.push(voice.id);
@@ -362,13 +375,22 @@ impl Planner {
             {
                 let scene = project.scenes.get(slot).map(|scene| scene.id);
                 let left = true;
-                self.stops.insert(track, PendingStop { beat, scene, left });
+                let followed = None;
+                let stop = PendingStop {
+                    beat,
+                    scene,
+                    left,
+                    followed,
+                };
+                self.stops.insert(track, stop);
             }
         }
-        self.stops
-            .retain(|track, _| project.tracks.iter().any(|item| item.id == *track));
+        let there = |track: &TrackId| project.tracks.iter().any(|item| item.id == *track);
+        self.stops.retain(|track, _| there(track));
+        self.stops_before.retain(|track, _| there(track));
         self.clean_deadlines();
-        self.lookahead = lookahead;
+        self.lookahead = self.base_lookahead.max(early);
+        self.early = early;
         // Preserve the scene's launch boundary when its live follow time changes.
         if let Some((scene, beat)) = self.scene_timer
             && let Some(previous) = self.project.scenes.iter().find(|s| s.id == scene)
@@ -388,7 +410,11 @@ impl Planner {
             self.scene_timer = None;
         }
         self.update_scene_choice(&project);
+        self.on_stop = on_stop::rows(&project);
         self.project = Arc::new(project);
+        if let Some(beat) = clock.beat_at(now).filter(|_| !pressed.is_empty()) {
+            self.take_over_again(&pressed, beat);
+        }
         self.mark_early();
         Ok(self.silenced_since(before))
     }
@@ -404,6 +430,26 @@ impl Planner {
     ) {
         let previous = find_clip(&self.project, voice.track, voice.clip).map(|(_, c)| c);
         let keep_sent = previous.is_some_and(|old| same_timeline(old, clip));
+        // Where the last hit each output sent fell, by the clip and the order it was sent in. Hits
+        // counted anew are counted by where they lie now, so there it is where that one lies now.
+        let last_sent = |sent| {
+            let last = last_sent(voice, previous?, old_timeline?, sent)?;
+            match keep_sent {
+                true => Some(last.beat),
+                false => last.at.plus(0),
+            }
+        };
+        let last_sent: HashMap<_, _> = project
+            .sending_outputs(voice.track)
+            .filter_map(|output| {
+                let sent = voice.output_cursors.get(&output.id).copied();
+                Some((output.id, last_sent(sent.unwrap_or(voice.cursor))?))
+            })
+            .collect();
+        if !keep_sent {
+            // Its cursors count other hits from here on.
+            voice.kept.clear();
+        }
         let order = event_order(project, voice.track, clip);
         let old_order = std::mem::replace(&mut voice.order, order);
         let reordered = keep_sent && old_order != voice.order;
@@ -414,9 +460,8 @@ impl Planner {
             // part-way through a beat the count would name other hits, so that beat is over.
             let split = reordered
                 && splits_beat(
+                    voice,
                     clip,
-                    &voice.order,
-                    voice.timeline(clip),
                     voice
                         .output_cursors
                         .get(&output.id)
@@ -443,19 +488,13 @@ impl Planner {
                 .unwrap_or(BeatTime::ZERO);
             // Never send again what went: an edit waits for clip events due soon after it
             // arrives, then rebases at its arrival, before events this voice has since sent.
-            let sent = voice
-                .output_cursors
-                .get(&output.id)
-                .copied()
-                .unwrap_or(voice.cursor);
-            let position = previous
-                .and_then(|old| last_sent(old, &old_order, old_timeline?, sent))
-                .map_or(position, |beat| {
-                    position.max(BeatTime(beat.0.saturating_add(1)))
-                });
-            let mut cursor = voice
+            let position = last_sent.get(&output.id).map_or(position, |beat| {
+                position.max(BeatTime(beat.0.saturating_add(1)))
+            });
+            let passed = voice
                 .timeline(clip)
                 .dispatched_events(clip, &voice.order, position);
+            let mut cursor = voice.passed_by(position, passed);
             if keep_sent {
                 cursor = cursor.max(voice.output_cursors.get(&output.id).copied().unwrap_or(0));
             }
@@ -475,18 +514,24 @@ impl Planner {
                 .timeline(clip)
                 .pass_end()
                 .is_some_and(|end| now_beat >= end);
-        if !ended && voice.cutoff.is_none_or(|end| now_beat < end) {
+        // Nor is one whose cutoff has come, though a second Stop has rewound the clock to before it.
+        let cut =
+            voice.cutoff_deadline.is_some() || voice.cutoff.is_some_and(|end| now_beat >= end);
+        if !ended && !cut {
             voice.silent = false;
             voice.silent_deadline = None;
         }
     }
 }
 
-/// Where the last of `sent` events fell on the voice's old timeline, if it sent any.
-fn last_sent(old: &Clip, order: &[usize], timeline: Timeline, sent: u64) -> Option<BeatTime> {
-    timeline
-        .event_at(old, order, sent.checked_sub(1)?)
-        .map(|(_, beat)| beat)
+/// The last of `sent` events on the voice's old timeline, if it sent any.
+fn last_sent(
+    voice: &Voice,
+    old: &Clip,
+    timeline: Timeline,
+    sent: u64,
+) -> Option<keep_place::Place> {
+    voice.place(old, timeline, sent.checked_sub(1)?)
 }
 
 /// Whether `voice` sent a hit of `beat`, or of a later one, on an output that sends on the beat or
@@ -504,13 +549,14 @@ fn sent_on(
         .map(|output| voice.output_cursors.get(&output.id).copied())
         .map(|sent| sent.unwrap_or(voice.cursor))
         .max()
-        .and_then(|sent| last_sent(old, &voice.order, timeline, sent))
-        .is_some_and(|last| last >= beat)
+        .and_then(|sent| last_sent(voice, old, timeline, sent))
+        .is_some_and(|last| last.beat >= beat)
 }
 
 /// Whether `cursor` stands between two hits of one beat: the first has gone, the second hasn't.
-fn splits_beat(clip: &Clip, order: &[usize], timeline: Timeline, cursor: u64) -> bool {
-    let beat = |cursor| timeline.event_at(clip, order, cursor).map(|(_, beat)| beat);
+fn splits_beat(voice: &Voice, clip: &Clip, cursor: u64) -> bool {
+    let timeline = voice.timeline(clip);
+    let beat = |cursor| voice.place(clip, timeline, cursor).map(|place| place.beat);
     cursor
         .checked_sub(1)
         .and_then(beat)

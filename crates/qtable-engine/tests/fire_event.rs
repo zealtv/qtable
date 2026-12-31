@@ -444,12 +444,10 @@ fn deleting_event_cancels_delayed_hit_even_when_its_key_is_reused() {
 }
 
 #[test]
-fn replacing_device_with_reused_id_cancels_delayed_hit() {
+fn a_device_an_undo_brings_back_has_its_delayed_hit_cancelled() {
     let receiver = TestReceiver::bind().unwrap();
     let (mut p, event) = project(&receiver);
     p.tracks[0].delay_ms = 500.0;
-    let device = p.tracks[0].devices[0].clone();
-    let definitions = p.definitions.used_by([&device]);
     let mut engine = Engine::new(p).unwrap();
     fire(&mut engine, &event);
     engine
@@ -457,14 +455,8 @@ fn replacing_device_with_reused_id_cancels_delayed_hit() {
             devices: vec![event.device],
         }))
         .unwrap();
-    engine
-        .execute(Command::Edit(ProjectEdit::PasteDevices {
-            track: TrackId(1),
-            devices: vec![device],
-            definitions,
-            at: None,
-        }))
-        .unwrap();
+    // Back under its own id, which no new device takes.
+    engine.execute(Command::Undo).unwrap();
     assert!(engine.project().event_def(TrackId(1), &event).is_some());
     assert!(
         receiver

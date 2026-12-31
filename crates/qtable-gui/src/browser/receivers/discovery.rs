@@ -1,6 +1,7 @@
-//! Finding OSCQuery servers on the network: the Receivers section browses `_oscjson._tcp` over
-//! mDNS (`mdns-sd`, pure Rust) while the Browser is open, and each service that resolves becomes a
-//! row, as if its address had been typed.
+//! Finding receivers on the network: the Receivers section browses `_oscjson._tcp`, OSCQuery's
+//! service, over mDNS (`mdns-sd`, pure Rust) while the Browser is open, and each service that
+//! resolves becomes a row, as if its address had been typed. The same daemon browses the services
+//! of [`apps::KNOWN`], whose apps take OSC and serve no namespace; those rows are in `apps`.
 //!
 //! The browse runs as an iced subscription, so it starts when the Browser opens and ends, daemon
 //! thread included, when the Browser closes. A found server shows by its instance name; ▶ on its
@@ -12,7 +13,8 @@
 //! A venue network may block mDNS, and macOS may ask to allow local network access the first time;
 //! typing `host:port` covers both. A failure to start goes to the status bar once.
 use super::*;
-use iced::futures::{SinkExt, Stream, future};
+use iced::futures::stream::{BoxStream, SelectAll};
+use iced::futures::{SinkExt, Stream, StreamExt, future};
 use iced::stream;
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent};
 use std::net::Ipv4Addr;
@@ -23,7 +25,7 @@ pub(crate) const SERVICE: &str = "_oscjson._tcp.local.";
 /// The port mDNS uses (RFC 6762). Tests browse and register on one of their own instead.
 pub(crate) const MDNS_PORT: u16 = 5353;
 
-/// What a service told, read as a server: its instance name and where to ask it.
+/// What a service told: its instance name and where it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Found {
     /// The service's full name, its identity while it stays on the network.
@@ -31,6 +33,8 @@ pub(crate) struct Found {
     /// The instance name, as its owner typed it ("bopOS").
     pub(crate) name: String,
     pub(crate) address: Ipv4Addr,
+    /// Every IPv4 address it advertised, lowest first: `address` may be the loopback instead.
+    pub(crate) advertised: Vec<Ipv4Addr>,
     pub(crate) port: u16,
 }
 
@@ -39,15 +43,17 @@ pub(crate) struct Found {
 pub(crate) enum Event {
     /// A browse began: what an earlier one found and nobody opened is stale.
     Started,
-    /// A service resolved (or resolved again, with news).
+    /// An OSCQuery service resolved (or resolved again, with news).
     Found(Found),
-    /// A service went away, by its full name.
+    /// So did one of the known services of apps that take OSC and serve no namespace.
+    App(&'static apps::Known, Found),
+    /// A service of either sort went away, by its full name, which ends in its type.
     Lost(String),
     /// The browse could not start or stopped: why, in words.
     Failed(String),
 }
 
-/// Read a resolved service as a server. A service needs an IPv4 address and a port to be asked.
+/// Read a resolved service. A service needs an IPv4 address and a port to be asked.
 /// One that runs on this machine is asked at the loopback, so an Output made from it still
 /// reaches it when the network changes: as observed with bopOS on 2026-12-09, a service on the
 /// same Mac advertises only its network address, which DHCP or another venue changes. Otherwise,
@@ -76,25 +82,32 @@ pub(crate) fn found_with(
         fullname: service.fullname.clone(),
         name: mdns_sd::instance_name_unescaped(&service.fullname),
         address,
+        advertised: addresses,
         port: service.port,
     })
+}
+
+/// What each browse hears, with the known app service it asked for (None for OSCQuery's own).
+type Heard = SelectAll<BoxStream<'static, (Option<&'static apps::Known>, ServiceEvent)>>;
+
+/// Start a daemon on `port` with one browse per service type.
+fn browse(port: u16) -> Result<(Shutdown, Heard), mdns_sd::Error> {
+    let daemon = Shutdown(ServiceDaemon::new_with_port(port)?);
+    let mut heard = SelectAll::new();
+    for known in std::iter::once(None).chain(apps::KNOWN.iter().map(Some)) {
+        let service = known.map_or(SERVICE, |known| known.service);
+        let events = daemon.0.browse(service)?.into_stream();
+        heard.push(events.map(move |event| (known, event)).boxed());
+    }
+    Ok((daemon, heard))
 }
 
 /// The browse's events, as long as the stream lives: it starts a daemon on `port`, and shuts it
 /// down when the stream is dropped.
 pub(crate) fn events(port: u16) -> impl Stream<Item = Event> {
     stream::channel(16, async move |mut output| {
-        let daemon = match ServiceDaemon::new_with_port(port) {
-            Ok(daemon) => daemon,
-            Err(error) => {
-                let _ = output.send(failed(&error)).await;
-                future::pending::<()>().await;
-                return;
-            }
-        };
-        let _shutdown = Shutdown(daemon.clone());
-        let receiver = match daemon.browse(SERVICE) {
-            Ok(receiver) => receiver,
+        let (_shutdown, mut heard) = match browse(port) {
+            Ok(browse) => browse,
             Err(error) => {
                 let _ = output.send(failed(&error)).await;
                 future::pending::<()>().await;
@@ -106,9 +119,14 @@ pub(crate) fn events(port: u16) -> impl Stream<Item = Event> {
         if output.send(Event::Started).await.is_err() {
             return;
         }
-        while let Ok(heard) = receiver.recv_async().await {
-            let event = match heard {
-                ServiceEvent::ServiceResolved(service) => found_of(&service).map(Event::Found),
+        while let Some((known, event)) = heard.next().await {
+            let event = match event {
+                ServiceEvent::ServiceResolved(service) => {
+                    found_of(&service).map(|found| match known {
+                        Some(known) => Event::App(known, found),
+                        None => Event::Found(found),
+                    })
+                }
                 ServiceEvent::ServiceRemoved(_, fullname) => Some(Event::Lost(fullname)),
                 _ => None,
             };
@@ -145,7 +163,6 @@ pub(crate) fn subscription(app: &App) -> iced::Subscription<Message> {
         return iced::Subscription::none();
     }
     iced::Subscription::run_with(MDNS_PORT, |port| {
-        use iced::futures::StreamExt;
         events(*port).map(|event| Message::Receivers(Action::Discovered(event)))
     })
 }
@@ -173,6 +190,7 @@ fn muted() -> bool {
 pub(crate) fn heard(app: &mut App, event: Event) {
     match event {
         Event::Started => {
+            app.receivers.apps.clear();
             let stale: Vec<ServerId> = app
                 .receivers
                 .servers
@@ -189,7 +207,9 @@ pub(crate) fn heard(app: &mut App, event: Event) {
             }
         }
         Event::Found(found) => app.receivers.found(found),
+        Event::App(known, found) => app.receivers.app_found(known, found),
         Event::Lost(fullname) => {
+            app.receivers.apps.retain(|osc| osc.id.0 != fullname);
             let Some(server) = app
                 .receivers
                 .servers
@@ -206,7 +226,7 @@ pub(crate) fn heard(app: &mut App, event: Event) {
             }
         }
         Event::Failed(why) => app.status.show_error(format!(
-            "Can't look for OSCQuery servers on the network ({why}); type a server's address instead"
+            "Can't look for receivers on the network ({why}); type an OSCQuery server's address instead"
         )),
     }
 }
@@ -225,6 +245,7 @@ pub(super) fn remove(app: &mut App, id: ServerId) {
 pub(crate) struct Service {
     pub(crate) fullname: String,
     pub(crate) name: String,
+    pub(crate) address: Ipv4Addr,
 }
 
 impl Server {
@@ -246,6 +267,7 @@ impl State {
         let service = Service {
             fullname: found.fullname.clone(),
             name: found.name.clone(),
+            address: found.address,
         };
         if let Some(server) = self.servers.iter_mut().find(|server| {
             server

@@ -6,6 +6,7 @@ mod clip;
 pub(crate) mod clip_markers;
 pub(crate) mod clip_panel_update;
 pub(crate) mod clip_panels;
+pub(crate) mod clip_speed;
 pub(crate) mod draw;
 pub(crate) mod event_editor;
 mod event_strip;
@@ -98,6 +99,8 @@ pub enum Message {
     RemoveEvent(TrackId, usize, usize),
     ToggleLoop(TrackId, usize),
     ToggleLegato(TrackId, usize),
+    /// The Speed row: Half Speed or Double Speed, on the whole clip.
+    Speed(TrackId, usize, qtable_engine::model::SpeedChange),
     /// The Clip Activator: turns this clip, or the selected clips it is one of, on or off.
     ToggleActive(TrackId, usize),
     Quantisation(TrackId, usize, LaunchQuantChoice),

@@ -13,7 +13,7 @@
 //   Your own        an empty Control Surface and an empty clip: click the arrow on + Param and choose XY
 #![enable(implicit_some)]
 (
-    version: 32,
+    version: 33,
     project: (
         tempo: (120.0),
         time_signature: (

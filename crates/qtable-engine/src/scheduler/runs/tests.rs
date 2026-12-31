@@ -223,7 +223,67 @@ impl Play {
     }
 }
 
+impl Play {
+    /// Half or Double Speed on the clip in slot 1, at `ms`.
+    fn press(&mut self, ms: u64, change: SpeedChange) {
+        let mut project = (*self.planner.project).clone();
+        let edit = crate::edit::ProjectEdit::ChangeClipSpeed {
+            track: TRACK,
+            slot: 0,
+            change,
+        };
+        crate::edit::apply(&mut project, edit).unwrap();
+        let speed = crate::ingress::ClipSpeed {
+            track: TRACK,
+            clip: clip_mut(&mut project).id,
+            doublings: change.doublings(),
+        };
+        let update = crate::ingress::ValidatedProject::from_edit(project).with_speeds(vec![speed]);
+        let at = self.at(ms);
+        self.planner
+            .update_validated_project(update, &self.clock, at)
+            .unwrap();
+        self.values
+            .set_targets(&self.planner.project.setter_targets().into());
+        self.values.sync(&self.planner, &self.clock, at);
+    }
+}
+
 const COUNT: &str = "surface.gain += 0.1";
+
+/// The clip's four hits fall every 125 ms, 250 at half speed and 62.5 at double.
+#[test]
+fn a_change_of_speed_runs_each_hit_once_from_the_same_place_on() {
+    let late_and_early = |p: &mut Project| {
+        p.outputs
+            .push(Track::new_output(OUT_2, "Out 2", "127.0.0.1", 9001));
+        p.outputs[0].delay_ms = -40.0;
+        p.outputs[1].delay_ms = 300.0;
+        p.tracks[0].route = Route::Outputs(vec![OUT, OUT_2]);
+    };
+    let cases: [(SpeedChange, u64, &[u64]); 4] = [
+        (SpeedChange::Half, 300, &[0, 125, 250, 450, 700, 950]),
+        (SpeedChange::Double, 300, &[0, 125, 250, 337, 400, 462, 525]),
+        // On a hit, which has run.
+        (SpeedChange::Half, 250, &[0, 125, 250, 500, 750, 1000]),
+        (SpeedChange::Double, 250, &[0, 125, 250, 312, 375, 437, 500]),
+    ];
+    for outputs in [false, true] {
+        for (change, press, wanted) in cases {
+            let hits = [0, 240, 480, 720].map(|at| hit(message(1), at)).to_vec();
+            let mut p = project(true, hits);
+            if outputs {
+                late_and_early(&mut p);
+            }
+            let mut play = Play::new(p, &[(message(1), COUNT)]);
+            play.play(0..=press);
+            play.press(press, change);
+            play.play(press..=wanted[wanted.len() - 1]);
+            let ran: Vec<u64> = play.wrote.iter().map(|wrote| wrote.0).collect();
+            assert_eq!(ran, wanted, "{change:?} at {press}, {outputs}");
+        }
+    }
+}
 
 #[test]
 fn a_hit_writes_once_a_beat_whatever_its_outputs() {
@@ -452,6 +512,7 @@ fn a_stop_ends_the_runs_at_its_beat_and_a_relaunch_begins_them_again() {
                 beat: BeatTime(3 * 960),
                 scene: None,
                 left: false,
+                followed: None,
             },
         );
         play.play(1101..=2500);

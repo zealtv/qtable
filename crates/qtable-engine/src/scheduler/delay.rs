@@ -1,5 +1,5 @@
 //! Recompute speculative planning from the caller's base and current track delays.
-use super::{Duration, Project, invalid, io};
+use super::{Duration, Project, TrackId, invalid, io};
 
 /// Shift a musical deadline into send time, or use the negated delay to undo it.
 /// Projects validate finite, bounded delays before entering the scheduler.
@@ -12,20 +12,28 @@ pub(super) fn shift(at: std::time::Instant, delay_ms: f64) -> Option<std::time::
     }
 }
 
-/// How far ahead of its musical time any track can send: the most negative combined
-/// track delay + output latency over enabled routed outputs (or the bare track delay).
+/// How far ahead of its musical time `track` can send: the most negative combined
+/// track delay + output latency over its enabled routed outputs (or the bare track delay).
+fn early_ms(project: &Project, track: TrackId) -> f64 {
+    let delay = project.effective_delay_ms(track);
+    let earliest = project
+        .routed_outputs(track)
+        .filter(|o| o.mixer.active)
+        .map(|o| project.send_delay_ms(track, o.id))
+        .fold(delay, f64::min);
+    (-earliest).max(0.0)
+}
+
+/// `early_ms` as a duration; projects validate finite, bounded offsets first.
+pub(super) fn early(project: &Project, track: TrackId) -> Duration {
+    Duration::try_from_secs_f64(early_ms(project, track) / 1000.0).unwrap_or_default()
+}
+
+/// How far ahead of its musical time any track can send: the longest `early_ms`.
 pub(super) fn max_early_ms(project: &Project) -> f64 {
     project
         .clip_tracks()
-        .map(|track| {
-            let delay = project.effective_delay_ms(track.id);
-            let earliest = project
-                .routed_outputs(track.id)
-                .filter(|o| o.mixer.active)
-                .map(|o| project.send_delay_ms(track.id, o.id))
-                .fold(delay, f64::min);
-            (-earliest).max(0.0)
-        })
+        .map(|track| early_ms(project, track.id))
         .fold(0.0, f64::max)
 }
 
@@ -35,16 +43,12 @@ pub(super) fn max_early(project: &Project) -> io::Result<Duration> {
         .map_err(|_| invalid("unrepresentable track delay"))
 }
 
-pub(super) fn lookahead(project: &Project, base: Duration) -> io::Result<Duration> {
-    Ok(base.max(max_early(project)?))
-}
-
 #[cfg(test)]
 mod tests {
     use super::super::Planner;
     use super::*;
     use crate::clock::{InternalClock, TempoClock};
-    use crate::model::{BeatTime, TrackId};
+    use crate::model::BeatTime;
     use std::time::Instant;
 
     #[test]

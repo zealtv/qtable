@@ -1,5 +1,6 @@
 //! Live source status as of 2026-10-11; checklist IDs refer to the Live test plan.
 use super::follow_choice::FollowOutcome;
+use super::planner::{By, Followed};
 use super::*;
 const BYPASS_GLOBAL: bool = true; // Q01–Q07: documented, Live 12 manual bypasses global, not clip quantisation.
 const FOLLOW_AFTER_END: bool = true; // T03, T05: inferred from Live 12 duration-from-start rule, nonloop end unverified.
@@ -37,7 +38,10 @@ pub(super) fn follow_position(
 pub(super) enum LaunchOrigin {
     Manual,
     ClipFollow,
-    SceneFollow,
+    /// `ahead` of the beat it is due, for the set's early tracks: its stops wait for the beat.
+    SceneFollow {
+        ahead: bool,
+    },
 }
 
 impl LaunchOrigin {
@@ -50,7 +54,7 @@ impl LaunchOrigin {
         let bypass = match self {
             Self::Manual => false,
             Self::ClipFollow => BYPASS_GLOBAL,
-            Self::SceneFollow => SCENE_FOLLOW_BYPASS_GLOBAL,
+            Self::SceneFollow { .. } => SCENE_FOLLOW_BYPASS_GLOBAL,
         };
         match clip {
             LaunchQuantisation::Global if bypass => GlobalQuantisation::None,
@@ -96,6 +100,33 @@ pub(super) fn grid_boundary(
 }
 
 impl Planner {
+    /// When a clip's follow action on `track` is carried out, `due` the instant of its `beat`: ahead by
+    /// as much as the track sends early, so that by the time any hit goes, every follow action due
+    /// at or before its beat has been carried out. What it does is queued for the beat, as a launch
+    /// by hand is.
+    ///
+    /// A scene's follow action goes ahead by the set's longest, and the clips' due by its beat
+    /// go no later than it does: each is still taken in the order of the beats, and the scene last.
+    pub(super) fn clip_follow_at(
+        &self,
+        track: TrackId,
+        beat: BeatTime,
+        due: Instant,
+        clock: &impl TempoClock,
+        now: Instant,
+    ) -> Instant {
+        if self.early.is_zero() {
+            return due;
+        }
+        let early = delay::early(&self.project, track);
+        let at = due.checked_sub(early).unwrap_or(due);
+        if early == self.early || self.scene_timer.is_none_or(|(_, scene)| beat > scene) {
+            return at;
+        }
+        self.scene_event(clock, now)
+            .map_or(at, |scene| at.min(scene.at))
+    }
+
     pub(super) fn follow_beat(&self, voice: &Voice) -> Option<BeatTime> {
         let clip = self.project.clip(voice.track, voice.slot)?;
         let follow = &clip.follow_actions;
@@ -117,7 +148,13 @@ impl Planner {
         if !FOLLOW_AFTER_END && !clip.looping && duration > clip.length().0 {
             return None;
         }
-        let beat = BeatTime(voice.launch.0.checked_add(duration.max(1))?);
+        // A clip whose Loop was turned off ends where its continuation does, whatever came before.
+        let from = match follow.linked && voice.continuation.is_none() {
+            true => voice.linked_from,
+            false => voice.launch.into(),
+        };
+        let beat = from.later(duration)?.beat();
+        let beat = beat.max(BeatTime(voice.launch.0.checked_add(1)?));
         if voice.cutoff.is_some_and(|end| beat >= end)
             || self
                 .stops
@@ -155,6 +192,7 @@ impl Planner {
         beat: BeatTime,
         launch_beat: BeatTime,
         meter: crate::model::Meter,
+        ahead: bool,
     ) -> io::Result<()> {
         let Some(voice) = self.voices.iter().find(|v| v.id == id).cloned() else {
             return Ok(());
@@ -187,6 +225,10 @@ impl Planner {
         };
         let destination = match self.follow_outcome(voice.track, voice.slot, queued) {
             FollowOutcome::Nothing => return Ok(()),
+            FollowOutcome::Stop if ahead => {
+                self.stop_by(voice.track, launch_beat, By::Clip(id));
+                return Ok(());
+            }
             FollowOutcome::Stop => {
                 self.stop_now(voice.track);
                 return Ok(());
@@ -210,6 +252,77 @@ impl Planner {
             .retain(|v| v.track != voice.track || v.launch <= launch_beat);
         self.stops.remove(&voice.track);
         self.launch_at(voice.track, destination, launch)?;
+        if ahead {
+            self.note_followed(launch_beat, By::Clip(id));
+        }
         Ok(())
+    }
+
+    /// The voice just launched is of `by`'s follow action, carried out ahead of `beat`.
+    pub(super) fn note_followed(&mut self, beat: BeatTime, by: By) {
+        if let Some(voice) = self.voices.last_mut() {
+            voice.followed = Some(Followed { beat, by });
+        }
+    }
+
+    /// Follow Actions turned off at `now`: take back what the follow actions carried out ahead asked for,
+    /// where their beats are still to come. The clips playing go on, a scene's tempo and
+    /// signature stay as they are, and the actions wait for their beats again: turned on before then, they
+    /// go. True when there was something to take back.
+    ///
+    /// Hits already sent early stay sent. A launch or a stop by hand that a follow action took the
+    /// place of doesn't come back either.
+    pub(super) fn take_back(&mut self, clock: &mut impl TempoClock, now: Instant) -> bool {
+        let scenes = std::mem::take(&mut self.scenes_ahead);
+        let Some(beat) = clock.is_playing().then(|| clock.beat_at(now)).flatten() else {
+            return false;
+        };
+        let scene = scenes.into_iter().find(|scene| scene.beat > beat);
+        if let Some(scene) = scene {
+            self.scene_timer = Some((scene.scene, scene.beat));
+            self.scene_queued = Some(scene.queued);
+            self.last_triggered_scene = scene.last;
+            // A change from before it, by a scene launched by hand, stays.
+            clock.schedule_after(crate::clock::TransportChange {
+                beat: scene.beat,
+                tempo: None,
+                signature: None,
+            });
+        }
+        // Each launch and stop that goes, by its track and beat: a clip may have been cut off there.
+        let mut gone = Vec::new();
+        let mut stands = |track: TrackId, at: BeatTime, followed: Option<Followed>| {
+            let goes = followed.filter(|followed| followed.beat > beat);
+            gone.extend(goes.map(|followed| (track, at, followed.by)));
+            goes.is_none()
+        };
+        self.voices
+            .retain(|voice| stands(voice.track, voice.launch, voice.followed));
+        self.stops
+            .retain(|&track, stop| stands(track, stop.beat, stop.followed));
+        self.stops_before
+            .retain(|&track, stop| stands(track, stop.beat, stop.followed));
+        // A clip cut off there goes on, up to the next launch or stop that stands.
+        let launches = self.voices.iter().map(|v| (v.track, v.launch));
+        let ends: Vec<_> = launches
+            .chain(self.stops_before.iter().map(|(&t, stop)| (t, stop.beat)))
+            .collect();
+        for voice in &mut self.voices {
+            if gone.iter().any(|&(_, _, by)| by == By::Clip(voice.id)) {
+                voice.follow_done = false;
+            }
+            let cut = |&(track, at, _): &(TrackId, BeatTime, By)| {
+                track == voice.track && Some(at) == voice.cutoff
+            };
+            if gone.iter().any(cut) {
+                let later = ends
+                    .iter()
+                    .filter(|&&(track, at)| track == voice.track && at > voice.launch);
+                voice.cutoff = later.map(|&(_, at)| at).min();
+                voice.cutoff_deadline = None;
+            }
+        }
+        self.clean_deadlines();
+        scene.is_some() || !gone.is_empty()
     }
 }

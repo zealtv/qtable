@@ -112,3 +112,45 @@ fn a_late_pass_applies_no_old_lane_change_past_an_overdue_follow_launch() {
         ms(after)
     );
 }
+
+/// On a track 500 ms early, A's follow launch at 208 ms goes as soon as the clip is launched, for 292 ms
+/// before then. Automation syncs to it at the launch, not before: A's lane turned the device on there,
+/// and a reading from before it would turn the device off again.
+#[test]
+fn a_follow_action_due_before_the_last_command_syncs_at_the_command() {
+    let mut project = project();
+    project.tracks[0].delay_ms = -500.0;
+    // Off by hand: the lane has it on from the launch.
+    project.tracks[0].devices[0].active = false;
+    let (results, outcome) = mpsc::channel();
+    let handle = spawn_running(
+        project,
+        Duration::from_millis(12),
+        measurements::Diagnostics::packets(false),
+        |_, _| None,
+        move |mut worker| {
+            let t0 = Instant::now();
+            worker.on_command(SchedulerCommand::Launch(TRACK, 0).enqueued(t0), t0);
+            let before = worker.streams.turn_deadline().map(|at| at - t0);
+            let on = worker.streams.open();
+            let plan = worker.planner.plan(&worker.clock, t0);
+            let follow = |e: &DueEvent| matches!(e.action, PlannedAction::Follow { .. });
+            let follow = plan.into_iter().find(follow).unwrap();
+            let ahead = t0.saturating_duration_since(follow.at);
+            let synced = worker.effective_floor.sync_at(&follow) == t0;
+            worker.dispatch_clip(follow, false);
+            let after = worker.streams.turn_deadline().map(|at| at - t0);
+            let on = [on, worker.streams.open()];
+            let _ = results.send((ahead, synced, before, after, on));
+        },
+    )
+    .unwrap();
+    let (ahead, synced, before, after, on) = outcome.recv_timeout(Duration::from_secs(5)).unwrap();
+    drop(handle);
+    assert!(ahead > Duration::from_millis(290), "{ahead:?}");
+    assert!(synced);
+    let ms = |at: Option<Duration>| at.map(|at| (at.as_secs_f64() * 1e3).round());
+    // A's lane still holds, up to B's, which is off from its launch.
+    assert_eq!((ms(before), ms(after)), (Some(250.0), Some(208.0)));
+    assert_eq!(on, [true, true]);
+}

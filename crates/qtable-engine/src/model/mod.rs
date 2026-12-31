@@ -81,6 +81,7 @@ pub(crate) fn unset_colour() -> Colour {
 mod address;
 mod ancestors;
 mod capabilities;
+mod clip_speed;
 mod colour;
 mod curve_fit;
 mod delay;
@@ -134,6 +135,7 @@ mod validate;
 pub use address::{EntryAddress, PathLevel, resolve_address};
 pub use ancestors::{Ancestor, Ancestors};
 pub use capabilities::{Capabilities, Region, device_refusal};
+pub use clip_speed::SpeedChange;
 pub use colour::LIVE_CLIP_PALETTE;
 pub use device::*;
 pub use figure::{Figure, figure_points, placed};

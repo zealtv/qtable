@@ -415,6 +415,8 @@ mod held_beat_turn_tests;
 mod housekeeping_tests;
 #[cfg(test)]
 mod late_event_tests;
+#[cfg(test)]
+mod on_stop_tests;
 mod playback;
 #[cfg(test)]
 mod setter_tests;
@@ -439,6 +441,7 @@ struct Worker {
     aside: commands::aside::Aside,
     effective_floor: commands::EffectiveFloor,
     oneshots: oneshots::Queue,
+    on_stop: on_stop::Watch,
     streams: streams::Streams,
     /// The generator thread, and what it is owed.
     generators: generators::Generators,
@@ -526,6 +529,7 @@ impl Worker {
             aside: commands::aside::Aside::default(),
             effective_floor: commands::EffectiveFloor::default(),
             oneshots: oneshots::Queue::default(),
+            on_stop: on_stop::Watch::default(),
             streams,
             generators,
             report_gate: ReportGate::default(),

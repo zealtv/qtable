@@ -99,7 +99,7 @@ impl Carries {
                 ..
             }
         );
-        let carry = self.at((event.voice, hit.beat), early)?;
+        let carry = self.at((event.voice, hit.place.beat), early)?;
         let turn = planner.turn_on_beat(&hit, event.cursor);
         carry.fixed(&hit.event().definition, turn)
     }
@@ -187,7 +187,7 @@ pub(super) fn rehearse(
     event: &DueEvent,
 ) -> Option<values::Values> {
     let hit = planner.planned_hit(event)?;
-    let (voice, beat) = (hit.voice, hit.beat);
+    let (voice, beat) = (hit.voice, hit.place.beat);
     if carries.at((voice.id, beat), true).is_some() {
         return None;
     }
@@ -250,9 +250,9 @@ impl Planner {
         let timeline = voice.timeline(clip);
         self.project.sending_outputs(voice.track).any(|output| {
             let sent = voice.output_cursors.get(&output.id).copied();
-            timeline
-                .event_at(clip, &voice.order, sent.unwrap_or(voice.cursor))
-                .is_some_and(|(_, next)| next <= beat)
+            voice
+                .place(clip, timeline, sent.unwrap_or(voice.cursor))
+                .is_some_and(|next| next.beat <= beat)
         })
     }
 
@@ -262,9 +262,9 @@ impl Planner {
         let lane = &hit.event().definition;
         (0..cursor)
             .rev()
-            .map_while(|before| hit.timeline.event_at(hit.clip, &hit.voice.order, before))
-            .take_while(|&(_, beat)| beat == hit.beat)
-            .filter(|&(index, _)| hit.clip.events[index].definition == *lane)
+            .map_while(|before| hit.voice.place(hit.clip, hit.timeline, before))
+            .take_while(|before| before.beat == hit.place.beat)
+            .filter(|before| hit.clip.events[before.index].definition == *lane)
             .count()
     }
 }

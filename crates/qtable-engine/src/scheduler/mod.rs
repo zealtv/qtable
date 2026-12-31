@@ -47,6 +47,9 @@ mod commands_tests;
 #[cfg(test)]
 mod control_order_tests;
 mod events;
+mod keep_place;
+#[cfg(test)]
+mod keep_place_tests;
 mod launch;
 #[cfg(feature = "dev-hooks")]
 mod marks;
@@ -66,6 +69,7 @@ mod carry_cost_tests;
 #[cfg(test)]
 mod carry_sim_tests;
 mod generators;
+mod on_stop;
 mod oneshots;
 mod output_stage;
 mod packets;
@@ -130,6 +134,8 @@ mod cluster_deferral_tests;
 mod cluster_sim;
 #[cfg(test)]
 mod cluster_tests;
+#[cfg(test)]
+mod early_follow_tests;
 mod fired;
 mod follow;
 mod follow_choice;

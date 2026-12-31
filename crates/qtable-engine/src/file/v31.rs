@@ -25,6 +25,9 @@
 //! `RemoteMapping31` > `ControlRef31`. No kind format 30 holds changed in 31, so format 30's reader reads a track's
 //! devices through the copies here too.
 //!
+//! Format 33 gives a Triggers row a field, so a Triggers device is read through format 32's copy, which
+//! is format 31's as well.
+//!
 //! The fixtures in `tests/fixtures/format-31/` came out of the format-31 writer. The policy is also
 //! in `docs/file-format.md`.
 use crate::model::{self, *};
@@ -96,6 +99,7 @@ impl Project31 {
             mappings: RemoteMapping31::upgrade_all(self.mappings),
             definitions: self.definitions,
             lane_label_width: self.lane_label_width,
+            issued_devices: Default::default(),
         }
     }
 }
@@ -307,7 +311,7 @@ enum DeviceKind31 {
     Surface(SurfaceDevice),
     Monitor(MonitorDevice),
     Particles(Box<ParticlesDevice>),
-    Triggers(TriggersDevice),
+    Triggers(super::v32::TriggersDevice32),
     #[cfg(feature = "test-kinds")]
     Probe(ProbeDevice),
     #[cfg(feature = "test-kinds")]
@@ -325,7 +329,7 @@ impl Device31 {
                 DeviceKind31::Surface(surface) => DeviceKind::Surface(surface),
                 DeviceKind31::Monitor(monitor) => DeviceKind::Monitor(monitor),
                 DeviceKind31::Particles(particles) => DeviceKind::Particles(particles),
-                DeviceKind31::Triggers(triggers) => DeviceKind::Triggers(triggers),
+                DeviceKind31::Triggers(triggers) => DeviceKind::Triggers(triggers.upgrade()),
                 #[cfg(feature = "test-kinds")]
                 DeviceKind31::Probe(probe) => DeviceKind::Probe(probe),
                 #[cfg(feature = "test-kinds")]

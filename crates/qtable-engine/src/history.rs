@@ -26,6 +26,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 use crate::engine::Gesture;
+use crate::ingress::ClipSpeed;
 use crate::model::{Project, RemoteMapping};
 
 /// The most steps kept. A new step beyond this drops the oldest.
@@ -51,6 +52,9 @@ pub(crate) struct Step {
     pub before_id: u64,
     pub gesture: Option<Gesture>,
     pub dropped: Vec<RemoteMapping>,
+    /// The clips whose speed the change from `before` changed, for a step that did only that. The
+    /// scheduler is told the reverse when the step is restored, so a playing clip keeps its place.
+    pub speeds: Vec<ClipSpeed>,
 }
 
 /// What `History::join` did with a command's gesture.
@@ -125,6 +129,25 @@ impl History {
     pub fn extend_dropped(&mut self, rows: Vec<RemoteMapping>) {
         if let Some(top) = self.undo.back_mut() {
             top.dropped.extend(rows);
+        }
+    }
+
+    /// Add the speeds that a change joined to the top step changed. A step that holds any other change
+    /// keeps none.
+    pub fn extend_speeds(&mut self, speeds: Vec<ClipSpeed>) {
+        let Some(top) = self.undo.back_mut() else {
+            return;
+        };
+        if top.speeds.is_empty() || speeds.is_empty() {
+            top.speeds.clear();
+            return;
+        }
+        for speed in speeds {
+            let same = |s: &&mut ClipSpeed| (s.track, s.clip) == (speed.track, speed.clip);
+            match top.speeds.iter_mut().find(same) {
+                Some(held) => held.doublings += speed.doublings,
+                None => top.speeds.push(speed),
+            }
         }
     }
 

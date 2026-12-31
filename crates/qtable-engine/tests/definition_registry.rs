@@ -100,7 +100,7 @@ fn a_surface_round_trips_as_a_definition_and_an_instance_with_its_values() {
     let path = scratch("round-trip.ron");
     file::save(&path, &p).unwrap();
     let text = fs::read_to_string(&path).unwrap();
-    assert!(text.contains("version: 32,"), "{text}");
+    assert!(text.contains("version: 33,"), "{text}");
     assert!(text.contains("definitions: ["), "{text}");
 
     let loaded = file::load(&path).unwrap();
@@ -504,6 +504,31 @@ fn a_removed_definitions_id_is_not_reused() {
     let added = add_surface(&mut p, TrackId(2));
     assert_ne!(definition(&p, added), gone);
     assert!(definition(&p, added).0 > gone.0);
+}
+
+/// The same of a device's id. What was given out is never stored: the file is the one the set would
+/// save had the device never been, and a set loaded from it counts from the highest id it holds.
+#[test]
+fn a_removed_devices_id_is_not_reused_and_the_file_says_nothing_of_it() {
+    let mut p = project();
+    let kept = add_surface(&mut p, TrackId(1));
+    let (before, after) = (scratch("before.qtable"), scratch("after.qtable"));
+    file::save(&before, &p).unwrap();
+    let unedited = p.clone();
+    let removed = add_surface(&mut p, TrackId(2));
+    let remove = ProjectEdit::RemoveDevices {
+        devices: vec![removed],
+    };
+    edit::apply(&mut p, remove).unwrap();
+    assert_eq!(p.next_device_id(), DeviceId(removed.0 + 1));
+    assert_eq!(p, unedited, "the counter is no change to the set");
+    file::save(&after, &p).unwrap();
+    assert_eq!(
+        fs::read_to_string(&after).unwrap(),
+        fs::read_to_string(&before).unwrap()
+    );
+    let loaded = file::load(&after).unwrap();
+    assert_eq!(loaded.next_device_id(), DeviceId(kept.0 + 1));
 }
 
 /// One track whose Surface uses a definition with a Float event `cue` and a Text event `say`,

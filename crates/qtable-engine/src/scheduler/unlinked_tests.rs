@@ -211,7 +211,7 @@ fn unlinked_lane_takes_the_clip_phase_on_a_legato_take_over_as_live_does() {
         p.launch_at(TrackId(1), 0, BeatTime(take_over * B)).unwrap();
         a.sync(&p, &c, c.instant_at(BeatTime(take_over * B)).unwrap());
         let voice = p.voices.last().unwrap();
-        assert!(voice.origin < voice.launch);
+        assert!(voice.origin.beat() < voice.launch);
         close(value(&a, &c, take_over * B).0, first);
         for ticks in (take_over * B..(take_over + 8) * B).step_by(B as usize / 4) {
             close(value(&a, &c, ticks).0, value(&plain, &plain_clock, ticks).0);

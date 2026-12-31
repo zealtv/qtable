@@ -369,6 +369,35 @@ impl Set {
     }
 }
 
+/// A set whose last frame, late by two delays, is part-way out 60 ms after a Stop at the end (found by
+/// chance among the random ones, 2026-12-31).
+pub(super) fn cut_mid_frame() -> Set {
+    let out = |frame_rate, delay_ms| Out {
+        frame_rate,
+        budget: None,
+        refresh: None,
+        bundle: false,
+        delay_ms,
+    };
+    Set {
+        strips: vec![Strip {
+            plays: Plays::Ramp(480),
+            delay_ms: 24.57958117250648,
+            to: [true, false, false],
+            depth: 0,
+        }],
+        outs: [
+            out(35.37612766802416, 0.0),
+            out(30.0, 0.0),
+            out(30.0, 9.896323321806094),
+        ],
+        main_sends: true,
+        stream: None,
+        acts: vec![],
+        as_the_worker: true,
+    }
+}
+
 /// A Monitor in every gap of every chain, every third one off.
 pub(super) fn monitors_everywhere(project: &mut Project) {
     let strips = project.tracks.iter_mut();
