@@ -882,6 +882,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         )
         .adjust_text(control.kind.adjust_text.clone())
         .around(control.kind.around)
+        .moved(control.kind.moved)
         .time_field(control.kind.time_field, input_id);
         let widget = Element::new(match picture {
             Some(side) => number.font(iced::Font::DEFAULT).aligned(side),
@@ -1735,7 +1736,8 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     }
 
     /// A pad over two numbers. `drives` is what each axis drives, X then Y: Map Mode maps the pad's two
-    /// halves, and no hand takes it while it does (`live` false).
+    /// halves, and no hand takes it while it does (`live` false). `places` are its number boxes', X then Y, and
+    /// `figures` those drawn here.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn xy_pad<'e, M: ControlMessage<Key> + 'e>(
         &self,
@@ -1743,6 +1745,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         size: iced::Size,
         live: bool,
         drives: [Option<qtable_engine::model::ControlRef>; 2],
+        places: [iced::Rectangle; 2],
         path: Option<(super::xy_path::Course<'e>, bool)>,
         figures: [Option<iced::Rectangle>; 2],
         on_change: impl Fn(super::xy_pad::Set) -> M + 'e,
@@ -1767,10 +1770,11 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         )
         .width(size.width)
         .height(size.height);
+        let numbers = help::DeclaredNumbers::new(super::xy_pad::NAMES, places, drives.clone());
         let parts = super::xy_pad::halves(size).into_iter().zip(drives);
         let parts = parts.filter_map(|(half, drives)| Some((half, drives?)));
-        let subject = self.subject.cloned();
-        let widget = help::widget_declaring_parts(widget, help, subject, parts.collect(), M::info);
+        let (subject, parts) = (self.subject.cloned(), parts.collect());
+        let widget = help::widget_declaring_numbers(widget, help, subject, parts, numbers, M::info);
         self.outlines().wrap_as(
             id,
             state.enabled,
@@ -1782,7 +1786,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
     }
 
     /// A window on one range. `drives` is what Map Mode maps, in thirds: low, the slide and high. No hand
-    /// takes it while it does (`live` false).
+    /// takes it while it does (`live` false). `places` are its number boxes', low then high.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn span<'e, M: ControlMessage<Key> + 'e>(
         &self,
@@ -1790,6 +1794,7 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         size: iced::Size,
         live: bool,
         drives: [Option<qtable_engine::model::ControlRef>; 3],
+        places: [iced::Rectangle; 2],
         on_change: impl Fn(super::span::Set) -> M + 'e,
         on_release: impl Fn(super::span::Set) -> M + 'e,
         on_grip: impl Fn(super::span::Grip) -> M + 'e,
@@ -1812,10 +1817,13 @@ impl<'a, Key: ControlKey> Controls<'a, Key> {
         )
         .width(size.width)
         .height(size.height);
+        let [low, _, high] = &drives;
+        let numbers =
+            help::DeclaredNumbers::new(super::span::NAMES, places, [low.clone(), high.clone()]);
         let parts = super::span::thirds(size).into_iter().zip(drives);
         let parts = parts.filter_map(|(third, drives)| Some((third, drives?)));
-        let subject = self.subject.cloned();
-        let widget = help::widget_declaring_parts(widget, help, subject, parts.collect(), M::info);
+        let (subject, parts) = (self.subject.cloned(), parts.collect());
+        let widget = help::widget_declaring_numbers(widget, help, subject, parts, numbers, M::info);
         self.outlines().wrap_as(
             id,
             state.enabled,

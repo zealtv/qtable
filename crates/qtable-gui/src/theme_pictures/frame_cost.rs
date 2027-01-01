@@ -149,3 +149,130 @@ fn frames_of(window: Window) {
         }
     }
 }
+
+/// What the marks of moved controls cost: 256 sliders in sight, with no modulator in the set, with an LFO that
+/// moves none of them, and with every one of them moved and standing elsewhere each frame. `moved_controls` runs it.
+#[test]
+#[ignore = "a measurement, not a check: see the module's comment for how to run it"]
+fn frames_of_moved_controls() {
+    use crate::device_chain::lfo_face::tests::{moved, surface_with};
+    use qtable_engine::scheduler::ModulatedValues;
+    const CONTROLS: usize = 256;
+    let in_sight = |window: Window| {
+        // Half a pixel to the point: a picture wide enough for them all is wider than a card draws.
+        let mut window = window.sized(Size::new(16_200.0, 700.0));
+        window.renderer = gpu();
+        window
+    };
+    let none = in_sight(Window::new(surface_with(CONTROLS).0));
+    let [still, moving] = [0, CONTROLS].map(|rows| {
+        let mut moved = moved(CONTROLS, rows);
+        let app = &mut moved.window.app;
+        app.snapshot.playing = true;
+        app.snapshot.modulated = ModulatedValues {
+            fields: moved.controls[..rows].into(),
+            values: vec![0.0; rows],
+        };
+        in_sight(moved.window)
+    });
+    let mut windows = [("none", none), ("still", still), ("moving", moving)];
+    println!("\n{TURNS} turns of {FRAMES} frames each; milliseconds, median (95th percentile)");
+    for turn in 0..=TURNS {
+        for (name, window) in &mut windows {
+            let mut times: [Vec<f64>; 2] = Default::default();
+            for at in 0..FRAMES {
+                let values = window.app.snapshot.modulated.values.iter_mut();
+                for (control, value) in values.enumerate() {
+                    *value = ((at * 7 + control * 13) % 100) as f64 / 100.0;
+                }
+                let started = Instant::now();
+                window.picture(0.5);
+                let all = started.elapsed().as_secs_f64() * 1e3;
+                let build = window.built.as_secs_f64() * 1e3;
+                times[0].push(build);
+                times[1].push(all - build);
+            }
+            // The first turn warms the caches up.
+            if turn > 0 {
+                let [(b, b95), (r, r95)] = times.map(|mut times| {
+                    times.sort_by(f64::total_cmp);
+                    (times[FRAMES / 2], times[FRAMES * 95 / 100])
+                });
+                println!(
+                    "turn {turn}, {name:>6}: build {b:6.2} ({b95:6.2})   render {r:6.2} ({r95:6.2})"
+                );
+            }
+        }
+    }
+}
+
+/// A Surface of `count` sliders on the first track and an LFO that moves them all, in view.
+fn on_a_moved_surface(app: &mut App, count: usize) -> qtable_engine::model::DeviceId {
+    use crate::sidebar::modulation::tests::{run, surface};
+    use qtable_engine::edit::{ModulationEdit, ProjectEdit};
+    use qtable_engine::model::NewDevice;
+    let track = app.project().tracks[0].id;
+    let names: Vec<_> = (0..count).map(|at| format!("Slider {at}")).collect();
+    let names: Vec<_> = names.iter().map(String::as_str).collect();
+    surface(app, track, "Many", &names);
+    let targets = crate::device_chain::lfo_face::tests::controls_of(app);
+    let (kind, at) = (NewDevice::Lfo, None);
+    run(app, ProjectEdit::AddDevice { track, kind, at });
+    let device = app.project().tracks[0].devices.last().unwrap().id;
+    let edit = ModulationEdit::AddRows(targets);
+    run(app, ProjectEdit::EditModulation { device, edit });
+    boxes::send(
+        app,
+        Message::Grid(crate::grid::Action::SelectTrack(track, false)),
+    );
+    device
+}
+
+/// What the map layer's look at the whole window costs a redraw: a full grid with a Surface of 256 sliders under it,
+/// each of them moved by an LFO that the Mod tab is about. `frames_with_a_row_selected` runs it.
+#[test]
+#[ignore = "a measurement, not a check: see the module's comment for how to run it"]
+fn frames_with_a_row_selected() {
+    use iced::keyboard::{Event::ModifiersChanged, Modifiers};
+    const SLIDERS: usize = 256;
+    let states = [
+        "no row",
+        "a row",
+        "no row, Command held",
+        "no LFO, Command held",
+    ];
+    let mut windows = states.map(|state| {
+        let mut window = full_grid();
+        let lfo = on_a_moved_surface(&mut window.app, SLIDERS);
+        let size = Size::new(2400.0, 1400.0);
+        window.resize(size);
+        boxes::send(&mut window.app, Message::WindowResized(size));
+        let row = (state == "a row").then_some(1);
+        crate::sidebar::modulation::open(&mut window.app, lfo, row);
+        if state.starts_with("no LFO") {
+            let let_go = crate::sidebar::modulation::Action::LetGo;
+            let let_go = crate::sidebar::Action::Modulation(let_go);
+            boxes::send(&mut window.app, Message::Sidebar(let_go));
+        }
+        boxes::send(&mut window.app, Message::Tick);
+        if state.ends_with("held") {
+            window.event(iced::Event::Keyboard(ModifiersChanged(Modifiers::COMMAND)));
+        }
+        window.app.snapshot.playing = true;
+        (state, window)
+    });
+    println!(
+        "\n{TURNS} turns of {FRAMES} frames each; milliseconds to build, median (95th percentile)"
+    );
+    for turn in 0..=TURNS {
+        for (state, window) in &mut windows {
+            let mut build: Vec<f64> = (0..FRAMES).map(|at| frame(window, at, 1.0).0).collect();
+            build.sort_by(f64::total_cmp);
+            // The first turn warms the caches up.
+            if turn > 0 {
+                let (middle, most) = (build[FRAMES / 2], build[FRAMES * 95 / 100]);
+                println!("turn {turn}, {state:>20}: {middle:6.2} ({most:6.2})");
+            }
+        }
+    }
+}

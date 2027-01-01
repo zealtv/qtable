@@ -3,6 +3,7 @@
 use super::layout::{self, Draw, Part};
 use super::{Action, display, editor, msg, reference};
 use crate::app::App;
+use crate::control::corner;
 use crate::control::points_display::Handle;
 use crate::control::rule::{Axis, Level, rule_sized};
 use crate::control::toggle_key::NamedKey;
@@ -13,6 +14,7 @@ use crate::device_chain::typed_value;
 use crate::drafts::{Control, ControlId, DraftKey, ParticlesField};
 use crate::info::{EntryRef, Id, Subject};
 use crate::messages::Message;
+use crate::modulation_marks;
 use crate::parameter_gesture;
 use crate::style::detail;
 use iced::alignment::{Horizontal, Vertical};
@@ -218,16 +220,20 @@ impl<'a> Shown<'a> {
         let inactive = !self.device.active;
         let subject = self.subject(parameter);
         let controls = app.controls().about(&subject);
-        let drives = Some(ControlRef::Argument(reference(self.track, id, parameter)));
+        let target = reference(self.track, id, parameter);
+        let moved = modulation_marks::moves(app, Some(&target), &spec, value);
+        let drives = Some(ControlRef::Argument(target));
         let publish =
             move |value: f64, release: bool| msg(Action::Value(id, parameter, value, release));
         let nudge = control::Nudge::from_spec(&spec);
         let typed = app.drafts.values.get(&key);
         let text = |typed: Option<&String>| typed.cloned().unwrap_or_else(|| spec.format(value));
+        let draw = layout::draw(parameter);
         let number = |role: SizeRole| {
             let mut number = Number::new("");
             number.around = layout::around(parameter);
             number.dim = parameter == P::Count && self.value(P::Clear) != 0.0;
+            number.moved = moved.filter(|_| draw == Draw::Number);
             let number = Control::new(control_id, Id::ParticlesNumber, number)
                 .drives_when(drives.clone())
                 .nudge(nudge)
@@ -245,7 +251,6 @@ impl<'a> Shown<'a> {
         let drag = move |fraction: f64| publish(min + fraction * span, false);
         let release = move |fraction: f64| publish(min + fraction * span, true);
         let start = (default - min) / span;
-        let draw = layout::draw(parameter);
         let form = match draw {
             Draw::SmallDial => dial::Form::Beside,
             _ => dial::Form::Under,
@@ -268,6 +273,7 @@ impl<'a> Shown<'a> {
                     } else {
                         name.to_owned()
                     },
+                    moved,
                 };
                 let slider =
                     Control::new(control_id, Id::ParticlesValue, slider).inactive(inactive);
@@ -289,6 +295,7 @@ impl<'a> Shown<'a> {
                     value: shown,
                     form,
                     dashed: layout::only_starts(parameter),
+                    moved,
                 };
                 let knob = Control::new(control_id, Id::ParticlesValue, knob).inactive(inactive);
                 if typed.is_some() {
@@ -353,7 +360,16 @@ impl<'a> Shown<'a> {
             .width(size.width)
             .height(size.height)
             .into();
-        parameter_gesture::menu(app, widget, &subject)
+        let mut place = corner::Place {
+            typing: typed.is_some() && draw == Draw::Number,
+            ..Default::default()
+        };
+        if matches!(draw, Draw::Dial | Draw::SmallDial) {
+            place.sine = dial::sine_x(size, form);
+        } else if draw == Draw::Slider {
+            place.sine = Some(control::slider::after(name));
+        }
+        parameter_gesture::menu_at(app, place, widget, &subject)
     }
 }
 

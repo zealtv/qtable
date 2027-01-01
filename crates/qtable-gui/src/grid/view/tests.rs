@@ -118,7 +118,7 @@ fn output_header_slots_and_footer_controls_align_after_mirrored_scroll() {
         assert!(
             gutter
                 .iter()
-                .any(|m| matches!(m, Message::Grid(Action::RegionMenu(Region::Outputs)))),
+                .any(|m| matches!(m, Message::Grid(Action::GroundMenu))),
             "right gutter must contain no output header: {gutter:?}"
         );
 

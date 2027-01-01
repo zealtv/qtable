@@ -1,6 +1,6 @@
 //! The menu on a receiver's row: Import, Import Relative and Import Relative with Variable,
-//! each onto the selected track. A drag, a double-click and Return import absolutely, as Import
-//! does (decided 2026-12-21).
+//! each onto the selected track. A drag, a double-click on a method and Return below a server's row
+//! import absolutely, as Import does (decided 2026-12-21). A server's own row has Add as Output too, which imports nothing.
 //!
 //! What each item would do is worked out once, when the menu opens, and kept while it is open: a
 //! variable reads every sibling of the node. An item that can't apply reads disabled, and
@@ -46,6 +46,8 @@ impl ImportKind {
 pub(crate) struct Offers {
     pub(super) node: NodeRef,
     items: [Offer; 3],
+    /// Add as Output, on a server's own row.
+    output: Option<Offer>,
 }
 
 /// One item: what it would import, in the Info View's lines; or why it can't.
@@ -58,6 +60,8 @@ pub(super) fn open(app: &mut App, node: NodeRef) {
     crate::browser::choose(app, crate::browser::Item::Node(node.clone()));
     app.receivers.offers = Some(Offers {
         items: ImportKind::ALL.map(|kind| offer(app, &node, kind)),
+        output: is_server(app, &crate::browser::Item::Node(node.clone()))
+            .then(|| offer_output(app, node.server)),
         node: node.clone(),
     });
     app.open_overlay(crate::overlay::Overlay::Context(OpenMenu {
@@ -83,6 +87,16 @@ pub(crate) fn entries(app: &App, node: &NodeRef) -> Vec<Entry> {
             )
             .about(crate::info::Subject::ReceiverImport(node.clone(), kind))
         })
+        .chain(offers.output.as_ref().map(|offer| {
+            command(
+                "Add as Output",
+                "",
+                Message::Receivers(Action::AddServerOutput(node.server)),
+                Id::ReceiverAddOutput,
+                offer.is_ok(),
+            )
+            .about(crate::info::Subject::ReceiverOutput(node.clone()))
+        }))
         .collect()
 }
 
@@ -91,7 +105,18 @@ pub(super) fn info_lines(state: &State, node: &NodeRef, kind: ImportKind) -> Vec
     let Some(offers) = state.offers_for(node) else {
         return Vec::new();
     };
-    match &offers.items[kind as usize] {
+    lines_of(&offers.items[kind as usize])
+}
+
+/// The same for Add as Output.
+pub(super) fn output_lines(state: &State, node: &NodeRef) -> Vec<(String, bool)> {
+    let offers = state.offers_for(node);
+    let output = offers.and_then(|offers| offers.output.as_ref());
+    output.map(lines_of).unwrap_or_default()
+}
+
+fn lines_of(offer: &Offer) -> Vec<(String, bool)> {
+    match offer {
         Ok(lines) => lines.clone(),
         Err(why) => vec![(why.clone(), false)],
     }
@@ -102,6 +127,18 @@ impl State {
     pub(crate) fn offers_for(&self, node: &NodeRef) -> Option<&Offers> {
         self.offers.as_ref().filter(|offers| offers.node == *node)
     }
+}
+
+/// Where the server's Output sends, or why it can have none.
+fn offer_output(app: &App, id: ServerId) -> Offer {
+    let line = match proposed(app, id) {
+        None => "Not fetched: it is asked for its address first".to_owned(),
+        Some(proposed) => {
+            let to = &proposed?.destination;
+            format!("{}:{}", to.host, to.port)
+        }
+    };
+    Ok(vec![(line, false)])
 }
 
 fn offer(app: &App, node: &NodeRef, kind: ImportKind) -> Offer {

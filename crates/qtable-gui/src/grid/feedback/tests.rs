@@ -143,6 +143,7 @@ fn master_feedback_only_hits_scene_triangles_and_stop_all() {
             scene_follow: None,
             follow_enabled: true,
             blink_on: false,
+            moved: Default::default(),
             revision: 0,
             focused: None,
         };

@@ -447,11 +447,22 @@ fn a_remembered_stored_value_is_read_again_for_another_project() {
     }
 }
 
+/// Held by a test that records renders and by one that counts what a render allocates: `renders::record`
+/// is for the whole process, and while it is on every render of any test adds to the one list.
+fn recording() -> std::sync::MutexGuard<'static, ()> {
+    static RECORDING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // A test that failed holding it left nothing behind that matters here.
+    RECORDING
+        .lock()
+        .unwrap_or_else(|failed| failed.into_inner())
+}
+
 /// A render allocates nothing once the buffers handed back from spent blocks have grown: the
 /// emitter refills spent messages, and the value read remembers each stored value it looked up.
 /// Read through a real value snapshot, with Level stored and with it enveloped.
 #[test]
 fn rendering_allocates_nothing_once_its_buffers_have_grown() {
+    let _nothing_recorded = recording();
     let t0 = Instant::now();
     let level = |values: &Values, at| {
         let mut read = [None];
@@ -1384,6 +1395,7 @@ fn shutdown_takes_blocks_while_a_full_queue_holds_the_removals_back() {
 #[test]
 fn diagnostics_report_each_stream_tick_and_each_render() {
     let receiver = TestReceiver::bind().unwrap();
+    let _alone = recording();
     renders::record(true);
     let handle = worker::spawn_hosting(
         udp_project(&receiver, &[5], &[0.0]),

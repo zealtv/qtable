@@ -14,6 +14,7 @@ use crate::control_focus::View;
 use crate::drafts::{Control, ControlId, DraftKey, SurfaceField};
 use crate::info::{Id, Subject};
 use crate::messages::Message;
+use crate::modulation_marks;
 use crate::parameter_gesture::{self, AutomationState};
 use crate::style::detail;
 use iced::alignment::Horizontal;
@@ -310,6 +311,9 @@ pub(super) fn view<'a>(
         press: joint.press,
         release: joint.release,
         clip: ring,
+        moved: std::array::from_fn(|at| {
+            modulation_marks::moves(app, references[at].as_ref(), &spec[at], value[at])
+        }),
     };
     let device_id = device.id;
     let named = move |at: usize| {
@@ -346,6 +350,7 @@ pub(super) fn view<'a>(
         area,
         live,
         drives,
+        places,
         path,
         std::array::from_fn(|at| (!open[at]).then_some(places[at])),
         set(false),
@@ -370,16 +375,14 @@ pub(super) fn view<'a>(
         .height(area.height)
         .padding([INSET, ASIDE])
         .align_y(iced::alignment::Vertical::Bottom);
-    let states: Vec<_> = (references.iter().flatten())
-        .map(|axis| parameter_gesture::automation_state(app, axis))
-        .collect();
+    let references: Vec<_> = references.into_iter().flatten().collect();
     // The first click of two is the pad's and the second its number box's, so neither would count both.
     let resets = keys
         .each_ref()
         .map(|key| super::view::msg(Action::Reset(key.clone())));
     let parts = places.into_iter().zip(resets).filter(|_| live).collect();
     let widget = on_double_click_in(stack![pad, figures], parts);
-    parameter_gesture::menu_over(app, Horizontal::Left, widget, &states, &subjects[0])
+    parameter_gesture::menu_over(app, Default::default(), widget, &references, &subjects[0])
 }
 
 /// The path the playing clip takes over the pad of these two axes, and whether something has taken either

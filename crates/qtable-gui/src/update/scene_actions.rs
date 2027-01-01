@@ -11,73 +11,62 @@ use qtable_engine::{
     model::{SceneId, TrackId},
 };
 
-/// What Insert Scene selects afterwards: the thing that anchored it, one row down.
+/// What Insert Scene selects afterwards: the thing that anchored it, one row down, or the new scene.
 enum Landing {
     Scene,
     Slot(TrackId),
     Cell(ColumnOwner),
-    /// Nothing was selected, so the new scene goes last.
-    Append,
 }
 
-/// Insert Scene (⌘I and a scene's right-click menu), as Live 12.1 does (observed 2026-12-11):
-/// the new scene goes one row below the selected clip slot's scene, or below the lowest selected
-/// scene, and takes the place of the selection. With only a track header selected Live does
-/// nothing. Live always has a selection; with none at all, qtable appends.
+/// Insert Scene (⌘I and the right-click menus), as Live 12.1 does (observed 2026-12-11): the new scene goes one
+/// row below the selected clip slot's scene, or below the lowest selected scene, and takes the place of the
+/// selection. With only a track's title selected Live did nothing. qtable appends, as it does with nothing
+/// selected: a key that adds a scene from some selections and is silent on others looks broken (asked for
+/// 2027-01-01). The grid takes the keys with the new selection.
 pub(super) fn insert(app: &mut App) {
     let selection = &app.selection;
     let scenes = &app.project().scenes;
     let row_of = |id: SceneId| scenes.iter().position(|s| s.id == id);
-    let (row, landing) = if let Some(clip) = selection.clip {
+    let anchor = if let Some(clip) = selection.clip {
         let slot = selection
             .selected_clips(app.project())
             .iter()
             .map(|c| c.slot)
             .max()
             .unwrap_or(clip.slot);
-        (Some(slot), Landing::Slot(clip.track))
+        Some((slot, Landing::Slot(clip.track)))
     } else if selection.scene.is_some() {
-        let lowest = selection
-            .scenes
-            .members
-            .iter()
-            .filter_map(|&s| row_of(s))
-            .max();
-        (lowest, Landing::Scene)
-    } else if let Some(cell) = selection.cell.filter(|cell| cell.active) {
-        (Some(cell.row), Landing::Cell(cell.owner))
-    } else if selection.owner.is_none() && selection.tracks.is_empty() {
-        (None, Landing::Append)
+        let members = selection.scenes.members.iter();
+        let lowest = members.filter_map(|&s| row_of(s)).max();
+        lowest.map(|row| (row, Landing::Scene))
     } else {
-        return;
+        let cell = selection.cell.filter(|cell| cell.active);
+        cell.map(|cell| (cell.row, Landing::Cell(cell.owner)))
     };
-    let accepted = match row.filter(|&row| row < scenes.len()) {
-        Some(row) => {
+    let anchor = anchor.filter(|&(row, _)| row < scenes.len());
+    let (new_row, edit, landing) = match anchor {
+        Some((row, landing)) => {
             let name = below_name(&scenes[row].name, scenes.len());
             let below = scenes[row].id;
-            run_edit(
-                app,
-                Command::Edit(ProjectEdit::AddSceneBelow { below, name }),
-            )
+            (row + 1, ProjectEdit::AddSceneBelow { below, name }, landing)
         }
-        None if matches!(landing, Landing::Append) => run_edit(
-            app,
-            Command::Edit(ProjectEdit::AddScene {
-                at: scenes.len(),
-                name: auto_name(scenes.len()),
-            }),
-        ),
-        None => return,
+        None => {
+            let at = scenes.len();
+            let name = auto_name(at);
+            (at, ProjectEdit::AddScene { at, name }, Landing::Scene)
+        }
     };
-    if !accepted {
+    // A refused edit says why in the status bar.
+    if !run_edit(app, Command::Edit(edit)) {
         return;
     }
-    let new_row = row.map_or(app.project().scenes.len() - 1, |row| row + 1);
+    app.focus = crate::focus::Focus::Grid;
+    app.control_focus.clear();
     let new_scene = app.project().scenes[new_row].id;
     super::grid_actions::update(
         app,
         match landing {
-            Landing::Scene | Landing::Append => grid::Action::SelectScene(new_scene),
+            Landing::Scene => grid::Action::SelectScene(new_scene),
             Landing::Slot(track) => grid::Action::Select(track, new_row),
             Landing::Cell(owner) => grid::Action::SelectColumn(owner, Some(new_row)),
         },

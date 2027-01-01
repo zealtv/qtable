@@ -1,0 +1,257 @@
+#![enable(implicit_some)]
+(
+    version: 33,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [
+            (
+                id: (1001),
+                kind: Output,
+                name: "rx",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (4),
+                        name: "Delivery",
+                        kind: Delivery(()),
+                    ),
+                ],
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (10),
+                kind: Group,
+                name: "group",
+                route: Outputs([]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (3),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor(()),
+                    ),
+                    (
+                        id: (5),
+                        name: "Monitor",
+                        active: false,
+                        expanded: true,
+                        kind: Monitor((
+                            filter: "/x",
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (1),
+                name: "one",
+                route: Outputs([
+                    (1001),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Remap",
+                        expanded: true,
+                        kind: Remap((
+                            messages: "/pad/xy",
+                            outside: Extend,
+                            rows: [
+                                (
+                                    argument: 1,
+                                    name: "X",
+                                    output: (0.0, 1920.0),
+                                    as_type: Int,
+                                ),
+                                (
+                                    argument: 2,
+                                    name: "Y",
+                                    input: (-1.0, 1.0),
+                                    output: (1080.0, 240.0),
+                                    reach: (1080.0, 0.0),
+                                    curve: 0.25,
+                                    as_type: Float,
+                                    address: "/y",
+                                ),
+                                (
+                                    argument: 4,
+                                ),
+                                (
+                                    argument: 5,
+                                    input: (0.0, 1000.0),
+                                    output: (0.0, 1000.0),
+                                    open: true,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (2),
+                        name: "Delivery",
+                        expanded: true,
+                        kind: Delivery((
+                            messages: "/p/*/pos",
+                            hits: Filter,
+                            changes_only: false,
+                            key_arguments: 1,
+                            pass_again_on: false,
+                            pass_again: 2.5,
+                            resend: true,
+                            sent: 4,
+                            gap_ms: 10.0,
+                        )),
+                    ),
+                ],
+                group: (10),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "two",
+                route: Outputs([
+                    (1001),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                group: (10),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "scene 1",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            devices: [
+                (
+                    id: (6),
+                    name: "Monitor",
+                    expanded: true,
+                    kind: Monitor((
+                        filter: "/main",
+                    )),
+                ),
+            ],
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        mappings: [
+            (
+                id: (1),
+                source: Midi((
+                    channel: 1,
+                    message: Note(60),
+                )),
+                control: SendAll(
+                    track: (1),
+                    device: (2),
+                ),
+                min: 0.0,
+                max: 1.0,
+                mode: Absolute,
+                takeover: r#None,
+            ),
+        ],
+    ),
+)

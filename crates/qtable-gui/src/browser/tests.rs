@@ -164,7 +164,7 @@ fn drops_load_only_on_tracks_with_clips() {
             send(&mut app, Message::CursorMoved(Point::new(120.0, 120.0)));
             assert!(app.device_drag.as_ref().unwrap().over.is_none());
             assert!(app.device_drag.as_ref().unwrap().refused.is_some());
-            assert!(refusal(&app, &NewDevice::Surface.into(), target).is_some());
+            assert!(landing::landing(&app, &NewDevice::Surface.into(), target).is_err());
             send(&mut app, Message::Browser(Action::Release));
             assert_eq!(app.project_revision(), revision);
             assert!(app.project().track(id).unwrap().devices.is_empty());
@@ -221,54 +221,6 @@ fn a_refused_drop_says_why_in_the_status_bar() {
         app.status.message(),
         Some("Control Surface needs a track with clips")
     );
-    assert_eq!(app.status.severity(), crate::status::Severity::Error);
-}
-
-#[test]
-fn the_blank_area_right_of_the_last_track_says_there_is_no_track() {
-    let mut app = app();
-    let cols = crate::grid::layout::columns(app.project(), qtable_engine::model::Region::Tracks);
-    let track = app.project().tracks[0].id;
-    let content: Element<'_, Message> = Space::new().width(400).height(300).into();
-    let geometry = app.browser.geometry.clone();
-    let element = columns(
-        content,
-        "tracks",
-        Some(geometry.clone()),
-        &cols,
-        &[20.0],
-        None,
-        app.theme,
-    );
-    let viewport = Rectangle::new(Point::ORIGIN, Size::new(600.0, 400.0));
-    draw(
-        element,
-        &geometry,
-        Size::new(400.0, 300.0),
-        Point::ORIGIN,
-        viewport,
-    );
-    assert_eq!(
-        hit(&geometry, Point::new(30.0, 60.0)),
-        Some(DropTarget::Column(track))
-    );
-    let blank = Point::new(390.0, 60.0);
-    assert_eq!(hit(&geometry, blank), Some(DropTarget::Empty));
-
-    let revision = app.project_revision();
-    app.browser.geometry = geometry;
-    app.cursor = Point::ORIGIN;
-    press(&mut app);
-    send(&mut app, Message::CursorMoved(blank));
-    let held = app.device_drag.as_ref().unwrap();
-    assert_eq!(held.over, None);
-    assert_eq!(
-        held.refused.as_deref(),
-        Some("No track here: drop on a track")
-    );
-    send(&mut app, Message::Browser(Action::Release));
-    assert_eq!(app.project_revision(), revision, "nothing placed");
-    assert_eq!(app.status.message(), Some("No track here: drop on a track"));
     assert_eq!(app.status.severity(), crate::status::Severity::Error);
 }
 
@@ -684,9 +636,9 @@ fn no_track_double_click_and_project_replacement_cannot_load_a_stale_drag() {
 }
 
 #[test]
-fn list_groups_kinds_by_role_sources_then_processors_one_divider_each() {
-    // The Surface, Triggers and Particles send (Sources); Remap, Delivery and the Monitor are Processors: two
-    // roles, Sources first, each keeping `NewDevice::ALL`'s order, so the Surface leads. Each
+fn list_groups_kinds_by_role_one_divider_each() {
+    // The Surface, Triggers and Particles send (Sources); Remap, Delivery and the Monitor are Processors, and
+    // the LFO is a Modulator: three roles, Sources first, each keeping `NewDevice::ALL`'s order, so the Surface leads. Each
     // arrival took one line in `NewDevice::ALL` and no edit in the view.
     let real = groups(NewDevice::ALL.iter().map(|&item| (role(item), item)));
     assert_eq!(
@@ -704,11 +656,12 @@ fn list_groups_kinds_by_role_sources_then_processors_one_divider_each() {
                 DeviceRole::Processor,
                 vec![NewDevice::Remap, NewDevice::Delivery, NewDevice::Monitor]
             ),
+            (DeviceRole::Modulator, vec![NewDevice::Lfo]),
         ]
     );
     assert_eq!(
         real.iter().map(|(role, _)| role.name()).collect::<Vec<_>>(),
-        ["Sources", "Processors"]
+        ["Sources", "Processors", "Modulators"]
     );
     assert_eq!(
         listed(),
@@ -718,7 +671,8 @@ fn list_groups_kinds_by_role_sources_then_processors_one_divider_each() {
             NewDevice::Particles,
             NewDevice::Remap,
             NewDevice::Delivery,
-            NewDevice::Monitor
+            NewDevice::Monitor,
+            NewDevice::Lfo
         ]
     );
     // Kinds in two roles, given out of order, give two groups in `DeviceRole::ALL`'s order, each
@@ -772,12 +726,15 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
     let delivery = Some(Item::Device(NewDevice::Delivery));
     assert_eq!(app.browser.selected, delivery);
     send(&mut app, key(Named::ArrowDown));
-    let last = Some(Item::Device(NewDevice::Monitor));
+    let monitor = Some(Item::Device(NewDevice::Monitor));
+    assert_eq!(app.browser.selected, monitor);
+    send(&mut app, key(Named::ArrowDown));
+    let last = Some(Item::Device(NewDevice::Lfo));
     assert_eq!(app.browser.selected, last);
     send(&mut app, key(Named::ArrowDown));
     assert_eq!(app.browser.selected, last, "stops at the bottom");
     send(&mut app, key(Named::ArrowUp));
-    assert_eq!(app.browser.selected, delivery);
+    assert_eq!(app.browser.selected, monitor);
 }
 
 /// Every text widget in `element`, laid out by the test renderer, as the widget reports it to
@@ -1099,4 +1056,49 @@ fn a_drop_on_a_scrolled_grid_lands_on_the_column_shown() {
     assert_eq!(over(&app, title), track(&app, 3), "its title");
     let on_main = Point::new(main.0.center_x(), top.y);
     assert_eq!(over(&app, on_main), Some(main.1), "Main, scrolled down");
+}
+
+fn chain(app: &App, track: TrackId) -> Vec<NewDevice> {
+    let kinds = |device: &qtable_engine::model::Device| {
+        // A second LFO has a number after its name.
+        let held = |kind: &&NewDevice| kind.name() == device.kind.default_name();
+        *NewDevice::ALL.iter().find(held).unwrap()
+    };
+    let track = app.project().track(track).unwrap();
+    track.devices.iter().map(kinds).collect()
+}
+
+#[test]
+fn a_modulator_lands_after_the_selected_device_and_else_at_the_end() {
+    let mut app = app();
+    let track = app.project().tracks[0].id;
+    send(
+        &mut app,
+        Message::Grid(crate::grid::Action::SelectTrack(track, false)),
+    );
+    for kind in [NewDevice::Surface, NewDevice::Monitor] {
+        let _ = load_chosen(&mut app, &Item::Device(kind));
+    }
+    let first = app.project().track(track).unwrap().devices[0].id;
+    app.selection.devices = vec![first];
+    let _ = load_chosen(&mut app, &Item::Device(NewDevice::Lfo));
+    use NewDevice::{Delivery, Lfo, Monitor, Surface};
+    assert_eq!(chain(&app, track), [Surface, Lfo, Monitor]);
+    // Any other kind goes to the end, whatever is selected.
+    app.selection.devices = vec![first];
+    let _ = load_chosen(&mut app, &Item::Device(Delivery));
+    assert_eq!(chain(&app, track), [Surface, Lfo, Monitor, Delivery]);
+    app.selection.devices.clear();
+    let _ = load_chosen(&mut app, &Item::Device(Lfo));
+    assert_eq!(chain(&app, track), [Surface, Lfo, Monitor, Delivery, Lfo]);
+}
+
+#[test]
+fn a_track_made_for_a_modulator_is_named_as_any_new_track() {
+    let mut app = app();
+    let next = crate::edit_actions::next_track_name(&app);
+    let _ = load(&mut app, &Item::Device(NewDevice::Lfo), DropTarget::Empty);
+    let made = app.project().clip_tracks().last().unwrap();
+    assert_eq!(made.name, next);
+    assert_eq!(made.devices.len(), 1);
 }

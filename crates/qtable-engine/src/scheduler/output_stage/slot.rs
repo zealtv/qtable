@@ -126,6 +126,8 @@ pub(crate) struct Slot {
     merged: u64,
     last_sent: Option<SendValues>,
     last_sent_at: Option<Instant>,
+    /// The latest instant this slot was asked for its value, sent or not (`prepare`).
+    asked_at: Option<Instant>,
     /// Frames this slot's candidate has waited since it last sent (Budget priority).
     pub accumulator: u64,
     /// The instant whose automation value is the newest entry, until anything else is pushed.
@@ -188,6 +190,7 @@ impl Slot {
             merged: 0,
             last_sent: None,
             last_sent_at: None,
+            asked_at: None,
             accumulator: 0,
             sampled_at: None,
             reached: now,
@@ -329,6 +332,11 @@ impl Slot {
         self.sampled_at == Some(at)
     }
 
+    /// The instant the newest entry was sampled for, if it is automation's.
+    pub fn sampled_at(&self) -> Option<Instant> {
+        self.sampled_at
+    }
+
     /// The automation changed: the next sample counts, whatever its instant, and the next
     /// send resolves its address again.
     pub fn forget_sample(&mut self) {
@@ -439,6 +447,11 @@ impl Slot {
         self.routing.as_ref().is_none_or(|routing| {
             routing.last_sent_steps.is_some() && routing.last_sent_steps == routing.routed.steps
         })
+    }
+
+    /// Whether a frame or a send off the grid asked this slot for its value at `at` or later.
+    pub fn asked_since(&self, at: Instant) -> bool {
+        self.asked_at.is_some_and(|asked| asked >= at)
     }
 
     pub fn sent_since(&self, at: Instant) -> bool {
@@ -554,6 +567,7 @@ impl Slot {
         values: &Values,
     ) -> Outcome {
         let mut outcome = Outcome::default();
+        self.asked_at = self.asked_at.max(Some(at));
         if !self.compact(at) {
             return outcome;
         }

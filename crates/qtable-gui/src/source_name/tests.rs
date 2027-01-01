@@ -5,6 +5,11 @@ use qtable_engine::model::{
     ParameterDef, ParameterRef, Route, SendMode, Track,
 };
 
+thread_local! {
+    /// How many times a parameter has been looked for among those of its device.
+    pub(super) static LOOKED_UP: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 const PAD: TrackId = TrackId(2);
 const OUT: TrackId = TrackId(1001);
 
@@ -261,4 +266,76 @@ fn a_renamed_parameter_reads_by_its_new_name_with_no_other_change() {
     let source = parameter("cutoff");
     project.definition_of_mut(DeviceId(7)).unwrap().parameters[0].name = "brightness".into();
     assert_eq!(name_on(&project, PAD, source), "Dial brightness");
+}
+
+/// The set tells what moves a parameter. The source is the control's either way, and a click still goes to it.
+#[test]
+fn a_parameter_that_an_lfo_moves_names_the_lfo() {
+    use qtable_engine::edit::{ModulationEdit, ProjectEdit};
+    use qtable_engine::engine::{Command, Engine};
+    use qtable_engine::model::{FieldRef, NewDevice, ParameterKey};
+    let (mut project, _) = project();
+    project
+        .tracks
+        .iter_mut()
+        .for_each(|track| track.slots.clear());
+    let mut engine = Engine::new(project).unwrap();
+    let run = |engine: &mut Engine, edit| engine.execute(Command::Edit(edit)).unwrap();
+    let lfo = |engine: &mut Engine| {
+        let (track, kind, at) = (TrackId(1), NewDevice::Lfo, None);
+        run(engine, ProjectEdit::AddDevice { track, kind, at });
+        let device = engine.project().track(track).unwrap().devices.last();
+        let device = device.unwrap().id;
+        let name = "LFO".to_owned();
+        run(engine, ProjectEdit::RenameDevice { device, name });
+        let target = FieldRef {
+            parameter: ParameterRef {
+                track: PAD,
+                device: DeviceRef::Chain(DeviceId(7)),
+                key: ParameterKey("cutoff".into()),
+            },
+            field: FieldKey("f".into()),
+        };
+        let edit = ModulationEdit::AddRow(target);
+        run(engine, ProjectEdit::EditModulation { device, edit });
+        device
+    };
+    let name = |engine: &Engine, strip, key| name_on(engine.project(), strip, parameter(key));
+    let first = lfo(&mut engine);
+    let device = engine.project().track(PAD).unwrap().devices[0].name.clone();
+    let moved = format!("LFO \u{2192} {device} \u{b7} cutoff");
+    assert_eq!(name(&engine, PAD, "cutoff"), moved);
+    assert_eq!(name(&engine, PAD, "mute"), "Toggle mute");
+    // Naming either goes through the device's parameters once.
+    for key in ["cutoff", "mute"] {
+        LOOKED_UP.set(0);
+        name(&engine, PAD, key);
+        assert_eq!(LOOKED_UP.get(), 1, "{key}");
+    }
+    // An Output, Main or Group says the control's track.
+    let far = format!("LFO \u{2192} 2 Pad \u{b7} {device} \u{b7} cutoff");
+    assert_eq!(name(&engine, OUT, "cutoff"), far);
+    assert!(Namer::for_strip(engine.project(), PAD).exists(parameter("cutoff")));
+    let second = lfo(&mut engine);
+    // Two of one name are told apart here as in every other list.
+    let both = format!("LFO (cutoff) + 1 more \u{2192} {device} \u{b7} cutoff");
+    assert_eq!(name(&engine, PAD, "cutoff"), both);
+    // A row that is off doesn't name it, and neither does an LFO that is.
+    let row = &engine.project().device(first).unwrap().1.kind.modulation()[0];
+    let edit = ModulationEdit::SetRow {
+        row: row.id,
+        polarity: row.polarity,
+        curve: row.curve,
+        on: false,
+    };
+    let device = first;
+    run(&mut engine, ProjectEdit::EditModulation { device, edit });
+    let other = moved.replace("LFO", "LFO 2 (cutoff)");
+    assert_eq!(name(&engine, PAD, "cutoff"), other);
+    let (devices, active) = (vec![second], false);
+    run(
+        &mut engine,
+        ProjectEdit::SetDevicesActive { devices, active },
+    );
+    assert_eq!(name(&engine, PAD, "cutoff"), "Dial cutoff");
 }

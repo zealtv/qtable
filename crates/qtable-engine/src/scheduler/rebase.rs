@@ -1,4 +1,5 @@
 //! Keep playing voices coherent when the project is edited under them.
+use super::changed::Changed;
 use super::*;
 use crate::model::{ArgumentRef, AutomationEnvelope, Clip, EventRef, HitRef, Lane, Track};
 
@@ -192,6 +193,7 @@ impl Planner {
         self.resume_clips.retain(|&(track, clip)| {
             find_clip(&project, track, clip).is_none_or(|(_, clip)| clip.active)
         });
+        let changed = Changed::between(&self.project, &project);
         let old = std::mem::take(&mut self.voices);
         let mut withdrawn = Vec::new();
         for mut voice in old {
@@ -282,14 +284,20 @@ impl Planner {
             voice.envelope_origins = origins;
             voice.envelope_continuations = continuations;
             voice.slot = slot;
-            let jump_region = voice.continuation.map_or(Region::of(clip), |c| c.previous);
-            let jumps = Arc::new(jumps::Jumps::new(
-                &project,
-                voice.track,
-                slot,
-                jump_region,
-                &voice.envelope_continuations,
-            ));
+            // Its jumps are worked out from its strip and from continuations that only a change of its
+            // clip begins, moves or ends, so they stand while the strip does.
+            let jumps = if changed.strip(voice.track) {
+                let jump_region = voice.continuation.map_or(Region::of(clip), |c| c.previous);
+                Arc::new(jumps::Jumps::new(
+                    &project,
+                    voice.track,
+                    slot,
+                    jump_region,
+                    &voice.envelope_continuations,
+                ))
+            } else {
+                Arc::clone(&voice.jumps)
+            };
             let loop_off = previous.is_some_and(|old| {
                 let mut region = old.region();
                 region.looping = false;

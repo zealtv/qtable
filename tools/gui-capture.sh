@@ -96,10 +96,10 @@
 # QTABLE_CAPTURE_PRESETS=folded|open|unreadable|menu|drag|loaded|save-menu|saved|shipped-Song|shipped-Track|shipped-Clip opens the Browser on a library of presets made for the
 # capture (crates/qtable-gui/src/browser/presets/capture.rs). Every capture gets an empty library folder of its own,
 # removed at the end, so none lists or changes yours; set QTABLE_LIBRARY_PATH to show another.
-# Refused drops: QTABLE_CAPTURE_DROP_OVER=last|title|blank|<x>,<y> holds the drag that QTABLE_CAPTURE_RECEIVERS=drag or
-# QTABLE_CAPTURE_BROWSER=grid-drag makes over the last track, the last track's title, the blank area right of the last track, or a window point
-# in points (500,15 is the transport bar, where nothing takes a drop) instead of over the second track, so its label says why it would
-# be refused; QTABLE_CAPTURE_DROP_RELEASE=1 lets go there a few ticks in, so the status bar shows the message instead.
+# Other places for a drop: QTABLE_CAPTURE_DROP_OVER=last|title|blank|<x>,<y> holds the drag that QTABLE_CAPTURE_RECEIVERS=drag or
+# QTABLE_CAPTURE_BROWSER=grid-drag makes over the last track, the last track's title, the empty space right of the last track, or a window point
+# in points (500,15 is the transport bar, where nothing takes a drop) instead of over the second track, so its label says what it would
+# do there or why it would be refused; QTABLE_CAPTURE_DROP_RELEASE=1 lets go there a few ticks in, so the status bar shows the message instead.
 # QTABLE_CAPTURE_RECEIVER_ADDRESS=<host:port> uses a real receiver instead; QTABLE_CAPTURE_RECEIVER_OPEN=<a>,<b> the containers to open and
 # QTABLE_CAPTURE_RECEIVER_NODE=<address> the node to choose, hold or drop (e.g. bopOS: 127.0.0.1:5552, /all,/all/trig, /all).
 # QTABLE_CAPTURE_RECEIVERS=forms clicks the chip of that node (one with OVERLOADS, e.g. bopOS's /all/trig/gain; the stub has none) and shows the

@@ -333,9 +333,14 @@ impl Worker {
                 Err(std::sync::TryLockError::WouldBlock) => None,
             };
             if let Some(mut state) = state {
-                state.automation =
+                (state.automation, state.modulated, state.waves) =
                     marks::span("automation.begin", "automation.end", HOUSEKEEPING, || {
-                        self.stages.automation_values(now)
+                        let stages = &self.stages;
+                        (
+                            stages.automation_values(now),
+                            stages.modulated_values(now),
+                            stages.wave_places(now),
+                        )
                     });
                 state.automation_at = Some(now);
                 if self.streams.any_live() || !state.generators.is_empty() {

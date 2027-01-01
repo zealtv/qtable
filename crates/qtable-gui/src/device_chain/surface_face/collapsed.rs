@@ -5,6 +5,7 @@ use super::super::placed::Placed;
 use super::grid::{self, Cell};
 use super::{Action, edit, groups, marks, run, surface};
 use crate::app::App;
+use crate::control::corner;
 use crate::control::device_layout;
 use crate::control::pad::{self, Pad, Shape};
 use crate::control::toggle_key::{self, ToggleKey, ToggleSwitch};
@@ -16,7 +17,9 @@ use crate::device_chain::typed_value;
 use crate::drafts::{Control, ControlId, DraftKey, SurfaceField};
 use crate::info::{EntryRef, Help, Id, Subject};
 use crate::messages::Message;
+use crate::modulation_marks;
 use crate::parameter_gesture;
+use crate::sidebar::modulation::pick::{TEXT, WHOLE_COLOUR};
 use crate::style::detail;
 use iced::widget::{column, container, mouse_area, row, scrollable, text};
 use iced::{Element, Length, Point, Rectangle, Size, Task};
@@ -1156,7 +1159,11 @@ impl<'a> Over<'a, '_> {
         let latch = toggle(app, device, controls, id, &key, field, self.size, room);
         let title = self.named(ground, strip(self.size.width));
         let cell = self.whole(latch, title.on_key(detail::DEVICE_CELL_STRIP));
-        parameter_gesture::menu_at(app, iced::alignment::Horizontal::Right, cell, &subject)
+        let place = corner::Place {
+            led: iced::alignment::Horizontal::Right,
+            ..Default::default()
+        };
+        parameter_gesture::menu_at(app, place, cell, &subject)
     }
 
     /// A parameter: its name on a line, and under it its control, or its controls in rows with a label
@@ -1516,6 +1523,9 @@ fn control<'a>(
     let inactive = !crate::device_chain::shown_on(app, device);
     let controls = app.controls().about(&subject);
     let drives = driven(app, &key, field);
+    let moved = reference(app, &key)
+        .filter(|_| key.parameter)
+        .and_then(|target| modulation_marks::moves(app, Some(&target), &field.spec(), value));
     let exact = app
         .device_chain
         .face
@@ -1565,13 +1575,22 @@ fn control<'a>(
             .invalid(invalid)
             .input_id(exact_id);
             let text = controls.text(text, draft_text, on_input, on_submit);
+            let what = if field.is_colour() {
+                WHOLE_COLOUR
+            } else {
+                TEXT
+            };
+            let text = crate::control::help::standing_for(text, what, Message::Info);
             if field.is_colour() {
                 over_colour(app, value, inactive, text)
             } else {
                 text
             }
         } else {
-            let number = Control::new(id, help, Number::new(""))
+            let mut face = Number::new("");
+            // Typed over a slider or a dial, that shows the marks.
+            face.moved = moved.filter(|_| field.control == Kind::NumberBox);
+            let number = Control::new(id, help, face)
                 .drives_when(drives.clone())
                 .nudge(
                     if field.range.is_some() || field.value_type == FieldType::Int {
@@ -1603,6 +1622,7 @@ fn control<'a>(
                 let behind = crate::control::Dial {
                     fraction,
                     value,
+                    moved,
                     ..Default::default()
                 };
                 let behind = Control::new(id, help, behind).inactive(inactive);
@@ -1611,6 +1631,7 @@ fn control<'a>(
             Kind::Slider => {
                 let behind = crate::control::Slider {
                     fraction,
+                    moved,
                     ..Default::default()
                 };
                 let behind = Control::new(id, help, behind).inactive(inactive);
@@ -1671,6 +1692,7 @@ fn control<'a>(
                         crate::control::Dial {
                             fraction: (value - min) / (max - min),
                             value: display(field, value),
+                            moved,
                             ..Default::default()
                         },
                     )
@@ -1707,6 +1729,7 @@ fn control<'a>(
                         crate::control::Slider {
                             fraction: (value - min) / (max - min),
                             label: display(field, value),
+                            moved,
                             ..Default::default()
                         },
                     )
@@ -1763,7 +1786,14 @@ fn control<'a>(
     ]
     .into();
     if key.parameter {
-        parameter_gesture::menu(app, control, &subject)
+        let mut place = corner::Place {
+            typing: exact.is_some() && field.control == Kind::NumberBox,
+            ..Default::default()
+        };
+        if field.control == Kind::Dial {
+            place.sine = control::dial::sine_x(area, Default::default());
+        }
+        parameter_gesture::menu_at(app, place, control, &subject)
     } else {
         control
     }

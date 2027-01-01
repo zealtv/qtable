@@ -1,5 +1,8 @@
 //! Names for the undo history: what the status bar says an undo or redo took back.
-use super::{DefinitionEdit, LaneEdit, ProjectEdit, RemapEdit, SurfaceEdit, TriggersEdit};
+use super::{
+    DefinitionEdit, LaneEdit, ModulationEdit, NewTrackLoad, ProjectEdit, RemapEdit, SurfaceEdit,
+    TriggersEdit,
+};
 
 /// The steps that bring in Surfaces with values of their own and send none of them: an import
 /// (decided 2026-12-08) and a preset's load (decided 2026-12-22). The edit, its undo and its redo
@@ -28,9 +31,13 @@ impl ProjectEdit {
             ProjectEdit::EditEnvelope { .. } => "Edit Envelope",
             ProjectEdit::AddDevice { .. } => "Add Device",
             ProjectEdit::PasteDevices { .. } => "Paste Devices",
-            ProjectEdit::LoadPreset { .. } | ProjectEdit::LoadPresetOnNewTrack { .. } => {
-                "Load Preset"
-            }
+            ProjectEdit::LoadPreset { .. } => "Load Preset",
+            // What the user loaded, which the track came with.
+            ProjectEdit::LoadOnNewTrack { load, .. } => match load {
+                NewTrackLoad::Device(_) => "Add Device",
+                NewTrackLoad::Preset(_) => "Load Preset",
+                NewTrackLoad::Import(_) => "Import Receiver",
+            },
             ProjectEdit::DuplicateDevices { .. } => "Duplicate Devices",
             ProjectEdit::MoveDevice { .. } => "Move Device",
             ProjectEdit::RemoveDevices { .. } => "Delete Devices",
@@ -53,6 +60,14 @@ impl ProjectEdit {
                 RemapEdit::SetRow { .. } => "Set Number",
                 RemapEdit::RemoveRow { .. } => "Delete Number",
             },
+            ProjectEdit::EditModulation { edit, .. } => match edit {
+                ModulationEdit::AddRow(_) => "Modulate Control",
+                ModulationEdit::AddRows(_) => "Modulate Controls",
+                ModulationEdit::SetRow { .. } => "Set Modulation",
+                ModulationEdit::RemoveRow(_) => "Remove Modulation",
+                ModulationEdit::SetSync(_) => "Set Sync",
+            },
+            ProjectEdit::AddModulator { .. } => "Add Device",
             ProjectEdit::EditSurface { edit, .. } => match edit {
                 SurfaceEdit::AddVariable { .. } => "Add Variable",
                 SurfaceEdit::RemoveVariable(_) => "Delete Variable",
@@ -91,6 +106,7 @@ impl ProjectEdit {
             ProjectEdit::SetOutputStage { .. } => "Set Output Stage",
             ProjectEdit::SetTrackRoutes { .. } => "Set Routes",
             ProjectEdit::ToggleOutputInRoute { .. } => "Toggle Output Route",
+            ProjectEdit::RouteTrackTo { .. } => "Route Track",
             ProjectEdit::AddTrack { .. } => "Add Track",
             ProjectEdit::RemoveTracks { .. } => "Delete Tracks",
             ProjectEdit::RenameTrack { .. } => "Rename Track",

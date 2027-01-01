@@ -1140,7 +1140,7 @@ impl<'a> Lines<'a> {
 
     pub(crate) fn table_line(&self, mut line: TableRow) -> Element<'a, Message> {
         let ink = if self.on {
-            theme::blend(self.ink(), self.app.theme.orange_vu_meter, line.level)
+            theme::blend(self.ink(), self.app.theme.activity_ink, line.level)
         } else {
             self.ink()
         };

@@ -206,11 +206,11 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 },
             ));
         }
-        grid::Action::RegionMenu(region) => {
+        grid::Action::GroundMenu => {
             app.open_overlay(crate::overlay::Overlay::Context(
                 crate::context_menu::OpenMenu {
                     at: app.cursor,
-                    target: crate::context_menu::MenuTarget::Region(region),
+                    target: crate::context_menu::MenuTarget::Ground,
                 },
             ));
         }
@@ -275,6 +275,19 @@ pub(crate) fn update(app: &mut App, action: grid::Action) {
                 .collect();
             app.header_gestures
                 .select_for_drag(region, selected, preserve);
+        }
+        // An Output or Main has settings of its own and no Shift range: whoever asks, it is selected as a click on
+        // its header does.
+        grid::Action::SelectTrack(id, _)
+            if app
+                .project()
+                .track_capabilities(id)
+                .is_some_and(|caps| caps.region != Region::Tracks) =>
+        {
+            update(
+                app,
+                grid::Action::SelectColumn(ColumnOwner::Track(id), None),
+            );
         }
         grid::Action::SelectTrack(track, extend) => {
             app.selection.select_column(ColumnOwner::Track(track), None);

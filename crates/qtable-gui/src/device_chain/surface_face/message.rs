@@ -1,5 +1,6 @@
 //! The line at the foot of the closed face: the entry under the pointer (`hover`), else the one last
-//! touched, by name, and its message as sent now, a box per argument (decided 2026-12-23). It reads
+//! touched, by name, and its message as sent now, a box per argument (decided 2026-12-23). Of a control
+//! that a modulator moves it reads the moved value, which its face doesn't (designed 2026-12-31). It reads
 //! and never sends.
 //!
 //! "Last touched" is view state, one per device, never saved: a press, drag, typed value or
@@ -80,6 +81,21 @@ pub(super) fn of_entry(
     message_line::of_entry(app.project(), track, surface, entry, in_force)
 }
 
+/// The message of `entry` as it last left: what a modulator moves reads as moved, and the rest as `of_entry` has it.
+fn as_it_left(
+    app: &App,
+    track: TrackId,
+    surface: SurfaceView<'_>,
+    entry: &EntryKey,
+) -> Option<Line> {
+    let sent = |entry: &EntryKey, field: &FieldKey| {
+        let reference = super::collapsed::field_ref(track, surface.id(), entry, field);
+        crate::modulation_marks::now_to_read(app, &reference)
+            .or_else(|| crate::parameter_gesture::shown_value(app, &reference))
+    };
+    message_line::of_entry(app.project(), track, surface, entry, sent)
+}
+
 /// The value `variable`'s control shows.
 pub(super) fn variable_value(
     app: &App,
@@ -99,7 +115,7 @@ pub(in crate::device_chain) fn line(app: &App, device: DeviceId) -> Option<(Line
     let track = track.id;
     match crate::device_chain::hover::shown(app, device)? {
         Touched::Entry(key) => {
-            let line = of_entry(app, track, surface, key)?;
+            let line = as_it_left(app, track, surface, key)?;
             let name = match super::entry(surface, key)? {
                 super::Entry::Event(e) => &e.name,
                 super::Entry::Parameter(p) => &p.name,

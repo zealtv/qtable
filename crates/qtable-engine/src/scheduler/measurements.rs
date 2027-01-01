@@ -26,12 +26,45 @@ pub fn spawn_with_grid_lead(
     lookahead: Duration,
     lead: Duration,
 ) -> io::Result<SchedulerHandle> {
+    spawn_measured(project, lookahead, Measured::lead(lead))
+}
+
+/// How a measurement runs a set.
+#[cfg(feature = "dev-hooks")]
+#[derive(Clone, Debug)]
+pub struct Measured {
+    /// `spawn_with_grid_lead`'s.
+    pub lead: Duration,
+    /// Arguments that move a quarter of `0.0..=1.0` either way of what sets them, on a sine two bars
+    /// long, as if a modulator had a row on each.
+    pub swayed: Vec<crate::model::FieldRef>,
+}
+
+#[cfg(feature = "dev-hooks")]
+impl Measured {
+    /// Nothing moved, and the grid's tick `lead` before the start.
+    pub fn lead(lead: Duration) -> Self {
+        Self {
+            lead,
+            swayed: Vec::new(),
+        }
+    }
+}
+
+/// `spawn_with_grid_lead`, with arguments moved as modulators would move them.
+#[cfg(feature = "dev-hooks")]
+pub fn spawn_measured(
+    project: Project,
+    lookahead: Duration,
+    measured: Measured,
+) -> io::Result<SchedulerHandle> {
     worker::spawn_configured(
         project,
         lookahead,
         Diagnostics {
             packets: true,
-            grid_lead: Some(lead),
+            grid_lead: Some(measured.lead),
+            swayed: measured.swayed,
             ..Diagnostics::default()
         },
     )
@@ -44,6 +77,8 @@ pub(super) struct Diagnostics {
     phase_marks: bool,
     #[cfg(feature = "dev-hooks")]
     grid_lead: Option<Duration>,
+    #[cfg(feature = "dev-hooks")]
+    swayed: Vec<crate::model::FieldRef>,
 }
 
 impl Diagnostics {
@@ -67,6 +102,10 @@ impl Diagnostics {
         #[cfg(feature = "dev-hooks")]
         {
             stages.grid_lead = self.grid_lead;
+            if !self.swayed.is_empty() {
+                let sway = values::sway::Sway::new(self.swayed.clone(), 0.25);
+                stages.set_offsets(sway.alone());
+            }
         }
     }
 

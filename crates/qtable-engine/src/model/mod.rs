@@ -112,6 +112,8 @@ pub use message_block::*;
 mod setter;
 pub use setter::{Assign, ResolvedSetter, Setter};
 mod mixer;
+mod modulation;
+pub use modulation::{DepthRange, MAX_MODULATION_ROWS, ModulationRow, Polarity, keep_rows_among};
 mod osc;
 pub use message::*;
 mod output_checks;

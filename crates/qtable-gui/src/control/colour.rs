@@ -10,12 +10,13 @@
 //! Picked colours are data: every theme draws them alike, and what stands on them too. Only a frame round
 //! them (`Theme::mark`) belongs to a theme. A device that is off veils them toward the body, still told
 //! apart.
-use super::adjustment::{FINE_FACTOR, arrow, axis_arrow};
+use super::adjustment::{arrow, axis_arrow};
 use super::colour_path::{Course, Kept};
+use super::hand::{Hand, Joint, Place, Press, Set, Standing, over};
 use super::theme::{BOARD, OVER_COLOUR, blend, faded, picked};
 use super::{Control, ControlKind, Interaction, Look, Nudge, SizeRole, State, Theme};
 use crate::control::pixels::Frame;
-use crate::control_focus::{ControlId, ControlKey};
+use crate::control_focus::ControlKey;
 use iced::keyboard::{self, Key as KeyName, key::Named};
 use iced::widget::canvas::{self, Path, Program, Stroke};
 use iced::{Color, Point, Rectangle, Renderer, Size, mouse};
@@ -32,8 +33,6 @@ pub(crate) const STRIP: f32 = 10.0;
 pub(crate) const CHIPS: f32 = 11.0;
 /// Between two chips.
 const CHIP_GAP: f32 = 2.0;
-/// Fractions are reported in steps of this part of the range, as a slider's are.
-const STEPS: f64 = 1000.0;
 /// How far a device that is off takes a colour toward its ground.
 const VEIL: f32 = 0.7;
 /// The width of a strip's mark, its dark edges included.
@@ -479,254 +478,84 @@ pub(super) struct PickerHost<F, Key: ControlKey> {
     pub on_pick: F,
 }
 
-pub(super) struct Hand<Key> {
-    id: Option<ControlId<Key>>,
-    dragging: Option<Movement>,
-    click: super::double_click::Presses,
-    modifiers: keyboard::Modifiers,
-    /// The arrow key held on each of the part's values, and where it has taken that value.
-    keys: [Option<(Named, f64)>; 2],
-    course: Kept,
-}
+impl<M, F: Fn(Picked) -> M, Key: ControlKey> Joint<M> for PickerHost<F, Key> {
+    type Key = Key;
+    type Grip = ();
 
-impl<Key> Default for Hand<Key> {
-    fn default() -> Self {
-        Self {
-            id: None,
-            dragging: None,
-            click: Default::default(),
-            modifiers: keyboard::Modifiers::NONE,
-            keys: [None; 2],
-            course: Kept::default(),
+    fn standing(&self) -> Standing<Key> {
+        Standing {
+            id: self.control.id,
+            live: self.live && self.control.state.enabled,
+            focused: self.focused,
+            shift: self.shift,
         }
     }
-}
 
-struct Movement {
-    pointer: Point,
-    /// The room at the press: a face laid out anew under the drag doesn't move the value.
-    room: Size,
-    initial: [f64; 2],
-    exact: [f64; 2],
-    at: [f64; 2],
-    changed: bool,
-}
-
-impl Movement {
-    /// From where the handle is, `from`, or from where a press beside it puts it, which is a change.
-    fn new(pointer: Point, room: Size, from: [f64; 2], pressed: Option<[f64; 2]>) -> Self {
-        let mut movement = Self {
-            pointer,
-            room,
-            initial: from,
-            exact: from,
-            at: from,
-            changed: pressed.is_some(),
-        };
-        if let Some(pressed) = pressed {
-            // Steps counted from the range's own ends, so the same place gives the same number.
-            movement.initial = [0.0; 2];
-            movement.exact = pressed;
-            movement.at = movement.stepped();
+    /// Up and down there is no end to a strip, so that a move there is none.
+    fn room(&self, bounds: Rectangle) -> Size {
+        match self.control.kind.part {
+            Part::Field => bounds.size(),
+            Part::Brightness | Part::Alpha => Size::new(bounds.width, f32::INFINITY),
         }
-        movement
     }
 
-    fn stepped(&self) -> [f64; 2] {
-        std::array::from_fn(|axis| {
-            let (from, exact) = (self.initial[axis], self.exact[axis]);
-            if exact <= 0.0 || exact >= 1.0 {
-                exact.clamp(0.0, 1.0)
-            } else {
-                (from + ((exact - from) * STEPS).round() / STEPS).clamp(0.0, 1.0)
-            }
+    fn press(&self, bounds: Rectangle, position: Point) -> Press<()> {
+        Press {
+            grip: (),
+            jump: self.control.kind.pressed(bounds, position),
+            // The handle is under the pointer, wherever on it the press was.
+            waits: true,
+        }
+    }
+
+    fn at(&self, (): ()) -> Place {
+        self.control.kind.part.of(self.control.kind.colour)
+    }
+
+    fn arrow(&self, key: &KeyName, modifiers: keyboard::Modifiers) -> Option<(usize, bool, Named)> {
+        self.control.kind.part.arrow(key, modifiers)
+    }
+
+    fn step(&self, (): (), axis: usize, now: f64, up: bool, fine: bool) -> f64 {
+        self.control.kind.part.step(axis, now, up, fine)
+    }
+
+    /// Where its own key has it: the two make one colour.
+    fn beside(&self, held: Option<f64>, _: f64) -> Option<f64> {
+        held
+    }
+
+    fn set(&self, (): (), set: Set, done: bool) -> M {
+        let Picker { part, colour, .. } = self.control.kind;
+        let colour = part.into(colour, over(set, part.of(colour)));
+        (self.on_pick)(if done {
+            Picked::Release(colour)
+        } else {
+            Picked::Change(colour)
         })
     }
 
-    /// Follows the pointer to `to`, and says whether the value moved. The handle is under the pointer, so past
-    /// an edge it waits there for the pointer to come back to it.
-    fn move_to(&mut self, to: Point, fine: bool) -> bool {
-        if self.room.width <= 0.0 || self.room.height <= 0.0 {
-            return false;
-        }
-        let pace = if fine { FINE_FACTOR } else { 1.0 };
-        let by = [
-            f64::from((to.x - self.pointer.x) / self.room.width) * pace,
-            f64::from((self.pointer.y - to.y) / self.room.height) * pace,
-        ];
-        self.pointer = to;
-        for (exact, by) in self.exact.iter_mut().zip(by) {
-            *exact += by;
-        }
-        let at = self.stepped();
-        let moved = at != self.at;
-        self.at = at;
-        self.changed |= moved;
-        moved
-    }
-}
-
-impl<F, Key: ControlKey> PickerHost<F, Key> {
-    fn colour(&self, at: [f64; 2]) -> PickedColour {
-        self.control.kind.part.into(self.control.kind.colour, at)
-    }
-
-    /// The colour the held keys have made.
-    fn held(&self, keys: [Option<(Named, f64)>; 2]) -> PickedColour {
-        let now = self.control.kind.part.of(self.control.kind.colour);
-        self.colour(std::array::from_fn(|axis| {
-            keys[axis].map_or(now[axis], |(_, value)| value)
-        }))
-    }
-
-    /// Ends what the hand was doing where it stands, as letting go does: the window lost the keyboard, or
-    /// Map Mode came on.
-    fn cut_short<M>(&self, state: &mut Hand<Key>) -> Option<canvas::Action<M>>
-    where
-        F: Fn(Picked) -> M,
-    {
-        let held = std::mem::take(&mut state.keys);
-        let drag = state.dragging.take().filter(|drag| drag.changed);
-        let colour = match drag {
-            Some(drag) => self.colour(drag.at),
-            None if held != [None; 2] => self.held(held),
-            None => return None,
-        };
-        Some(canvas::Action::publish((self.on_pick)(Picked::Release(
-            colour,
-        ))))
-    }
-
-    /// The arrow keys on a selected part: each held key is one gesture, ended as it comes up.
-    fn keys<M>(&self, state: &mut Hand<Key>, event: &canvas::Event) -> Option<canvas::Action<M>>
-    where
-        F: Fn(Picked) -> M,
-    {
-        let release = |colour| canvas::Action::publish((self.on_pick)(Picked::Release(colour)));
-        let blurred = matches!(event, canvas::Event::Window(iced::window::Event::Unfocused));
-        if !self.focused || blurred {
-            let held = std::mem::take(&mut state.keys);
-            return (held != [None; 2]).then(|| release(self.held(held)));
-        }
-        match event {
-            canvas::Event::Keyboard(keyboard::Event::KeyPressed {
-                key,
-                modifiers,
-                repeat,
-                ..
-            }) => {
-                let part = self.control.kind.part;
-                let (axis, up, name) = part.arrow(key, *modifiers)?;
-                // A repeat of a key that went down elsewhere starts nothing.
-                if state.dragging.is_some() || (*repeat && state.keys[axis].is_none()) {
-                    return Some(canvas::Action::capture());
-                }
-                let now = part.of(self.control.kind.colour)[axis];
-                let now = state.keys[axis].map_or(now, |(_, value)| value);
-                let next = part.step(axis, now, up, modifiers.shift());
-                state.keys[axis] = Some((name, next));
-                if next == now {
-                    return Some(canvas::Action::capture());
-                }
-                let colour = Picked::Change(self.held(state.keys));
-                Some(canvas::Action::publish((self.on_pick)(colour)).and_capture())
-            }
-            canvas::Event::Keyboard(keyboard::Event::KeyReleased {
-                key: KeyName::Named(key),
-                ..
-            }) => {
-                let axis = (0..2).find(|&axis| state.keys[axis].is_some_and(|(k, _)| k == *key))?;
-                let colour = self.held(state.keys);
-                state.keys[axis] = None;
-                Some(release(colour).and_capture())
-            }
-            _ => None,
-        }
+    fn home(&self) -> Option<M> {
+        Some((self.on_pick)(Picked::Home))
     }
 }
 
 impl<M, F: Fn(Picked) -> M, Key: ControlKey> Program<M> for PickerHost<F, Key> {
-    type State = Hand<Key>;
+    type State = (Hand<Key, ()>, Kept);
 
     fn update(
         &self,
-        state: &mut Hand<Key>,
+        (hand, _): &mut Self::State,
         event: &canvas::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<M>> {
-        if state.id != Some(self.control.id) {
-            *state = Hand::default();
-            state.id = Some(self.control.id);
-        }
-        if !self.control.state.enabled || !self.live {
-            return self.cut_short(state);
-        }
-        if let Some(action) = self.keys(state, event) {
-            return Some(action);
-        }
-        match event {
-            canvas::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
-                state.modifiers = *modifiers;
-                None
-            }
-            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if cursor.is_over(bounds) =>
-            {
-                let position = cursor.position()?;
-                if state.click.register(position) {
-                    state.dragging = None;
-                    let home = (self.on_pick)(Picked::Home);
-                    return Some(canvas::Action::publish(home).and_capture());
-                }
-                state.modifiers = if self.shift {
-                    keyboard::Modifiers::SHIFT
-                } else {
-                    keyboard::Modifiers::NONE
-                };
-                let picker = &self.control.kind;
-                let from = picker.part.of(picker.colour);
-                let pressed = picker.pressed(bounds, position);
-                let drag = Movement::new(position, bounds.size(), from, pressed);
-                let colour = drag.changed.then(|| Picked::Change(self.colour(drag.at)));
-                state.dragging = Some(drag);
-                Some(match colour {
-                    Some(colour) => canvas::Action::publish((self.on_pick)(colour)).and_capture(),
-                    None => canvas::Action::capture(),
-                })
-            }
-            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging.is_some() => {
-                // The coordinates of the press, also outside the part and inside a scrolled chain.
-                let position = cursor.land().position()?;
-                let drag = state.dragging.as_mut()?;
-                if !drag.move_to(position, state.modifiers.shift()) {
-                    return Some(canvas::Action::capture());
-                }
-                let colour = Picked::Change(self.colour(drag.at));
-                Some(canvas::Action::publish((self.on_pick)(colour)).and_capture())
-            }
-            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                if state.dragging.is_some() =>
-            {
-                let drag = state.dragging.take()?;
-                Some(if drag.changed {
-                    let colour = Picked::Release(self.colour(drag.at));
-                    canvas::Action::publish((self.on_pick)(colour)).and_capture()
-                } else {
-                    canvas::Action::capture()
-                })
-            }
-            canvas::Event::Window(iced::window::Event::Unfocused) => {
-                state.modifiers = keyboard::Modifiers::NONE;
-                self.cut_short(state)
-            }
-            _ => None,
-        }
+        hand.update(self, event, bounds, cursor)
     }
 
     fn draw(
         &self,
-        hand: &Hand<Key>,
+        (_, kept): &Self::State,
         renderer: &Renderer,
         _: &iced::Theme,
         bounds: Rectangle,
@@ -746,7 +575,7 @@ impl<M, F: Fn(Picked) -> M, Key: ControlKey> Program<M> for PickerHost<F, Key> {
                 let over = Frame::new(renderer, theme.pixels, size);
                 drawn.push(std::mem::replace(&mut frame, over).into_geometry());
                 let on = (size, area);
-                drawn.push((hand.course).draw(renderer, theme.pixels, on, course));
+                drawn.push(kept.draw(renderer, theme.pixels, on, course));
             }
             frame.with_clip(area, |frame| picker.handle(frame, area, theme, state));
         }

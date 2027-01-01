@@ -95,6 +95,10 @@ const PAIRS: &[(&str, &[&str])] = &[
     ),
     ("match_ink", &["control_background", "surface_highlight"]),
     ("notice_ink", &["strip_background", "surface_highlight"]),
+    (
+        "activity_ink",
+        &["detail_view_background", "surface_background"],
+    ),
     ("pad_name", &["pad_background", "pad_light"]),
     ("pad_foreground", &["pad_background"]),
     ("pad_hit_ink", &["pad_hit"]),
@@ -203,6 +207,17 @@ const PAIRS: &[(&str, &[&str])] = &[
         &["display_background", "detail_view_background"],
     ),
     ("value_bar", &["fader_well"]),
+    (
+        "modulation",
+        &[
+            "field_background",
+            "fader_well",
+            "value_bar",
+            "value_box",
+            // Round a dial's arc.
+            "detail_view_background",
+        ],
+    ),
     ("display_guide", &["display_background"]),
     ("display_held", &["display_background"]),
     ("well_guide", &["field_background"]),
@@ -353,6 +368,21 @@ fn light_reads_at_three_to_one_but_for_the_pairs_named_with_a_reason() {
         assert!(paired, "{ink} on {ground} is no pair");
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// A line of numbers that change as they are read takes more than the least, on each ground a Monitor has: the
+/// device's and the left column's.
+#[test]
+fn a_line_that_just_changed_reads_at_four_and_a_half_to_one() {
+    for (name, theme) in [("Dark", LIVE_DARK), ("Light", LIVE_LIGHT)] {
+        for ground in [theme.detail_view_background, theme.surface_background] {
+            for level in [0.0, 0.25, 0.5, 0.75, 1.0] {
+                let ink = blend(theme.control_foreground, theme.activity_ink, level);
+                let measured = contrast(ink, ground);
+                assert!(measured >= 4.5, "{name}, {level}: {measured:.2}");
+            }
+        }
+    }
 }
 
 #[test]

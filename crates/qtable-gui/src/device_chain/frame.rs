@@ -2,14 +2,16 @@
 use super::Action;
 use crate::control::measure::{self, Face};
 use crate::control::pixels::{Canvas, Frame, Pixels};
-use crate::control::{Activator, Control, ControlKind, Launch, Look};
+use crate::control::theme::ink_on;
+use crate::control::{Activator, Control, ControlKind, Launch, Look, sine};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::ControlId;
 use crate::info::{Help, Id};
+use crate::sidebar::modulation;
 use crate::{app::App, messages::Message, style::detail};
 use iced::widget::canvas::{Geometry, Program};
 use iced::widget::{Space, button, column, container, row, text};
-use iced::{Border, Color, Element, Length, Rectangle, Renderer, mouse};
+use iced::{Border, Color, Element, Length, Point, Rectangle, Renderer, mouse};
 use qtable_engine::model::Device;
 
 fn framed<'a>(
@@ -36,7 +38,7 @@ fn framed<'a>(
 }
 
 /// The name as the title bar of a device this wide shows it: on one line, whole or ending in `…`
-/// where the room between the activator and the fold button runs out. The button's box keeps 6
+/// where the room between the activator and the button at the end runs out. The button's box keeps 6
 /// points clear before its drawn triangle, as much as the title's own spacing, so the name may
 /// reach the box: "Control Surface" needs 2 points of them on a folded Surface.
 fn shown_name(name: &str, device_width: f32) -> String {
@@ -56,7 +58,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
     let width = super::face::width(device, &app.project().definitions);
     let name: Element<'a, Message> =
         if app.device_chain.renaming == Some(super::Renaming::Device(id)) {
-            // The field has a frame of its own, so it stands off the fold button.
+            // The field has a frame of its own, so it stands off the button at the end.
             container(
                 crate::style::input(&app.theme, "Device name", &app.device_chain.draft)
                     .id(super::rename_id(&super::Renaming::Device(id)))
@@ -104,7 +106,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
     );
     let selected = app.selection.devices.contains(&id);
     let ink = if selected {
-        crate::control::theme::ink_on(&app.theme, app.theme.selection_background)
+        ink_on(&app.theme, app.theme.selection_background)
     } else {
         theme.control_foreground
     };
@@ -113,31 +115,7 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
             activator,
             Space::new().width(detail::DEVICE_TITLE_SPACING),
             container(name).width(Length::Fill),
-            app.controls().wrap(
-                ControlId::action(location, "device-fold", ControlOwner::Device(id)),
-                false,
-                button(
-                    Canvas::new(
-                        app.theme.pixels,
-                        Disclosure {
-                            pixels: app.theme.pixels,
-                            expanded: device.expanded,
-                            ink,
-                        }
-                    )
-                    .width(detail::DEVICE_DISCLOSURE_SIZE)
-                    .height(detail::DEVICE_DISCLOSURE_SIZE),
-                )
-                .width(detail::DEVICE_DISCLOSURE_SIZE)
-                .height(detail::DEVICE_DISCLOSURE_SIZE)
-                .padding(0)
-                .style(move |_, _| button::Style {
-                    text_color: ink,
-                    ..Default::default()
-                })
-                .on_press(Message::Device(Action::Fold(id)))
-                .info(Id::SurfaceFold, Message::Info),
-            )
+            at_its_end(app, device, location, ink),
         ]
         .align_y(iced::Alignment::Center),
     )
@@ -163,6 +141,77 @@ pub(super) fn device<'a>(app: &'a App, device: &'a Device, location: View) -> El
         title.into(),
         super::face::view(app, device, location),
     )
+}
+
+/// The button at the right end of a title: ▶ opens a device. A modulator has no open part, and its settings are in the
+/// Mod tab: it has the key to that there.
+fn at_its_end<'a>(app: &App, device: &Device, location: View, ink: Color) -> Element<'a, Message> {
+    let (id, theme) = (device.id, app.theme);
+    let side = detail::DEVICE_DISCLOSURE_SIZE;
+    let (name, face, ground, press, help) = if super::opens(device) {
+        let face = Canvas::new(
+            theme.pixels,
+            Disclosure {
+                pixels: theme.pixels,
+                expanded: device.expanded,
+                ink,
+            },
+        );
+        let press = Message::Device(Action::Fold(id));
+        let face = Element::from(face.width(side).height(side));
+        ("device-fold", face, None, press, Id::SurfaceFold)
+    } else {
+        let lit = modulation::shown_modulator(app) == Some(id);
+        let ground = lit.then_some(theme.modulation);
+        let ink = ground.map_or(ink, |ground| ink_on(&theme, ground));
+        let pixels = theme.pixels;
+        let face = Canvas::new(pixels, Wave { pixels, ink });
+        let press = modulation::show_modulator(id);
+        let face = Element::from(face.width(side).height(side));
+        ("device-mod", face, ground, press, Id::ModulatorKey)
+    };
+    let key = button(face)
+        .width(side)
+        .height(side)
+        .padding(0)
+        .style(move |_, _| button::Style {
+            background: ground.map(Into::into),
+            text_color: ink,
+            ..Default::default()
+        })
+        .on_press(press)
+        .info(help, Message::Info);
+    let control = ControlId::action(location, name, ControlOwner::Device(id));
+    app.controls().wrap(control, false, key)
+}
+
+/// The sine in the middle of the key.
+struct Wave {
+    pixels: Pixels,
+    ink: Color,
+}
+
+impl<M> Program<M> for Wave {
+    type State = ();
+
+    fn draw(
+        &self,
+        _: &(),
+        renderer: &Renderer,
+        _: &iced::Theme,
+        bounds: Rectangle,
+        _: mouse::Cursor,
+    ) -> Vec<Geometry> {
+        let mut frame = Frame::new(renderer, self.pixels, bounds.size());
+        let at = Point::new(
+            (bounds.width - sine::SIZE.width) / 2.0,
+            (bounds.height - sine::SIZE.height) / 2.0,
+        );
+        for area in sine::drawn(self.pixels, at) {
+            frame.fill_rectangle(area.position(), area.size(), self.ink);
+        }
+        vec![frame.into_geometry()]
+    }
 }
 
 struct Disclosure {

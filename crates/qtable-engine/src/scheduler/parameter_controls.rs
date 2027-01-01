@@ -554,13 +554,23 @@ impl SendTemplate {
         }
     }
 
+    /// Whether argument `index` is a number that moves in steps.
+    pub fn stepped(&self, index: usize) -> bool {
+        let field = &self.fields[index];
+        !field.enumerated()
+            && matches!(
+                field.spec.kind,
+                crate::model::ParameterKind::Quantised { .. }
+            )
+    }
+
     pub fn checked(&self, index: usize, value: f64) -> Option<f64> {
         let spec = &self.fields[index].spec;
         spec.check(value.clamp(spec.min, spec.max)).ok()
     }
 
     /// The control value argument `index` converts, before its mapping: the setter plus the
-    /// offset, clamped by the parameter flow. An Enum ignores the offset, as `sample` does.
+    /// offset, by the parameter flow's `effective_value`. An Enum's index passes as it is.
     pub fn effective(&self, index: usize, value: f64, offset: f64) -> f64 {
         let field = &self.fields[index];
         if field.enumerated() {
@@ -578,19 +588,12 @@ impl SendTemplate {
             .collect()
     }
 
-    /// One complete sampled message: each argument's setter plus its modulation offset, through
-    /// the parameter flow (the one clamp) and the wire conversion.
-    pub fn sample(
-        &self,
-        values: impl IntoIterator<Item = f64>,
-        offsets: impl IntoIterator<Item = f64>,
-    ) -> Option<SendValues> {
+    /// One complete sampled message: the control value each argument stands at, any modulation in it,
+    /// through the parameter flow and the wire conversion.
+    pub fn sample(&self, values: impl IntoIterator<Item = f64>) -> Option<SendValues> {
         let mut result = std::array::from_fn(|_| SendValue::Bool(false));
-        for (out, (field, (value, offset))) in result
-            .iter_mut()
-            .zip(self.fields.iter().zip(values.into_iter().zip(offsets)))
-        {
-            *out = field.convert_offset(value, offset)?;
+        for (out, (field, value)) in result.iter_mut().zip(self.fields.iter().zip(values)) {
+            *out = field.convert(value)?;
         }
         Some(SendValues(ValueStorage::Sampled {
             values: result,
@@ -599,24 +602,14 @@ impl SendTemplate {
     }
 }
 impl WireField {
-    fn convert(&self, value: f64) -> Option<SendValue> {
-        self.convert_offset(value, 0.0)
-    }
-
     /// An Enum's value is an option index, which the flow doesn't touch (`wire_input`).
     fn enumerated(&self) -> bool {
         self.conversion.control == crate::model::Control::Enum
     }
 
-    fn convert_offset(&self, value: f64, offset: f64) -> Option<SendValue> {
+    fn convert(&self, value: f64) -> Option<SendValue> {
         use crate::model::Wire;
-        let value = wire_input(
-            &self.spec,
-            self.mapping,
-            self.conversion.control,
-            value,
-            offset,
-        )?;
+        let value = wire_input(&self.spec, self.mapping, self.conversion.control, value)?;
         Some(match self.conversion.wire(value)? {
             Wire::Float(v) => SendValue::Float(v),
             Wire::Int(v) => SendValue::Int(v),

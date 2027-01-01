@@ -103,7 +103,8 @@ pub fn build(kind: &DeviceKind, carry: Option<Box<dyn Generator>>) -> Option<Box
         | DeviceKind::Monitor(_)
         | DeviceKind::Triggers(_)
         | DeviceKind::Delivery(_)
-        | DeviceKind::Remap(_) => None,
+        | DeviceKind::Remap(_)
+        | DeviceKind::Lfo(_) => None,
         DeviceKind::Particles(device) => Some(Box::new(Particles::build(device, carry))),
         #[cfg(feature = "test-kinds")]
         DeviceKind::Probe(_) => None,

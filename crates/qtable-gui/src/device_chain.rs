@@ -15,6 +15,8 @@ mod entry_menu;
 pub(crate) mod foot_line;
 mod frame;
 mod hover;
+pub(crate) mod lfo_face;
+pub(crate) mod modulate;
 pub(crate) mod monitor_face;
 pub(crate) mod particles_face;
 pub(crate) mod remap_face;
@@ -164,7 +166,7 @@ use crate::inspector_panel::Tab;
 use iced::{Point, Task};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::Command;
-use qtable_engine::model::{ChainGap, DeviceId, DeviceRef, EntryKey, TrackId};
+use qtable_engine::model::{ChainGap, Device, DeviceId, DeviceRef, DeviceRole, EntryKey, TrackId};
 use std::collections::HashMap;
 
 pub(crate) mod gaps;
@@ -205,6 +207,7 @@ pub(crate) struct State {
     pub particles: particles_face::State,
     /// What each Remap on the track last met.
     pub remap: remap_face::State,
+    pub lfo: lfo_face::State,
     /// Each Triggers device's selected row, and the Enter after an added row.
     pub triggers: triggers_face::State,
 }
@@ -248,6 +251,9 @@ pub(crate) enum Action {
     Particles(particles_face::Action),
     Triggers(triggers_face::Action),
     Remap(remap_face::Action),
+    Lfo(lfo_face::Action),
+    /// A row under Modulate with, in a control's menu.
+    Modulate(modulate::Action),
     /// The title bar menu's Capture to New Clip, acting on the device selection.
     CaptureToNewClip(DeviceId),
     /// A click on a source in the meter popup or the Monitor: reveal what sent.
@@ -353,6 +359,7 @@ pub(crate) fn reconcile(app: &mut App) {
     particles_face::reconcile(app);
     delivery_face::reconcile(app);
     remap_face::reconcile(app);
+    lfo_face::reconcile(app);
     if !crate::detail_switch::shows(app, crate::detail_switch::View::Devices) {
         app.device_chain.drag = None;
         app.device_chain.entry_drag = None;
@@ -367,7 +374,8 @@ pub(crate) fn reconcile(app: &mut App) {
     }
 }
 
-fn select(app: &mut App, id: DeviceId) {
+/// A click on a device, `by_title` or on the ground of its face.
+fn select(app: &mut App, id: DeviceId, by_title: bool) {
     let Some(track) = shown_track(app).and_then(|id| app.project().track(id)) else {
         return;
     };
@@ -394,6 +402,7 @@ fn select(app: &mut App, id: DeviceId) {
         app.selection.devices = vec![id];
         app.selection.device_anchor = Some(id);
     }
+    crate::sidebar::modulation::selected(app, id, by_title);
     crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
     app.control_focus.clear();
 }
@@ -438,9 +447,15 @@ pub(crate) fn press_fold(app: &mut App, id: DeviceId) {
     let _ = crate::update::update(app, message);
 }
 
+/// Whether a device has an open part. A modulator's settings are in the Mod tab (decided 2027-01-01).
+fn opens(device: &Device) -> bool {
+    device.kind.capabilities().role != DeviceRole::Modulator
+}
+
 /// A device opens or closes: its face starts afresh.
 fn fold(app: &mut App, id: DeviceId) -> Task<Message> {
-    let Some((_, device)) = app.project().device(id) else {
+    let held = app.project().device(id);
+    let Some((_, device)) = held.filter(|(_, device)| opens(device)) else {
         return Task::none();
     };
     let expanded = !device.expanded;
@@ -459,7 +474,7 @@ fn fold(app: &mut App, id: DeviceId) -> Task<Message> {
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
-        Action::Select(id) => select(app, id),
+        Action::Select(id) => select(app, id, false),
         Action::Fold(id) => return fold(app, id),
         Action::Hover(id, what, on) => hover::moved(app, id, what, on),
         Action::Surface(action) => return surface_face::update(app, action),
@@ -468,6 +483,8 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         Action::Particles(action) => return particles_face::update(app, action),
         Action::Triggers(action) => return triggers_face::update(app, action),
         Action::Remap(action) => remap_face::update(app, action),
+        Action::Lfo(action) => lfo_face::update(app, action),
+        Action::Modulate(action) => modulate::update(app, action),
         Action::RevealSource(source) => {
             reveal_source(app, source);
         }
@@ -476,7 +493,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             if app.device_chain.renaming.is_some() {
                 commit_rename(app);
             }
-            select(app, id);
+            select(app, id, true);
             surface_face::clear_entry(app, id);
             triggers_face::clear_row(app, id);
             particles_face::clear_part(app, id);
@@ -514,7 +531,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         }
         Action::Menu(id, at) => {
             if !app.selection.devices.contains(&id) {
-                select(app, id);
+                select(app, id, true);
             }
             crate::detail_switch::focus(app, crate::detail_switch::View::Devices);
             app.open_overlay(crate::overlay::Overlay::Context(
@@ -1053,7 +1070,7 @@ fn reveal(app: &mut App, device: DeviceId, scroll: bool) -> bool {
     if app
         .project()
         .device(device)
-        .is_some_and(|(_, device)| !device.expanded)
+        .is_some_and(|(_, device)| !device.expanded && opens(device))
         && !crate::edit_actions::run_edit(
             app,
             Command::Edit(ProjectEdit::SetDeviceExpanded {

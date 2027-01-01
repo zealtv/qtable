@@ -1,4 +1,4 @@
-//! Wake a frame only for a changing segment or the next envelope boundary.
+//! Wake a frame only for a changing segment, a moving offset or the next envelope boundary.
 use super::*;
 
 impl Automation {
@@ -10,60 +10,80 @@ impl Automation {
     ) -> Option<Instant> {
         let musical = delay::shift(from, -delay_ms)?;
         let state = self.state(musical);
+        let indexed = state.and_then(|state| state.parameters.get(target));
         let logged = !self.log.is_empty();
         // A write is due at its own instant, as a new state is.
-        let written = state
-            .filter(|_| logged)
-            .and_then(|state| state.parameters.get(target))
-            .and_then(|indexed| {
-                let targets = indexed.positions.iter().filter_map(|p| p.target);
-                targets
-                    .filter_map(|target| self.log.next_after(target, musical))
-                    .min()
-            });
-        let boundary = self.history.iter().find(|s| s.at > musical).map(|s| s.at);
-        let change = state.and_then(|state| {
-            if !state.clock.is_playing() {
-                return None;
-            }
-            let ticks = state.clock.fractional_ticks_at(musical)?;
-            state
-                .parameters
-                .get(target)?
-                .fields
-                .iter()
-                .filter_map(|key| {
-                    let field = state.fields.get(key)?;
-                    let write = logged
-                        .then(|| self.log.newest_of(key, state.folded, musical))
-                        .flatten();
-                    Some((field, write.map(|write| write.ticks)))
-                })
-                .flat_map(|(field, written)| {
-                    field.drivers.iter().filter(move |driver| {
-                        field
-                            .overridden
-                            .as_ref()
-                            .is_none_or(|o| !o.voices.contains(&driver.voice))
-                            && written.is_none_or(|ticks| driver.launch.0 as f64 > ticks)
-                    })
-                })
-                .filter_map(|driver| driver.next_change(ticks))
-                .filter_map(|ticks| {
-                    if ticks <= state.clock.fractional_ticks_at(musical)? {
-                        Some(musical)
-                    } else {
-                        state.clock.instant_at(BeatTime(ticks.ceil() as u64))
-                    }
-                })
+        let written = indexed.filter(|_| logged).and_then(|indexed| {
+            let targets = indexed.positions.iter().filter_map(|p| p.target);
+            targets
+                .filter_map(|target| self.log.next_after(target, musical))
                 .min()
         });
+        let offset = state
+            .zip(indexed)
+            .and_then(|(state, indexed)| self.next_offset(state, indexed, musical));
+        let boundary = self.history.iter().find(|s| s.at > musical).map(|s| s.at);
+        let change = state
+            .zip(indexed)
+            .and_then(|(state, indexed)| self.next_driven(state, indexed, musical));
         boundary
             .into_iter()
             .chain(written)
             .chain(change)
+            .chain(offset)
             .min()
             .and_then(|at| delay::shift(at, delay_ms))
+    }
+
+    /// The first instant at or after `musical` at which what sets `indexed` may change, short of a new
+    /// state: `musical`'s own while an envelope moves it.
+    pub(super) fn next_set(
+        &self,
+        state: &State,
+        indexed: &Driven,
+        musical: Instant,
+    ) -> Option<Instant> {
+        let targets = indexed.positions.iter().filter_map(|p| p.target);
+        let written = targets.filter_map(|target| self.log.next_after(target, musical));
+        written
+            .chain(self.next_driven(state, indexed, musical))
+            .min()
+    }
+
+    /// The first instant at or after `musical` at which an envelope moves one of `indexed`'s arguments.
+    fn next_driven(&self, state: &State, indexed: &Driven, musical: Instant) -> Option<Instant> {
+        if indexed.fields.is_empty() || !state.clock.is_playing() {
+            return None;
+        }
+        let logged = !self.log.is_empty();
+        let ticks = state.clock.fractional_ticks_at(musical)?;
+        let fields = indexed.fields.iter();
+        fields
+            .filter_map(|key| {
+                let field = state.fields.get(key)?;
+                let write = logged
+                    .then(|| self.log.newest_of(key, state.folded, musical))
+                    .flatten();
+                Some((field, write.map(|write| write.ticks)))
+            })
+            .flat_map(|(field, written)| {
+                field.drivers.iter().filter(move |driver| {
+                    field
+                        .overridden
+                        .as_ref()
+                        .is_none_or(|o| !o.voices.contains(&driver.voice))
+                        && written.is_none_or(|ticks| driver.launch.0 as f64 > ticks)
+                })
+            })
+            .filter_map(|driver| driver.next_change(ticks))
+            .filter_map(|ticks| {
+                if ticks <= state.clock.fractional_ticks_at(musical)? {
+                    Some(musical)
+                } else {
+                    state.clock.instant_at(BeatTime(ticks.ceil() as u64))
+                }
+            })
+            .min()
     }
 }
 

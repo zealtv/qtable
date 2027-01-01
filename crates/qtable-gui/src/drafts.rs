@@ -3,7 +3,8 @@ use std::collections::HashMap;
 
 use crate::control_focus::ControlKey;
 use qtable_engine::model::{
-    DeliveryParameter, DeviceId, ParticleOutput, ParticleParameter, RemapNumber, SceneId, TrackId,
+    DeliveryParameter, DeviceId, LfoParameter, ParticleOutput, ParticleParameter, RemapNumber,
+    SceneId, TrackId,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -140,6 +141,14 @@ pub(crate) enum RemapBox {
     Moved(RemapNumber),
 }
 
+/// A number or a list on an LFO's face: a parameter of its own, or a number of the row with this id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum LfoField {
+    Parameter(LfoParameter),
+    Depth(u32),
+    Curve(u32),
+}
+
 /// A text field of a Triggers device's expanded face: the device's Path in the title strip, or
 /// the selected row's Name and Message, typed in place. With no row selected, Message is the
 /// last row's field, where a new message is typed.
@@ -217,6 +226,7 @@ pub(crate) enum DraftKey {
     Triggers(DeviceId, TriggersField),
     Delivery(DeviceId, DeliveryField),
     Remap(DeviceId, RemapField),
+    Lfo(DeviceId, LfoField),
     /// A Monitor's address filter while it is typed. The face filters by the draft at once, and
     /// one `SetMonitor` edit lands on Enter, when focus leaves the field or after a short pause.
     Monitor(DeviceId),

@@ -69,6 +69,13 @@ fn the_column_comes_back_as_it_was_left() {
     );
     drag(&mut app, ColumnView::Monitor, 120.0);
     send(&mut app, Message::CheckFieldFocus);
+    for view in [ColumnView::Modulation, ColumnView::Monitor] {
+        send(&mut app, Message::Sidebar(Action::Show(view)));
+        if view == ColumnView::Modulation {
+            drag(&mut app, view, 80.0);
+            send(&mut app, Message::CheckFieldFocus);
+        }
+    }
     let left = Column::of(&app);
     assert_eq!(
         left,
@@ -77,6 +84,7 @@ fn the_column_comes_back_as_it_was_left() {
             view: ColumnView::Monitor,
             browser_width: DEFAULT_BROWSER_WIDTH + 50.0,
             monitor_width: DEFAULT_BROWSER_WIDTH + 120.0,
+            modulation_width: DEFAULT_BROWSER_WIDTH + 80.0,
         }
     );
     drop(app);

@@ -188,6 +188,46 @@ impl Adjustment {
     }
 }
 impl Keyboard {
+    /// Where the held key has taken the value.
+    pub(super) fn at(&self) -> Option<f64> {
+        self.held.map(|(_, at)| at)
+    }
+
+    /// The last hand on a value has it: the pointer has set the value that the held key had, by a drag's first
+    /// change or a double click. The key says nothing more, as its repeats and its release would bring its own
+    /// value back.
+    pub(super) fn give_way(&mut self) {
+        self.held = None;
+    }
+
+    /// Whether `key` is the held one.
+    pub(super) fn is(&self, key: Named) -> bool {
+        self.held.is_some_and(|(held, _)| held == key)
+    }
+
+    /// The arrow key `name` goes down or repeats, on a value that is at `from` where none was held.
+    pub(super) fn press(
+        &mut self,
+        name: Named,
+        repeat: bool,
+        dragging: bool,
+        from: f64,
+        step: impl FnOnce(f64) -> f64,
+    ) -> Adjustment {
+        // A repeat of a key that went down elsewhere starts nothing.
+        if dragging || (repeat && self.held.is_none()) {
+            return Adjustment::Capture;
+        }
+        let now = self.at().unwrap_or(from);
+        let next = step(now);
+        self.held = Some((name, next));
+        if next == now {
+            Adjustment::Capture
+        } else {
+            Adjustment::Change(next)
+        }
+    }
+
     pub(super) fn update(
         &mut self,
         event: &canvas::Event,
@@ -210,28 +250,14 @@ impl Keyboard {
                 ..
             }) => {
                 let up = arrow(key, *modifiers)?;
-                if dragging {
-                    return Some((Adjustment::Capture, true));
-                }
-                if *repeat && self.held.is_none() {
-                    return Some((Adjustment::Capture, true));
-                }
-                let current = self.held.map_or(value, |(_, v)| v);
-                let next = nudge.next(current, up, modifiers.shift());
-                self.held = Some((if up { Named::ArrowUp } else { Named::ArrowDown }, next));
-                Some((
-                    if next != current {
-                        Adjustment::Change(next)
-                    } else {
-                        Adjustment::Capture
-                    },
-                    true,
-                ))
+                let name = if up { Named::ArrowUp } else { Named::ArrowDown };
+                let step = |now| nudge.next(now, up, modifiers.shift());
+                Some((self.press(name, *repeat, dragging, value, step), true))
             }
             canvas::Event::Keyboard(keyboard::Event::KeyReleased {
                 key: Key::Named(key),
                 ..
-            }) if self.held.is_some_and(|(held, _)| held == *key) => self
+            }) if self.is(*key) => self
                 .held
                 .take()
                 .map(|(_, v)| (Adjustment::Release(v), true)),

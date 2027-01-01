@@ -231,6 +231,7 @@ pub(super) fn master(m: &Master<'_>, frame: &mut Frame, names: &cache::Names) {
         &selection,
     );
     super::header::draw(frame, &m.theme, &col, 0.0, &look, names);
+    super::header::sine(frame, &m.theme, &col, 0.0, &m.moved);
     for (si, scene) in m.scenes.iter().enumerate() {
         let id = scene.id;
         let name = &scene.name;
@@ -296,8 +297,12 @@ pub(super) fn master(m: &Master<'_>, frame: &mut Frame, names: &cache::Names) {
     );
 }
 
-/// Two lines, so the hint fits the blank space beside a few tracks.
-const ADD_TRACK_HINT: [&str; 2] = ["Double-click or ⌘T", "to add a track"];
+/// Short lines, so the hint fits the empty space beside a few tracks.
+const ADD_TRACK_HINT: [&str; 3] = [
+    "Drop a device here,",
+    "double-click or ⌘T",
+    "to add a track",
+];
 
 pub(super) fn grid_base(g: &Grid<'_>, frame: &mut Frame, names: &cache::Names) {
     rect(
@@ -322,6 +327,7 @@ pub(super) fn grid_base(g: &Grid<'_>, frame: &mut Frame, names: &cache::Names) {
             &g.selection_view(),
         );
         super::header::draw(frame, &g.theme, col, x, &look, names);
+        super::header::sine(frame, &g.theme, col, x, &g.moved);
         let Some(ti) = col.track() else { continue };
         for (si, cell) in g.cells[ti].iter().enumerate() {
             clip_slot(
@@ -335,7 +341,7 @@ pub(super) fn grid_base(g: &Grid<'_>, frame: &mut Frame, names: &cache::Names) {
         }
     }
     if !g.status_row {
-        // Like Live's "Drop Files and Devices Here": a hint in the gap after the last track.
+        // Like Live's "Drop Files and Devices Here": a hint in the space after the last track.
         for (i, line) in ADD_TRACK_HINT.iter().enumerate() {
             let y = g.layout.header_h + CELL_H / 2.0 + i as f32 * HINT_LINE_H;
             label(

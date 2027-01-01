@@ -240,21 +240,26 @@ impl Stage {
         self.start_due.filter(|due| *due <= until)
     }
 
+    /// The last instant this stage sent for. None before its first frame.
+    pub(super) fn sampled_to(&self) -> Option<Instant> {
+        self.last_frame
+            .map(|frame| self.last_jump.map_or(frame, |jump| frame.max(jump)))
+    }
+
     /// Cache the deadlines; only edits, transport changes and frames move them.
     pub(super) fn plan(&mut self, runs: &[Run]) {
         let period = self.grid.period();
         let after = self.last_frame.map(|frame| frame + Duration::from_nanos(1));
-        let automation_after = self
-            .last_frame
-            .map(|at| at + Duration::from_nanos(1))
-            .into_iter()
-            // The clock rounds nanoseconds at exact beat boundaries. Move past that
-            // tolerance after an off-grid jump so it is not woken again on a frame.
-            .chain(self.last_jump.map(|at| at + Duration::from_nanos(10)))
-            .max();
         let (mut frame_due, mut start_due) = (None::<Instant>, None::<Instant>);
         for (target, slot) in &self.slots {
-            if let Some(from) = automation_after
+            // A slot the last jump asked has nothing to say until after it. The clock rounds
+            // nanoseconds at exact beat boundaries: move past that tolerance, so that the slot is
+            // not woken again on a frame. Any other slot has still to say what moved it since the
+            // last frame, a ramp's end among it, however the jump fell.
+            let jumped = self.last_jump.filter(|&at| slot.asked_since(at));
+            let jumped = jumped.map(|at| at + Duration::from_nanos(10));
+            if let Some(from) = after
+                .max(jumped)
                 .or(self.values.anchor())
                 .map(|from| from.max(slot.reached))
                 && let Some(at) = self.values.next_frame(target, from, slot.settings.delay_ms)

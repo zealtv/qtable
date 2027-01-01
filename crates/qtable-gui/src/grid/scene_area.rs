@@ -45,6 +45,7 @@ pub(super) struct OutputArea<'a> {
     pub cell: Option<crate::selection::ColumnCell>,
     pub layout: Rc<Layout>,
     pub visible: bool,
+    pub moved: header::Moved,
     pub revision: u64,
     pub drag: header::Gesture,
     pub pointer: crate::control::pointer::Pointer,
@@ -191,10 +192,10 @@ impl Program<Action> for OutputArea<'_> {
         }
         let p = cursor.position_in(bounds)?;
         if let canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event {
-            return Some(canvas::Action::publish(self.column_at(p).map_or(
-                Action::RegionMenu(qtable_engine::model::Region::Outputs),
-                |(_, col)| header::menu(col),
-            )));
+            return Some(canvas::Action::publish(
+                self.column_at(p)
+                    .map_or(Action::GroundMenu, |(_, col)| header::menu(col)),
+            ));
         }
         if !matches!(
             event,
@@ -298,6 +299,7 @@ impl Program<Action> for OutputArea<'_> {
                     &self.selection(),
                 );
                 header::draw(&mut frame, &self.theme, col, x, &look, &state.names);
+                header::sine(&mut frame, &self.theme, col, x, &self.moved);
                 for row in 0..self.scenes.len() {
                     let y = self.layout.header_h + row as f32 * (CELL_H + GAP);
                     let area = super::draw::slot(&frame, Point::new(x, y), col.width);

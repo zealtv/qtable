@@ -305,6 +305,10 @@ impl Track {
             let info = self
                 .argument_info(definitions, target)
                 .ok_or_else(missing)?;
+            require(
+                self.takes_lane(target),
+                "an LFO's rate in Hz takes no envelope",
+            )?;
             let field = info.field();
             let held = LaneNumber {
                 spec: field.spec.clone().into_owned(),

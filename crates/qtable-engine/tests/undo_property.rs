@@ -7,8 +7,9 @@
 use qtable_engine::{
     edit::{
         CaptureDestination, Carried, DefinitionEdit, EnvelopeEdit, ImportOutput, ImportReceiver,
-        ImportSurface, LaneEdit, MappingEdit, NewSurface, NewTriggerRow, PastedClip, PickedNumber,
-        PlacedDefinition, Preset, ProjectEdit, RemapEdit, SurfaceEdit, TriggersEdit,
+        ImportSurface, LaneEdit, MappingEdit, ModulationEdit, NewSurface, NewTrackLoad,
+        NewTriggerRow, PastedClip, PickedNumber, PlacedDefinition, Preset, ProjectEdit, RemapEdit,
+        SurfaceEdit, TriggersEdit,
     },
     engine::{Command, Engine, EngineError},
     model::*,
@@ -53,7 +54,7 @@ kinds!(
     AddDevice,
     PasteDevices,
     LoadPreset,
-    LoadPresetOnNewTrack,
+    LoadOnNewTrack,
     DuplicateDevices,
     MoveDevice,
     RemoveDevices,
@@ -66,6 +67,8 @@ kinds!(
     EditSurface,
     EditTriggers,
     EditRemap,
+    EditModulation,
+    AddModulator,
     EditDefinition,
     ReplaceDefinition,
     PlaceSurfaces,
@@ -80,6 +83,7 @@ kinds!(
     SetOutputStage,
     SetTrackRoutes,
     ToggleOutputInRoute,
+    RouteTrackTo,
     AddTrack,
     RemoveTracks,
     RenameTrack,
@@ -148,7 +152,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::AddDevice { .. } => Kind::AddDevice,
         ProjectEdit::PasteDevices { .. } => Kind::PasteDevices,
         ProjectEdit::LoadPreset { .. } => Kind::LoadPreset,
-        ProjectEdit::LoadPresetOnNewTrack { .. } => Kind::LoadPresetOnNewTrack,
+        ProjectEdit::LoadOnNewTrack { .. } => Kind::LoadOnNewTrack,
         ProjectEdit::DuplicateDevices { .. } => Kind::DuplicateDevices,
         ProjectEdit::MoveDevice { .. } => Kind::MoveDevice,
         ProjectEdit::RemoveDevices { .. } => Kind::RemoveDevices,
@@ -161,6 +165,8 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::EditSurface { .. } => Kind::EditSurface,
         ProjectEdit::EditTriggers { .. } => Kind::EditTriggers,
         ProjectEdit::EditRemap { .. } => Kind::EditRemap,
+        ProjectEdit::EditModulation { .. } => Kind::EditModulation,
+        ProjectEdit::AddModulator { .. } => Kind::AddModulator,
         ProjectEdit::EditDefinition { .. } => Kind::EditDefinition,
         ProjectEdit::ReplaceDefinition { .. } => Kind::ReplaceDefinition,
         ProjectEdit::PlaceSurfaces { .. } => Kind::PlaceSurfaces,
@@ -175,6 +181,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::SetOutputStage { .. } => Kind::SetOutputStage,
         ProjectEdit::SetTrackRoutes { .. } => Kind::SetTrackRoutes,
         ProjectEdit::ToggleOutputInRoute { .. } => Kind::ToggleOutputInRoute,
+        ProjectEdit::RouteTrackTo { .. } => Kind::RouteTrackTo,
         ProjectEdit::AddTrack { .. } => Kind::AddTrack,
         ProjectEdit::RemoveTracks { .. } => Kind::RemoveTracks,
         ProjectEdit::RenameTrack { .. } => Kind::RenameTrack,
@@ -295,6 +302,12 @@ impl View<'_> {
             .iter()
             .flat_map(|t| t.devices.iter().map(|d| (t.id, d.id)))
             .collect()
+    }
+    /// The numbers a modulator may move.
+    fn moved(&self) -> Vec<FieldRef> {
+        let tracks = self.0.tracks.iter();
+        let fields = tracks.flat_map(|t| t.fields(&self.0.definitions));
+        fields.filter(|f| self.0.is_modulation_target(f)).collect()
     }
     fn clips(&self) -> Vec<(TrackId, usize)> {
         self.0
@@ -426,7 +439,7 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 at: None,
             }
         }
-        Kind::LoadPreset | Kind::LoadPresetOnNewTrack => {
+        Kind::LoadPreset => {
             // A device of the set as its preset, its first Output, where it names one, gone from
             // the set half the time, so a load both reuses an Output and adds one.
             let (_, device) = *rng.pick(&v.devices())?;
@@ -436,17 +449,23 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 output.output.destination.port = 9400 + rng.below(100) as u16;
             }
             let preset = Box::new(preset);
-            if kind == Kind::LoadPresetOnNewTrack {
-                return Some(ProjectEdit::LoadPresetOnNewTrack {
-                    name: rng.word(),
-                    preset,
-                });
-            }
             ProjectEdit::LoadPreset {
                 track: *rng.pick(&tracks)?,
                 preset,
                 at: None,
             }
+        }
+        Kind::LoadOnNewTrack => {
+            // What each load would put on a track that is there, on one of its own.
+            let kinds = [Kind::AddDevice, Kind::LoadPreset, Kind::ImportReceiver];
+            let load = match generate(*rng.pick(&kinds)?, p, rng)? {
+                ProjectEdit::AddDevice { kind, .. } => NewTrackLoad::Device(kind),
+                ProjectEdit::LoadPreset { preset, .. } => NewTrackLoad::Preset(preset),
+                ProjectEdit::ImportReceiver(import) => NewTrackLoad::Import(import),
+                _ => unreachable!("one of the three"),
+            };
+            let name = rng.word();
+            ProjectEdit::LoadOnNewTrack { name, load }
         }
         Kind::DuplicateDevices => ProjectEdit::DuplicateDevices {
             devices: vec![rng.pick(&v.devices())?.1],
@@ -706,6 +725,30 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
             };
             ProjectEdit::EditRemap { device, edit }
         }
+        Kind::AddModulator => ProjectEdit::AddModulator {
+            target: rng.pick(&v.moved())?.clone(),
+            kind: NewDevice::Lfo,
+        },
+        Kind::EditModulation => {
+            let lfos: Vec<_> = p.modulators().map(|(_, device)| device).collect();
+            let lfo = rng.pick(&lfos)?;
+            let row = rng.pick(lfo.kind.modulation()).map(|row| row.id);
+            let edit = match rng.below(4) {
+                0 => ModulationEdit::AddRow(rng.pick(&v.moved())?.clone()),
+                1 => ModulationEdit::SetRow {
+                    row: row?,
+                    polarity: *rng.pick(&[Polarity::Around, Polarity::OneWay])?,
+                    curve: rng.unit(),
+                    on: rng.flip(),
+                },
+                2 => ModulationEdit::RemoveRow(row?),
+                _ => ModulationEdit::SetSync(*rng.pick(&LfoSync::ALL)?),
+            };
+            ProjectEdit::EditModulation {
+                device: lfo.id,
+                edit,
+            }
+        }
         Kind::SetDelivery => {
             let deliveries: Vec<_> = v
                 .devices()
@@ -922,6 +965,19 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
         Kind::ToggleOutputInRoute => ProjectEdit::ToggleOutputInRoute {
             tracks: vec![*rng.pick(&strips)?],
             output: *rng.pick(&outputs)?,
+        },
+        // To an Output of the set half the time, so it both reuses one and adds one.
+        Kind::RouteTrackTo => ProjectEdit::RouteTrackTo {
+            track: *rng.pick(&strips)?,
+            name: rng.word(),
+            destination: match rng.pick(&p.outputs).and_then(|output| output.destination()) {
+                Some(there) if rng.flip() => there.clone(),
+                _ => Destination {
+                    host: "127.0.0.1".into(),
+                    port: 9500 + rng.below(100) as u16,
+                    mode: UdpMode::Unicast,
+                },
+            },
         },
         Kind::AddTrack => ProjectEdit::AddTrack { name: rng.word() },
         Kind::RemoveTracks => ProjectEdit::RemoveTracks {
@@ -1761,7 +1817,7 @@ fn walk(seed: u64, steps: usize, with_view_state: bool) -> (HashSet<Kind>, HashS
 fn undo_all_restores_the_start_and_redo_all_the_end_across_every_edit_kind() {
     let mut applied = HashSet::new();
     let mut transport = HashSet::new();
-    for seed in 1..=24 {
+    for seed in 1..=28 {
         let (kinds, commands) = walk(seed, 150, seed % 2 == 0);
         applied.extend(kinds);
         transport.extend(commands);

@@ -101,8 +101,12 @@ struct Geometry<'a> {
     found: Option<(Rectangle, Vector, f32)>,
 }
 impl Operation for Geometry<'_> {
+    /// Not into the scrollable once it is found: this runs after every operation, and one `DragScroll` in another would
+    /// have a grid of clips gone through once more for each of them.
     fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn Operation)) {
-        children(self);
+        if self.found.is_none() {
+            children(self);
+        }
     }
     fn scrollable(
         &mut self,
@@ -394,5 +398,66 @@ mod endpoint_tests {
         assert_eq!(frame(31, 99.0), window::RedrawRequest::Wait);
         assert_ne!(frame(32, 1.0), window::RedrawRequest::Wait);
         assert!(offset.get().x < 100.0, "a new direction resumes scrolling");
+    }
+
+    /// Counts how often an operation reaches it.
+    struct Counted(Rc<Cell<usize>>);
+
+    impl Widget<(), Theme, Renderer> for Counted {
+        fn size(&self) -> Size<Length> {
+            Size::new(Length::Fixed(200.0), Length::Fixed(20.0))
+        }
+        fn layout(&mut self, _: &mut Tree, _: &Renderer, _: &layout::Limits) -> layout::Node {
+            layout::Node::new(Size::new(200.0, 20.0))
+        }
+        fn operate(&mut self, _: &mut Tree, _: Layout<'_>, _: &Renderer, _: &mut dyn Operation) {
+            self.0.set(self.0.get() + 1);
+        }
+        fn draw(
+            &self,
+            _: &Tree,
+            _: &mut Renderer,
+            _: &Theme,
+            _: &renderer::Style,
+            _: Layout<'_>,
+            _: mouse::Cursor,
+            _: &Rectangle,
+        ) {
+        }
+    }
+
+    /// The grid stands in several of these, and the frames of the Mod tab ask it at every redraw.
+    #[test]
+    fn an_operation_goes_once_through_what_scrolls() {
+        let renderer = crate::grid::test_renderer();
+        let size = Size::new(100.0, 40.0);
+        let (id, reached) = (widget::Id::new("once"), Rc::new(Cell::new(0)));
+        let direction = scrollable::Direction::Horizontal(scrollable::Scrollbar::default());
+        let content = scrollable(Element::new(Counted(reached.clone())))
+            .direction(direction)
+            .id(id.clone())
+            .width(size.width)
+            .height(size.height);
+        let offsets = [Offset::default(), Offset::default()];
+        let mut element: Element<'_, ()> = content.into();
+        for offset in &offsets {
+            element = horizontal(element, id.clone(), None, Duration::ZERO, offset.clone());
+        }
+        let mut tree = Tree::new(&element);
+        let limits = layout::Limits::new(Size::ZERO, size);
+        let node = element
+            .as_widget_mut()
+            .layout(&mut tree, &renderer, &limits);
+        let to = iced::widget::scrollable::AbsoluteOffset {
+            x: Some(40.0),
+            y: None,
+        };
+        let mut scroll = operation::scrollable::scroll_to::<()>(id, to);
+        let layout = Layout::new(&node);
+        (element.as_widget_mut()).operate(&mut tree, layout, &renderer, &mut scroll);
+        assert_eq!(reached.get(), 1);
+        for offset in offsets {
+            assert_eq!(offset.get().x, 40.0, "and each knows where it stands");
+        }
     }
 }

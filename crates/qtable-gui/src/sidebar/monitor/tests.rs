@@ -1,4 +1,5 @@
 use super::*;
+use crate::focus::Focus;
 use crate::messages::Message;
 use crate::sidebar;
 use iced::advanced::{Layout, Shell, layout, widget::Tree};
@@ -411,6 +412,24 @@ fn clear_counts_from_there_until_the_subject_changes() {
 }
 
 #[test]
+fn a_list_left_playing_comes_back_where_it_was_while_its_subject_is_the_same() {
+    let (mut app, _receiver) = playing();
+    assert!(tick_until(&mut app, |app| !addresses(app).is_empty()));
+    let leave = |app: &mut App| {
+        act(app, Action::Scrolled(640.0));
+        let browser = sidebar::Action::Show(ColumnView::Browser);
+        send(app, Message::Sidebar(browser));
+    };
+    leave(&mut app);
+    show(&mut app);
+    assert_eq!(app.sidebar.monitor.offset, 640.0);
+    leave(&mut app);
+    select_track(&mut app, LEAD);
+    show(&mut app);
+    assert_eq!(app.sidebar.monitor.offset, 0.0, "another subject's list");
+}
+
+#[test]
 fn a_view_hidden_while_paused_keeps_its_picture_and_starts_over_when_let_go() {
     let (mut app, _receiver) = playing();
     assert!(tick_until(&mut app, |app| !addresses(app).is_empty()));
@@ -488,7 +507,8 @@ fn columns_join_as_the_width_grows() {
 }
 
 /// `count` rows and log lines, `/seat/<n>/pos` from Kite 1's clip, put in the view as read.
-fn fill(app: &mut App, count: usize) {
+/// Lines that no engine sent. A view that is paused reads nothing over them.
+pub(in crate::sidebar) fn fill(app: &mut App, count: usize) {
     let now = Instant::now();
     let source = Source::clip(KITE, ClipId(1), 0);
     let address = |n: usize| format!("/kite/of/many/seat/{n}/pos");
@@ -721,7 +741,7 @@ fn several_headers_name_the_output_when_a_group_s_member_sends_elsewhere() {
 }
 
 #[test]
-fn a_list_that_leaves_the_window_comes_back_at_its_top() {
+fn a_list_that_empties_comes_back_at_its_top_and_one_that_was_left_where_it_was() {
     let mut app = app();
     fill(&mut app, 100);
     // Paused, so that nothing is read over what `fill` put there.
@@ -739,9 +759,27 @@ fn a_list_that_leaves_the_window_comes_back_at_its_top() {
         &mut app,
         Message::Sidebar(sidebar::Action::Show(ColumnView::Browser)),
     );
-    assert_eq!(app.sidebar.monitor.offset, 0.0, "another view");
     show(&mut app);
-    scrolled(&mut app);
+    assert_eq!(app.sidebar.monitor.offset, 640.0, "another view and back");
     act(&mut app, Action::Clear);
     assert_eq!(app.sidebar.monitor.offset, 0.0, "cleared");
+}
+
+/// An LFO sends nothing and nothing passes it, so the column goes on showing its track's messages.
+#[test]
+fn a_selected_modulator_narrows_nothing() {
+    let mut app = app();
+    let particles = add_device(&mut app, KITE, NewDevice::Particles);
+    let lfo = add_device(&mut app, KITE, NewDevice::Lfo);
+    select_device(&mut app, lfo);
+    assert_eq!(app.selection.devices, [lfo]);
+    assert_eq!(line(&app), "Kite 1");
+    assert_eq!(shown(&app), Followed::Tracks(vec![KITE]));
+    // Beside another device it adds nothing either.
+    app.selection.devices = vec![particles, lfo];
+    let alone = Followed::Devices {
+        track: KITE,
+        devices: vec![particles],
+    };
+    assert_eq!(shown(&app), alone);
 }

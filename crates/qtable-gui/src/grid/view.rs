@@ -26,6 +26,8 @@ pub struct ViewState<'a> {
     pub shift_down: bool,
     pub scene_stop: Vec<crate::scene_stop_feedback::Row>,
     pub blink_on: bool,
+    /// The tracks that hold something the Mod tab's modulator moves.
+    pub moved: super::header::Moved,
     pub revision: u64,
 }
 
@@ -194,6 +196,7 @@ fn build<'a, M: 'a>(
         shift_down,
         scene_stop,
         blink_on,
+        moved,
         revision,
     } = state;
     let layout = layout_cache.get(project, revision);
@@ -266,6 +269,7 @@ fn build<'a, M: 'a>(
             .collect(),
         blink_on,
         selected_tracks,
+        moved: moved.clone(),
         revision,
         layout: Rc::clone(&layout),
         shift_down,
@@ -297,6 +301,7 @@ fn build<'a, M: 'a>(
         pointer: header_gestures.pointer.clone(),
         drag_viewport: Default::default(),
         drag_h: 0.,
+        moved: moved.clone(),
         revision,
         scenes: &project.scenes,
         selected_row,
@@ -330,6 +335,7 @@ fn build<'a, M: 'a>(
             .map(|follow| (follow.scene, follow.progress as f32)),
         follow_enabled: project.follow_actions_enabled,
         blink_on,
+        moved: moved.clone(),
         revision,
         focused,
     };
@@ -369,9 +375,9 @@ fn build<'a, M: 'a>(
             viewport.set((body_h, header_h));
         }
         let content_h = (header_h + project.scenes.len() as f32 * (CELL_H + GAP)).max(body_h);
-        // The hint's gap only adds scroll range once the tracks overflow; until then the
-        // blank space right of the last track already holds the hint.
-        let width = if width > track_viewport {
+        // The hint's gap only adds scroll range once the tracks fill the view; until then the empty space
+        // right of the last track already holds the hint. A sliver is no space to drop on or double-click.
+        let width = if width + ADD_TRACK_STRIP_W > track_viewport {
             width + ADD_TRACK_GAP_W
         } else {
             width
@@ -871,6 +877,9 @@ fn place<'a, M: 'a>(
 
 /// The gap after the last track, wide enough for the add-track hint.
 const ADD_TRACK_GAP_W: f32 = 230.0;
+/// The narrowest empty space that stands without that gap: a strip Live still takes a drop on (seen in
+/// Live 12.1 on 2026-12-31).
+const ADD_TRACK_STRIP_W: f32 = 20.0;
 /// Scene-selectable gutter between column regions, shared with footer spacing.
 const REGION_GAP: f32 = 6.0;
 /// Room kept clear on Main's right edge for the scene number.

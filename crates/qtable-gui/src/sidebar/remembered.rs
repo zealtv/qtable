@@ -20,6 +20,7 @@ struct Column {
     view: ColumnView,
     browser_width: f32,
     monitor_width: f32,
+    modulation_width: f32,
 }
 
 impl Default for Column {
@@ -29,33 +30,42 @@ impl Default for Column {
             view: ColumnView::default(),
             browser_width: DEFAULT_BROWSER_WIDTH,
             monitor_width: DEFAULT_BROWSER_WIDTH,
+            modulation_width: DEFAULT_BROWSER_WIDTH,
         }
     }
 }
 
 impl Column {
     fn of(app: &App) -> Self {
-        let [browser_width, monitor_width] = app.dividers.column_widths();
+        let [browser_width, monitor_width, modulation_width] = app.dividers.column_widths();
         Self {
             open: app.chrome.browser_open,
             view: app.sidebar.view,
             browser_width,
             monitor_width,
+            modulation_width,
         }
     }
 
     fn apply(self, app: &mut App) {
         app.chrome.browser_open = self.open;
         app.sidebar.view = self.view;
-        app.dividers
-            .set_column_widths([self.browser_width, self.monitor_width]);
+        app.dividers.set_column_widths(self.widths());
+    }
+
+    fn widths(self) -> [f32; ColumnView::COUNT] {
+        [
+            self.browser_width,
+            self.monitor_width,
+            self.modulation_width,
+        ]
     }
 
     fn read(path: &Path) -> Self {
         let text = fs::read_to_string(path).unwrap_or_default();
         let column: Self = ron::from_str(&text).unwrap_or_default();
         // A width too small or too large is held to the window's limits where it is used.
-        if column.browser_width.is_finite() && column.monitor_width.is_finite() {
+        if column.widths().iter().all(|width| width.is_finite()) {
             column
         } else {
             Self::default()

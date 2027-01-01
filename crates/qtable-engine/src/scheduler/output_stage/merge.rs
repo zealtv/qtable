@@ -155,6 +155,8 @@ fn merge_into(slot: &mut Slot, control: &Control, now: Instant) {
         slot.resend(now);
     }
     slot.source = Some(control.source);
+    // Its delay and what it holds may be others now, whatever moves it.
+    slot.forget_sample();
 }
 
 /// A slot for a parameter this stage didn't hold.

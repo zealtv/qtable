@@ -46,6 +46,11 @@ impl Log {
         &self.targets
     }
 
+    /// `targets`, to hold beside numbers given in it: the same `Arc` while a number means the same.
+    pub fn shared_targets(&self) -> &Arc<[FieldRef]> {
+        &self.targets
+    }
+
     /// The targets a write may stand on: none while the log is empty.
     pub fn written_targets(&self) -> &[FieldRef] {
         if self.is_empty() { &[] } else { &self.targets }
@@ -224,7 +229,8 @@ impl Automation {
             let Some(write) = self.log.newest(number as u32, state.folded, at) else {
                 continue;
             };
-            let field = Arc::make_mut(state.fields.entry(key.clone()).or_default());
+            let field =
+                Arc::make_mut((Arc::make_mut(&mut state.fields).entry(key.clone())).or_default());
             let voices: Vec<u64> = field
                 .drivers
                 .iter()
@@ -240,7 +246,7 @@ impl Automation {
                     state: write.state,
                     voices,
                 });
-            if let Some(indexed) = state.parameters.get_mut(&key.parameter) {
+            if let Some(indexed) = Arc::make_mut(&mut state.parameters).get_mut(&key.parameter) {
                 let indexed = Arc::make_mut(indexed);
                 if !indexed.fields.contains(key) {
                     indexed.fields.push(key.clone());
@@ -250,6 +256,7 @@ impl Automation {
                 }
             }
         }
+        state.inputs = offsets::inputs(&state.contributors, &state.parameters);
         state.folded = folded;
         Arc::new(state)
     }

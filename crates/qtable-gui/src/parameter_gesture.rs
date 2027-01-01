@@ -237,11 +237,29 @@ pub(crate) fn shown_value(app: &App, field: &FieldRef) -> Option<f64> {
     shown_from(app, field, Instant::now(), effective)
 }
 
+/// `shown_value` of a field known to be there, whose stored value the caller has at hand. Nothing is looked up in
+/// the set.
+pub(crate) fn shown_over(app: &App, field: &FieldRef, stored: f64) -> f64 {
+    let shown = shown_with(app, field, Instant::now(), effective, || Some(stored));
+    shown.unwrap_or(stored)
+}
+
 fn shown_from(
     app: &App,
     field: &FieldRef,
     now: Instant,
     source: impl FnOnce(&App, &FieldRef) -> Option<Effective>,
+) -> Option<f64> {
+    let stored = || Some(app.project().field(field)?.value);
+    shown_with(app, field, now, source, stored)
+}
+
+fn shown_with(
+    app: &App,
+    field: &FieldRef,
+    now: Instant,
+    source: impl FnOnce(&App, &FieldRef) -> Option<Effective>,
+    stored: impl FnOnce() -> Option<f64>,
 ) -> Option<f64> {
     // A hold is an On Release preview: a mode changed under it (undo, another client) hides it.
     if let Some(held) = app
@@ -251,7 +269,7 @@ fn shown_from(
     {
         return Some(held);
     }
-    let stored = app.project().field(field)?.value;
+    let stored = stored()?;
     // A fresh edit shows its stored value: the engine's published one lags it.
     if app.parameter_gesture.just_submitted(field, now) {
         return Some(stored);
@@ -288,38 +306,49 @@ pub(crate) fn menu<'a>(
     widget: iced::Element<'a, crate::Message>,
     subject: &crate::info::Subject,
 ) -> iced::Element<'a, crate::Message> {
-    menu_at(app, iced::alignment::Horizontal::Left, widget, subject)
+    menu_at(app, Default::default(), widget, subject)
 }
 
-/// `menu` with the LED at the top corner on `side`.
+/// `menu` with the marks at `place`.
 pub(crate) fn menu_at<'a>(
     app: &App,
-    side: iced::alignment::Horizontal,
+    place: crate::control::corner::Place,
     widget: iced::Element<'a, crate::Message>,
     subject: &crate::info::Subject,
 ) -> iced::Element<'a, crate::Message> {
-    let state = subject_field(app, subject).map(|field| automation_state(app, &field));
-    menu_over(app, side, widget, state.as_slice(), subject)
+    let field = subject_field(app, subject);
+    menu_over(app, place, widget, field.as_slice(), subject)
 }
 
-/// `menu_at` for a control over several arguments, in these `states`: its one LED says the control was
-/// taken from its clip if any of them was, else that a clip drives it if one drives any.
+/// `menu_at` for a control over the arguments `fields`: its one LED says the control was taken from its clip if
+/// any of them was, else that a clip drives it if one drives any. Its sine says that a modulator moves one.
 pub(crate) fn menu_over<'a>(
     app: &App,
-    side: iced::alignment::Horizontal,
+    place: crate::control::corner::Place,
     widget: iced::Element<'a, crate::Message>,
-    states: &[AutomationState],
+    fields: &[FieldRef],
     subject: &crate::info::Subject,
 ) -> iced::Element<'a, crate::Message> {
     use crate::control::automation_mark::Mark;
-    let marks = || states.iter().filter_map(|state| mark(*state));
-    let taken = marks().find(|mark| *mark == Mark::Overridden);
-    let mark = taken.or_else(|| marks().next());
-    iced::widget::mouse_area(crate::control::automation_mark::automation_mark_at(
-        side, widget, mark, &app.theme,
-    ))
-    .on_right_press(crate::Message::AutomationMenu(subject.clone()))
-    .into()
+    use crate::control::corner::{Marks, marked};
+    let led = |field| mark(automation_state(app, field));
+    let taken = fields.iter().filter_map(led);
+    let led = taken.max_by_key(|mark| *mark == Mark::Overridden);
+    let sine = crate::modulation_marks::sine(app, fields);
+    let clicked = sine.filter(|_| !place.typing);
+    let moved = clicked.and_then(|_| crate::modulation_marks::first_moved(app, fields));
+    let on_sine = moved.map(crate::sidebar::modulation::show);
+    let widget = marked(
+        place,
+        widget,
+        Marks { led, sine },
+        on_sine,
+        fields.first(),
+        &app.theme,
+    );
+    iced::widget::mouse_area(widget)
+        .on_right_press(crate::Message::AutomationMenu(subject.clone()))
+        .into()
 }
 
 /// The LED a control shows for its argument's state.
@@ -351,6 +380,7 @@ pub(crate) fn subject_track(
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
         | Subject::ReceiverImport(..)
+        | Subject::ReceiverOutput(_)
         | Subject::ReceiverApp(_)
         | Subject::Sent(_)
         | Subject::PresetFolder(_)

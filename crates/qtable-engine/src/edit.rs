@@ -36,6 +36,10 @@ pub use mappings::MappingEdit;
 pub(crate) use mappings::{deleted_mappings, remove_deleted_controls, restore_ranges};
 pub use placement::{PlacementPlan, placement_plan};
 mod mixer;
+mod modulation;
+pub use modulation::ModulationEdit;
+mod new_track;
+pub use new_track::NewTrackLoad;
 mod paste_tracks;
 mod preset;
 pub use preset::{Preset, PresetOutput};
@@ -95,11 +99,11 @@ pub enum ProjectEdit {
         /// As `AddDevice`'s.
         at: Option<crate::model::ChainGap>,
     },
-    /// Add a track at the end, as `AddTrack` does, and place a preset on it, as `LoadPreset` does. One
-    /// edit, so that its undo and its redo are a preset's load and send nothing (`silent`).
-    LoadPresetOnNewTrack {
+    /// Add a track at the end, as `AddTrack` does, and load a device, a preset or a receiver's import on
+    /// it. One edit, so that its undo and its redo are that load's, and as silent (`silent`).
+    LoadOnNewTrack {
         name: String,
-        preset: Box<Preset>,
+        load: NewTrackLoad,
     },
     /// Copies in chain order, directly after the last selected device. Each copied Surface gets
     /// its own copy of its definition (fresh id, same keys).
@@ -150,6 +154,17 @@ pub enum ProjectEdit {
     EditRemap {
         device: crate::model::DeviceId,
         edit: RemapEdit,
+    },
+    /// Change a modulator's rows, or what it keeps time with (`ModulationEdit`). Its other values are
+    /// parameters: `SetParameter` sets those.
+    EditModulation {
+        device: crate::model::DeviceId,
+        edit: ModulationEdit,
+    },
+    /// Add a modulator of this kind straight after the control's device, with a row on that control.
+    AddModulator {
+        target: crate::model::FieldRef,
+        kind: crate::model::NewDevice,
     },
     EditSurface {
         device: crate::model::DeviceId,
@@ -235,6 +250,14 @@ pub enum ProjectEdit {
     ToggleOutputInRoute {
         tracks: Vec<TrackId>,
         output: TrackId,
+    },
+    /// Add the Output at `destination` to the track's or group's route, keeping what the route holds: one
+    /// the set has, else a new one called `name`, with a number after it when that is taken. A track that
+    /// sent where its group does sends to that Output alone from then on, as when it is ticked by hand.
+    RouteTrackTo {
+        track: TrackId,
+        name: String,
+        destination: crate::model::Destination,
     },
     AddTrack {
         name: String,
@@ -607,12 +630,15 @@ pub fn apply(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, Mod
         ProjectEdit::EditSurface { .. }
             | ProjectEdit::EditTriggers { .. }
             | ProjectEdit::EditRemap { .. }
+            | ProjectEdit::EditModulation { .. }
             | ProjectEdit::EditDefinition { .. }
             | ProjectEdit::ReplaceDefinition { .. }
             | ProjectEdit::RemoveDevices { .. }
     );
     let mut report = apply_inner(&mut candidate, edit)?;
-    if conform {
+    // A row that goes takes the lanes on its Depth, on whichever track.
+    let rows_went = modulation::conform(project, &mut candidate, &mut report);
+    if conform || rows_went {
         envelopes::conform(project, &mut candidate, &mut report);
         mappings::conform_ranges(project, &mut candidate);
         // Event and envelope cleanup can affect the same clip; count it once.
@@ -749,9 +775,8 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::LoadPreset { track, preset, at } => {
             preset::load(project, track, *preset, at)?;
         }
-        ProjectEdit::LoadPresetOnNewTrack { name, preset } => {
-            let track = add_track(project, name);
-            preset::load(project, track, *preset, None)?;
+        ProjectEdit::LoadOnNewTrack { name, load } => {
+            report = new_track::apply(project, name, load)?;
         }
         ProjectEdit::DuplicateDevices { devices } => devices::duplicate(project, devices)?,
         ProjectEdit::MoveDevice { device, before } => {
@@ -794,6 +819,8 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::EditRemap { device, edit } => {
             report = remap::apply(project, device, edit)?;
         }
+        ProjectEdit::EditModulation { device, edit } => modulation::apply(project, device, edit)?,
+        ProjectEdit::AddModulator { target, kind } => modulation::add_for(project, target, kind)?,
         ProjectEdit::EditSurface { device, edit } => {
             report = surface::apply(project, device, edit)?
         }
@@ -855,6 +882,17 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::SetTrackRoutes { routes } => routes::set_routes(project, routes)?,
         ProjectEdit::ToggleOutputInRoute { tracks, output } => {
             routes::toggle_output_in_route(project, tracks, output)?
+        }
+        ProjectEdit::RouteTrackTo {
+            track,
+            name,
+            destination,
+        } => {
+            let output = match project.output_sending_to(&destination) {
+                Some(output) => output,
+                None => import::add_output(project, name, destination)?,
+            };
+            import::add_to_routes(project, vec![track], output)?;
         }
         ProjectEdit::AddTrack { name } => {
             add_track(project, name);

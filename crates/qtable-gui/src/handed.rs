@@ -22,7 +22,7 @@
 //!
 //! On other platforms a file comes as an argument, and nothing calls [`Inbox::hand`].
 use crate::app::App;
-use crate::browser::presets::{self, Onto};
+use crate::browser::{landing::Onto, presets};
 use crate::files::{Intent, NewSet, read_set, request_intent};
 use crate::messages::{FileMessage, Message};
 use crate::status::Severity;
@@ -267,7 +267,7 @@ pub(crate) fn place(app: &mut App, read: Read) {
                     Some(track) => Onto::Track { track, at: None },
                     None => Onto::NewTrack,
                 };
-                presets::put(app, &label, &preset, onto)
+                presets::put(app, &label, &label, &preset, onto)
             }
             Err(why) => Err(format!("Can't load {label}: {why}")),
         };

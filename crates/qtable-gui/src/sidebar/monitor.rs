@@ -16,7 +16,6 @@ use crate::control::{Button, Face, SizeRole, Text as TextKind, Toggle, ViewTab, 
 use crate::control_focus::{ControlOwner, View};
 use crate::device_chain::monitor_face::{self as face, Column, Feed, Lines, Watch};
 use crate::drafts::{Control, ControlId};
-use crate::focus::Focus;
 use crate::info::Id;
 use crate::messages::Message;
 use crate::source_name::Namer;
@@ -32,7 +31,7 @@ use std::time::{Instant, SystemTime};
 #[cfg(test)]
 mod cost_tests;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;
 
 /// The log lines the view shows.
 const LOG_LINES: usize = 500;
@@ -71,15 +70,13 @@ pub(crate) struct State {
     tap: Option<SentWatch>,
     /// What `watch` last read; None before the first read since the view came on screen.
     read_for: Option<Followed>,
-    /// Whether Device View had the keys when the column last didn't: only then do the chain's
-    /// selected devices narrow the view. They stay selected after a click on their track's
-    /// header, which asks for the whole track.
-    by_device: bool,
     /// The view was hidden while paused, so its counts belong to a log the engine may have
     /// started over.
     stale: bool,
     /// How far the rows are scrolled.
     offset: f32,
+    /// What the rows were of when another view took their place: the same comes back where it was.
+    left: Option<Followed>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +110,8 @@ fn following(app: &App, by_device: bool) -> Followed {
         let devices: Vec<_> = track
             .devices
             .iter()
+            // A modulator sends nothing and nothing passes it, so one selected narrows nothing.
+            .filter(|device| device.kind.capabilities().role != DeviceRole::Modulator)
             .filter(|device| selection.devices.contains(&device.id))
             .collect();
         match devices[..] {
@@ -287,14 +286,14 @@ impl State {
         }
         self.held
             .clone()
-            .unwrap_or_else(|| following(app, self.by_device))
+            .unwrap_or_else(|| following(app, app.sidebar.by_device))
     }
 
     /// Another set: its tracks and devices are others, whatever their ids. The view and the
     /// filter stay, as the column does.
     pub(crate) fn reset_for_project(&mut self) {
         self.held = None;
-        self.by_device = false;
+        self.left = None;
         self.settings.paused = false;
         self.restart();
     }
@@ -336,15 +335,10 @@ impl State {
 /// After every message: hold the tap while the view shows and let go of it after, release a Hold
 /// whose thing has gone, and read at once when what it follows changed.
 pub(crate) fn follow(app: &mut App) -> Task<Message> {
-    if app.focus != Focus::Browser {
-        app.sidebar.monitor.by_device =
-            app.focus == Focus::Detail && crate::device_chain::shown(app);
-    }
     if !super::shows(app, ColumnView::Monitor) {
         let state = &mut app.sidebar.monitor;
         if state.tap.take().is_some() {
-            // The list is gone from the window, and the next one starts at its top.
-            state.offset = 0.0;
+            state.left = state.read_for.clone();
             if state.paused() {
                 state.stale = true;
             } else {
@@ -360,6 +354,10 @@ pub(crate) fn follow(app: &mut App) -> Task<Message> {
     }
     if app.sidebar.monitor.tap.is_none() {
         app.sidebar.monitor.tap = Some(app.engine.watch_sent());
+        let state = &mut app.sidebar.monitor;
+        if state.paused() && state.left.take().is_some() {
+            return super::scroll_to(rows_id(), state.offset);
+        }
     }
     let state = &app.sidebar.monitor;
     if state.paused() || state.read_for.as_ref() == Some(&state.shown(app)) {
@@ -412,19 +410,23 @@ fn read(app: &mut App, freeze: bool) -> Task<Message> {
     }
     state.watch.feed = feed;
     state.read_for = Some(shown);
+    state.settle();
     if new {
+        let left = state.left.take();
+        if left.is_some() && left == state.read_for {
+            return super::scroll_to(rows_id(), state.offset);
+        }
         return to_top(app);
     }
-    state.settle();
     Task::none()
 }
 
 fn to_top(app: &mut App) -> Task<Message> {
     app.sidebar.monitor.offset = 0.0;
-    iced::widget::operation::scroll_to(rows_id(), scrollable::AbsoluteOffset { x: 0.0, y: 0.0 })
+    super::scroll_to(rows_id(), 0.0)
 }
 
-fn rows_id() -> iced::widget::Id {
+pub(super) fn rows_id() -> iced::widget::Id {
     iced::widget::Id::new("sidebar-monitor-rows")
 }
 
@@ -493,6 +495,34 @@ pub(crate) fn capture(app: &mut App, log: bool) {
         settings.filter = filter;
     }
     super::show(app, ColumnView::Monitor);
+}
+
+/// The view with a line that has just changed, one that did half the fade ago and one at rest, for a picture.
+#[cfg(test)]
+pub(crate) fn just_changed(app: &mut App) {
+    capture(app, false);
+    let now = Instant::now();
+    let output = app.project().outputs[0].id;
+    let fade = qtable_engine::activity::FADE_WINDOW;
+    let rows = [
+        ("/lamp/now", now),
+        ("/lamp/fading", now - fade / 2),
+        ("/lamp/rest", now - fade),
+    ];
+    let rows = rows.map(|(address, last_seen)| qtable_engine::sent::AddressRow {
+        output,
+        address: address.into(),
+        last_args: vec![qtable_engine::sent::OscType::Float(0.72)],
+        count: 24,
+        rate: 8.0,
+        last_seen,
+        source: qtable_engine::source::Source::Output(output),
+    });
+    app.sidebar.monitor.watch.feed = Feed {
+        at: now,
+        rows: rows.into(),
+        ..Feed::empty()
+    };
 }
 
 /// The columns that fit `width`, in their order, with their widths. Whole columns join as the

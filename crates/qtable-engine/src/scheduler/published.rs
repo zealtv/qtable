@@ -151,6 +151,10 @@ pub struct PublishedState {
     pub clip_positions: Vec<ClipPosition>,
     pub lane_positions: Vec<LanePosition>,
     pub automation: Vec<super::AutomationValue>,
+    /// Where each control a modulator moves stands, read with `automation`.
+    pub modulated: super::ModulatedValues,
+    /// Where each modulator's wave stands, read with `automation`.
+    pub waves: Vec<super::WavePlace>,
     /// The instant `automation` was read at; None before the first reading.
     pub automation_at: Option<Instant>,
     /// Each generator's stream: its faults, late ticks and stalls this session.

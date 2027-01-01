@@ -192,7 +192,11 @@ fn envelope_index_cost_probe() {
         let hand = median(500, |round| {
             index.update_parameters(&planner.project, at(round), &fields[..1]);
         });
-        let sync = median(200, |round| index.sync(&planner, &clock, at(1000 + round)));
+        super::super::changed::take_all_as_changed(true);
+        let sync = median(200, |round| {
+            index.sync(&planner, &clock, at(1000 + round));
+        });
+        super::super::changed::take_all_as_changed(false);
         println!(
             "envelope_index_cost 256 driven by {arm:?}: frame {frame:.2} us, wake {wake:.2} us, publish {publish:.2} us, copy {copy:.3} us, hand {hand:.1} us, sync {sync:.1} us"
         );

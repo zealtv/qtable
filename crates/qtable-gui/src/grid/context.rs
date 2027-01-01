@@ -1,5 +1,6 @@
-//! Right-click on a clip slot, track title or group track title, which opens its context menu.
-use super::{Action, Grid, Hit, column_at, hit_test_layout};
+//! Right-click on a clip slot, track title or group track title, which opens its context menu, or on the empty
+//! ground under and beside them.
+use super::{Action, CELL_H, GAP, Grid, Hit, column_at, hit_test_layout};
 use iced::Point;
 
 impl Grid<'_> {
@@ -7,6 +8,10 @@ impl Grid<'_> {
     pub(super) fn context_action(&self, p: Point) -> Option<Action> {
         if self.status_row {
             return None;
+        }
+        let rows = self.scenes.len() as f32 * (CELL_H + GAP);
+        if p.x >= self.layout.end() || p.y >= self.layout.header_h + rows {
+            return Some(Action::GroundMenu);
         }
         if p.y < self.layout.header_h {
             return self.header_menu_action(p);

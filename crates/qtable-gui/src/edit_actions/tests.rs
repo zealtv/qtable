@@ -195,6 +195,28 @@ fn a_row_write_says_how_many_smooth_points_became_corners() {
 }
 
 #[test]
+fn a_removal_says_the_lanes_and_the_modulations_that_went_with_it() {
+    let mut app = app();
+    let mut said = |removed_lanes, removed_modulations| {
+        let report = EditReport {
+            removed_lanes,
+            removed_in_clips: removed_lanes.min(1),
+            removed_modulations,
+            ..EditReport::default()
+        };
+        notify_removal(&mut app, &report, "Dimmer");
+        app.status.message().unwrap().to_owned()
+    };
+    assert_eq!(said(0, 0), "Removed Dimmer");
+    assert_eq!(said(2, 0), "Removed Dimmer and 2 lanes in 1 clip");
+    assert_eq!(said(0, 1), "Removed Dimmer and 1 modulation");
+    assert_eq!(
+        said(1, 2),
+        "Removed Dimmer, 1 lane in 1 clip and 2 modulations"
+    );
+}
+
+#[test]
 fn double_speed_says_what_it_rounded() {
     let said = |rounded_hits, rounded_points| {
         let report = EditReport {

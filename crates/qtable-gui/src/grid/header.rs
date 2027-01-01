@@ -2,7 +2,9 @@
 use super::layout::{Column, ColumnKey, column_at};
 use super::{Action, Grid, TrackId};
 use super::{FOLD_W, GAP, cache, draw};
+use crate::control::corner::Sine;
 use crate::control::pixels::Frame;
+use crate::control::sine;
 use crate::control::theme::ink_on;
 use crate::control::{ControlKind, Fold, Look as ControlLook, Theme};
 use crate::selection::{ColumnOwner, SelectionState, SelectionView};
@@ -124,6 +126,33 @@ pub(super) fn draw(
             col.fold(x),
             &ControlLook::glyph(Color::TRANSPARENT, ink),
         );
+    }
+}
+
+/// How far the sine stands from the end of the name's room, and its ground round it.
+const SINE_INSET: f32 = 5.0;
+const SINE_GROUND: f32 = 2.0;
+
+/// The tracks that carry the sine, and which one.
+pub(crate) type Moved = std::rc::Rc<[(TrackId, Sine)]>;
+
+/// The sine of a track that holds something the Mod tab's modulator moves, at the end of its name's room, where a
+/// short name leaves it clear. A track may have any colour, so it stands on the ground of a field.
+pub(super) fn sine(frame: &mut Frame, theme: &Theme, col: &Column, x: f32, moved: &Moved) {
+    let ColumnKey::Track(track) = col.key;
+    let Some((_, held)) = moved.iter().find(|(id, _)| *id == track) else {
+        return;
+    };
+    let name = col.name(x);
+    let size = sine::SIZE;
+    let at = iced::Point::new(
+        name.x + name.width - SINE_INSET - size.width,
+        name.y + (name.height - size.height) / 2.0,
+    );
+    let ground = iced::Rectangle::new(at, size).expand(SINE_GROUND);
+    draw::rect(frame, ground, theme.field_background);
+    for area in sine::drawn(theme.pixels, at) {
+        draw::rect(frame, area, held.ink(theme));
     }
 }
 

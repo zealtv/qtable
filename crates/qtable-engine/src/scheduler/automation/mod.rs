@@ -4,6 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::changed::Changed;
+use super::modulation::Modulators;
 use super::parameter_controls::{SendTemplate, SendValues};
 use super::{Planner, Timeline, delay, marks};
 use crate::clock::{InternalClock, TempoClock};
@@ -77,6 +79,8 @@ impl std::ops::Deref for Driver {
 type LastRead<'a> = Option<(&'a LaneDriver, [f64; MAX_LANE_NUMBERS])>;
 
 impl LaneDriver {
+    /// As it was when the driver was built. A state that keeps the driver has seen that the lane, the
+    /// region and the argument are the same since; what else the clip holds may not be.
     fn clip(&self) -> &Clip {
         self.project.tracks[self.track]
             .clip(self.slot)
@@ -240,7 +244,7 @@ impl Field {
     }
 }
 
-/// A parameter with driven fields (or one an offset moves), indexed when its state is built so
+/// A parameter with driven fields (or one a modulator moves), indexed when its state is built so
 /// frames needn't search.
 #[derive(Clone)]
 struct Driven {
@@ -251,6 +255,10 @@ struct Driven {
     positions: Arc<[Position]>,
     /// The two ends of each span among the arguments, which go out in order; almost always none.
     spans: Arc<[[usize; 2]]>,
+    /// The modulators' rows on its arguments; none on most.
+    rows: Box<[offsets::Row]>,
+    /// Whether the last row on it has just gone, so that what sets it is said again (`LetGo`).
+    let_go: bool,
 }
 
 /// One argument of an indexed parameter, in the parameter's order.
@@ -259,6 +267,8 @@ pub(super) struct Position {
     pub key: FieldRef,
     /// Whether an envelope, a held value or an override sets it in this state.
     pub driven: bool,
+    /// Whether a modulator moves it.
+    pub moved: bool,
     /// Its number in the write log, where a setter line may write it.
     target: Option<u32>,
 }
@@ -267,8 +277,18 @@ pub(super) struct Position {
 pub(super) struct Setters<'a> {
     pub template: &'a SendTemplate,
     pub positions: &'a [Position],
-    /// Whether any argument is driven; with none, the stored values stand and nothing is sampled.
+    /// Whether any argument is driven; with none, and none moved, the stored values stand and
+    /// nothing is sampled.
     pub driven: bool,
+    state: &'a State,
+    indexed: &'a Driven,
+}
+
+impl Setters<'_> {
+    /// Whether anything but the stored values stands here.
+    fn sampled(&self) -> bool {
+        self.driven || !self.indexed.rows.is_empty() || self.indexed.let_go
+    }
 }
 
 /// The stored value of an argument where `sample` sends nothing because no state reaches back to
@@ -285,8 +305,10 @@ struct State {
     project: Arc<Project>,
     at: Instant,
     clock: InternalClock,
-    fields: HashMap<FieldRef, Arc<Field>>,
-    parameters: HashMap<ParameterRef, Arc<Driven>>,
+    /// Shared by the states of syncs that found nothing of theirs changed (`Automation::keeps`).
+    fields: Arc<HashMap<FieldRef, Arc<Field>>>,
+    /// Shared as `fields` is.
+    parameters: Arc<HashMap<ParameterRef, Arc<Driven>>>,
     /// The Device On parameters among `parameters` (`DEVICE_ON`), found by device without
     /// building a key: almost always none or a few.
     switches: Arc<[ParameterRef]>,
@@ -294,6 +316,24 @@ struct State {
     spanned: Arc<[ParameterRef]>,
     /// The first write in the log this state doesn't hold.
     folded: u64,
+    /// What the numbers in `parameters` mean in the log (`Position::target`).
+    targets: Arc<[FieldRef]>,
+    /// The modulators the rows of `parameters` belong to.
+    contributors: Arc<[Arc<dyn Offset>]>,
+    /// What each of them reads, from `parameters`.
+    inputs: offsets::Inputs,
+    /// The launches they count from.
+    launches: Arc<offsets::Launches>,
+    /// Where each that counts seconds has got to.
+    runs: Arc<[Option<offsets::Run>]>,
+    /// While the transport is stopped, where each one's wave stood when it stopped.
+    waves: Arc<[Option<f64>]>,
+    /// When the transport last started, while it runs.
+    played: Option<Instant>,
+    /// What `contributors` move.
+    moved: Arc<offsets::Moved>,
+    /// What modulators moved until a moment ago and move no longer.
+    let_go: Box<[offsets::LetGo]>,
 }
 impl State {
     fn held_value(&self, field: &FieldRef, at: Instant) -> Option<f64> {
@@ -414,22 +454,16 @@ pub(super) struct Automation {
     sources: Vec<Source>,
     /// Recomputed on structural syncs; value edits cannot change output delays.
     history_delay: Duration,
-    /// Parameters indexed whether or not anything drives them, because an offset may move them.
-    also: Arc<[ParameterRef]>,
+    /// The modulators as the latest sync found them.
+    modulators: Modulators,
     /// What setter lines wrote, never an edit.
     log: Log,
+    /// How many syncs kept what the one before built.
+    #[cfg(test)]
+    pub kept: usize,
 }
 
 impl Automation {
-    /// Index these parameters at every sync from now on, driven or not.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "offset contributors arrive with the modulators")
-    )]
-    pub fn index_also(&mut self, parameters: Arc<[ParameterRef]>) {
-        self.also = parameters;
-    }
-
     pub fn anchor(&self) -> Option<Instant> {
         self.history.last().map(|s| s.at)
     }
@@ -438,7 +472,8 @@ impl Automation {
     /// command changes the clock or the project and always syncs; a consumed scene follow action
     /// that changes the tempo or signature changes the clock too, and the worker syncs for it
     /// without asking here. Otherwise a consumed event can only add, end or remove voices. A
-    /// voice whose end has passed holds its end value either way.
+    /// voice whose end has passed holds its end value either way. A launch counts for the modulators of its
+    /// track that start again there, whether its clip has a lane or not.
     pub fn changes(&self, planner: &Planner, clock: &InternalClock, at: Instant) -> bool {
         let (Some(project), Some(ticks)) = (&self.project, clock.fractional_ticks_at(at)) else {
             return true;
@@ -449,10 +484,14 @@ impl Automation {
         let live = |sources: &[Source]| -> Vec<Source> {
             sources.iter().filter(|s| s.live(ticks)).cloned().collect()
         };
+        let last = self.history.last();
         live(&self.sources) != live(&sources(planner))
+            || last.is_some_and(|state| state.launches.changed(planner, ticks, at))
     }
-    /// Rebuild at a command or voice transition, never on a frame or spin iteration.
-    pub fn sync(&mut self, planner: &Planner, clock: &InternalClock, at: Instant) {
+    /// Take up what a command or a voice transition changed, never on a frame or spin iteration.
+    /// Returns whether it changed nothing here (`keeps`): then every value from `at` on is what it was
+    /// going to be, and a sample taken before stands.
+    pub fn sync(&mut self, planner: &Planner, clock: &InternalClock, at: Instant) -> bool {
         // After a stall that takes in a scene's tempo change, the clock has moved on to the change
         // while events from before it are still to be handled, and it places no instant before the
         // change. The last state's clock still has the change to come, so it places both sides:
@@ -478,10 +517,160 @@ impl Automation {
             .project
             .as_ref()
             .is_some_and(|previous| Arc::ptr_eq(previous, project));
-        let mut fields = HashMap::new();
+        let changed = match &self.project {
+            Some(previous) if !unchanged => Changed::between(previous, project),
+            _ => Changed::default(),
+        };
         let old = self.history.last().map(|state| self.folded(state, at));
         let folded = old.as_ref().map_or(self.write_mark(), |old| old.folded);
-        if let Some(old) = &old {
+        if !unchanged {
+            self.modulators.take(project);
+        }
+        let played = clock.is_playing().then(|| {
+            // The clock forgets where beat 0 was once its tempo changes.
+            let before = old.as_ref().and_then(|old| old.played);
+            clock.instant_at(BeatTime::ZERO).or(before).unwrap_or(at)
+        });
+        let launches = Self::launches(
+            self.modulators.all(),
+            planner,
+            clock,
+            old.as_deref(),
+            played,
+            at,
+        );
+        let sources = sources(planner);
+        let kept = old.as_ref().filter(|old| {
+            self.keeps(old, project, clock, &sources, &changed)
+                && old.played == played
+                && !old.launches.differ(&launches, clock, at)
+        });
+        let keeps = kept.is_some();
+        let state = match kept {
+            Some(old) => State {
+                project: Arc::clone(project),
+                at,
+                ..(**old).clone()
+            },
+            None => State {
+                folded,
+                runs: Self::runs(self.modulators.all(), project, old.as_deref(), played, at),
+                launches: Arc::new(launches),
+                played,
+                ..self.built(project, clock, at, old.as_deref(), &sources, unchanged)
+            },
+        };
+        let at = state.at;
+        self.sources = sources;
+        #[cfg(test)]
+        {
+            self.kept += usize::from(keeps);
+        }
+        marks::mark("sync.built");
+        // A changed definition must also invalidate past histories for removed identities. Each was
+        // there at the last sync, so only a device that changed since can have lost one.
+        for state in self.history.iter_mut().filter(|_| !changed.no_device()) {
+            let gone =
+                |key: &FieldRef| changed.parameter(&key.parameter) && project.field(key).is_none();
+            if state.fields.keys().any(gone) {
+                let state = Arc::make_mut(state);
+                Arc::make_mut(&mut state.fields).retain(|key, _| !gone(key));
+            }
+        }
+        marks::mark("sync.pruned");
+        self.project = Some(Arc::clone(project));
+        // Commands retain their arrival time while due packets go first. A command can
+        // therefore supersede a state published a little later during that drain.
+        let keep = self.history.partition_point(|state| state.at < at);
+        self.history.truncate(keep);
+        self.history.push(Arc::new(state));
+        self.let_off();
+        self.restate();
+        let largest = project
+            .tracks
+            .iter()
+            .flat_map(|t| {
+                project
+                    .routed_outputs(t.id)
+                    .map(move |o| project.send_delay_ms(t.id, o.id))
+            })
+            .fold(0.0, f64::max);
+        self.history_delay = Duration::from_secs_f64(largest / 1000.0);
+        self.prune(at);
+        keeps
+    }
+
+    /// Whether what `old` holds, the last state with the writes since folded in, is what `built` would
+    /// give for this sync, so that a state can share it. Each thing `built` reads is compared, and
+    /// where one may differ the answer is no:
+    ///
+    /// - the clock, which places the envelopes and what they hold;
+    /// - the voices' lanes (`sources`), with what each says and the region it loops;
+    /// - the devices of everything indexed, all the lanes drive among it, and of every modulator's row,
+    ///   whose argument may be new: with the same devices, every argument has its place, its range and
+    ///   its stored value still;
+    /// - the modulators and the setter lines' targets, which the index names by number. All that a modulator
+    ///   reads is indexed as well, so its device is among those above.
+    ///
+    /// The launches the modulators count from, and the start of the transport's run, are compared beside this.
+    ///
+    /// What a modulator has just let go of is sampled for a time and then dropped, so that is built.
+    fn keeps(
+        &self,
+        old: &State,
+        project: &Project,
+        clock: &InternalClock,
+        sources: &[Source],
+        changed: &Changed,
+    ) -> bool {
+        if old.clock != *clock
+            || !old.let_go.is_empty()
+            || !Arc::ptr_eq(&old.contributors, self.modulators.all())
+            || !Arc::ptr_eq(&old.targets, self.log.shared_targets())
+            || self.sources != sources
+        {
+            return false;
+        }
+        let Some(before) = &self.project else {
+            return false;
+        };
+        let same_lane = |source: &Source| {
+            let was = before.clip(source.track, source.slot);
+            let is = project.clip(source.track, source.slot);
+            was.zip(is).is_some_and(|(was, is)| {
+                was.region() == is.region()
+                    && was.lanes.get(source.lane) == is.lanes.get(source.lane)
+            })
+        };
+        if !(sources.iter().filter(|s| changed.track(s.track))).all(same_lane) {
+            return false;
+        }
+        if changed.no_device() {
+            return true;
+        }
+        let mut rows = self
+            .modulators
+            .all()
+            .iter()
+            .flat_map(|offset| offset.rows());
+        !old.parameters.keys().any(|key| changed.parameter(key))
+            && !rows.any(|row| changed.parameter(&row.parameter))
+    }
+
+    /// The state of a sync at `at`, built anew: what the envelopes and the hands leave from `old`, a
+    /// driver for each of `sources`, and an index of all they and the modulators move. It starts at
+    /// `State::at`, a little before `at` where a launch does.
+    fn built(
+        &self,
+        project: &Arc<Project>,
+        clock: &InternalClock,
+        at: Instant,
+        old: Option<&State>,
+        sources: &[Source],
+        unchanged: bool,
+    ) -> State {
+        let mut fields: HashMap<FieldRef, Arc<Field>> = HashMap::new();
+        if let Some(old) = old {
             for key in old.fields.keys() {
                 let Some(current) = project.field(key) else {
                     continue;
@@ -532,8 +721,7 @@ impl Automation {
             }
         }
         marks::mark("sync.carried");
-        let sources = sources(planner);
-        for source in &sources {
+        for source in sources {
             let Some(envelope) = project
                 .clip(source.track, source.slot)
                 .and_then(|clip| clip.lanes[source.lane].envelope())
@@ -602,30 +790,22 @@ impl Automation {
             .filter_map(|source| clock.instant_at(source.launch))
             .filter(|&start| start < at)
             .fold(at, Instant::min);
-        self.sources = sources;
         for field in fields.values_mut() {
             Arc::make_mut(field).drivers.sort_by_key(|d| d.launch);
         }
         marks::mark("sync.drivers");
-        // A changed definition must also invalidate past histories for removed identities.
-        for state in self.history.iter_mut().filter(|_| !unchanged) {
-            if state.fields.keys().any(|key| project.field(key).is_none()) {
-                Arc::make_mut(state)
-                    .fields
-                    .retain(|key, _| project.field(key).is_some());
-            }
-        }
-        marks::mark("sync.pruned");
-        self.project = Some(Arc::clone(project));
-        // Commands retain their arrival time while due packets go first. A command can
-        // therefore supersede a state published a little later during that drain.
-        let keep = self.history.partition_point(|state| state.at < at);
-        self.history.truncate(keep);
         let targets: Option<HashMap<&FieldRef, u32>> =
             (!self.log.targets().is_empty()).then(|| self.log.targets().iter().zip(0..).collect());
+        let contributors = Arc::clone(self.modulators.all());
+        let stopped = old.filter(|_| !clock.is_playing());
+        let held = stopped.map_or_else(HashMap::new, |old| self.held_from(old, at));
+        let waves =
+            stopped.map_or_else(Arc::default, |old| self.waves_held(&contributors, old, at));
+        let rows = offsets::Rows::of(&contributors, &held);
         let mut parameters: HashMap<ParameterRef, Arc<Driven>> = HashMap::new();
         let index = |target: &ParameterRef| {
             let parameter = project.parameter(target)?;
+            let rows = rows.on(target, &parameter);
             Some(Arc::new(Driven {
                 fields: Vec::new(),
                 template: Arc::new(SendTemplate::new(&parameter)),
@@ -634,18 +814,22 @@ impl Automation {
                 positions: parameter
                     .fields
                     .iter()
-                    .map(|f| {
+                    .enumerate()
+                    .map(|(position, f)| {
                         let key = FieldRef {
                             parameter: target.clone(),
                             field: f.key.clone().into_owned(),
                         };
                         Position {
                             driven: fields.contains_key(&key),
+                            moved: rows.iter().any(|row| row.moves(position)),
                             target: targets.as_ref().and_then(|t| t.get(&key).copied()),
                             key,
                         }
                     })
                     .collect(),
+                rows,
+                let_go: false,
             }))
         };
         for key in fields.keys() {
@@ -657,14 +841,44 @@ impl Automation {
             .fields
             .push(key.clone());
         }
-        let written = self.log.targets().iter().map(|field| &field.parameter);
-        for target in self.also.iter().chain(written) {
+        for target in self.log.targets().iter().map(|field| &field.parameter) {
             if !parameters.contains_key(target)
                 && let Some(driven) = index(target)
             {
                 parameters.insert(target.clone(), driven);
             }
         }
+        for target in rows.parameters() {
+            // One whose every row is refused stands as if none were there.
+            if !parameters.contains_key(target)
+                && let Some(driven) = index(target).filter(|driven| !driven.rows.is_empty())
+            {
+                parameters.insert(target.clone(), driven);
+            }
+        }
+        for target in contributors.iter().flat_map(|offset| offset.reads()) {
+            if !parameters.contains_key(target)
+                && let Some(driven) = index(target)
+            {
+                parameters.insert(target.clone(), driven);
+            }
+        }
+        let let_go: Box<[_]> = (old.into_iter())
+            .flat_map(|old| offsets::let_go(&old.moved, &old.let_go, at))
+            .filter(|gone| {
+                // Its row may have come back, and its device may be gone.
+                let target = &gone.parameter;
+                if !parameters.contains_key(target) {
+                    parameters.extend(index(target).map(|driven| (target.clone(), driven)));
+                }
+                let Some(driven) = parameters.get_mut(target).filter(|d| d.rows.is_empty()) else {
+                    return false;
+                };
+                Arc::make_mut(driven).let_go = true;
+                true
+            })
+            .collect();
+        let moved = rows.moved(&parameters, old.map(|old| &old.moved));
         let switches = parameters
             .keys()
             .filter(|parameter| parameter.key.0 == DEVICE_ON)
@@ -675,28 +889,25 @@ impl Automation {
             .filter(|(_, driven)| !driven.spans.is_empty())
             .map(|(parameter, _)| parameter.clone())
             .collect();
-        self.history.push(Arc::new(State {
+        State {
             project: Arc::clone(project),
             at,
             clock: clock.clone(),
-            fields,
-            parameters,
+            fields: Arc::new(fields),
+            inputs: offsets::inputs(&contributors, &parameters),
+            parameters: Arc::new(parameters),
             switches,
             spanned,
-            folded,
-        }));
-        self.restate();
-        let largest = project
-            .tracks
-            .iter()
-            .flat_map(|t| {
-                project
-                    .routed_outputs(t.id)
-                    .map(move |o| project.send_delay_ms(t.id, o.id))
-            })
-            .fold(0.0, f64::max);
-        self.history_delay = Duration::from_secs_f64(largest / 1000.0);
-        self.prune(at);
+            folded: 0,
+            targets: Arc::clone(self.log.shared_targets()),
+            contributors: Arc::clone(&contributors),
+            launches: Arc::default(),
+            runs: Arc::default(),
+            waves,
+            played: None,
+            moved,
+            let_go,
+        }
     }
 
     fn prune(&mut self, at: Instant) {
@@ -722,13 +933,20 @@ impl Automation {
         state.at = at;
         state.project = Arc::clone(project);
         for key in manual {
-            if let Some(indexed) = state.parameters.get_mut(&key.parameter)
+            if state.parameters.contains_key(&key.parameter)
                 && let Some(parameter) = project.parameter(&key.parameter)
-                && let Some(position) = parameter.fields.iter().position(|f| *f.key == key.field)
+                && let Some(indexed) = Arc::make_mut(&mut state.parameters).get_mut(&key.parameter)
             {
-                Arc::make_mut(&mut Arc::make_mut(indexed).base)[position] =
-                    parameter.fields[position].value;
+                // Every argument's: an end of a span pushes the other, which the edit doesn't name, and
+                // the syncs to come may keep this index.
+                Arc::make_mut(indexed).base = parameter.fields.iter().map(|f| f.value).collect();
             }
+        }
+        if !state.contributors.is_empty() {
+            // One of them may be what a modulator reads, or the rate it counts seconds by.
+            state.inputs = offsets::inputs(&state.contributors, &state.parameters);
+            let played = state.played;
+            state.runs = Self::runs(&state.contributors, project, Some(&state), played, at);
         }
         let keep = self.history.partition_point(|s| s.at < at);
         self.history.truncate(keep);
@@ -753,7 +971,10 @@ impl Automation {
             return;
         };
         for key in manual {
-            let Some(field) = state.fields.get_mut(key) else {
+            if !state.fields.contains_key(key) {
+                continue;
+            }
+            let Some(field) = Arc::make_mut(&mut state.fields).get_mut(key) else {
                 continue;
             };
             let field = Arc::make_mut(field);
@@ -795,17 +1016,31 @@ impl Automation {
             }
         }
         if let Some(only) = reenable {
-            for (key, field) in &mut state.fields {
+            for (key, field) in Arc::make_mut(&mut state.fields) {
                 if only.as_ref().is_none_or(|only| only.contains(key))
                     && field
                         .overridden
                         .as_ref()
                         .is_some_and(|o| o.state.overridden())
                 {
-                    Arc::make_mut(field).overridden = None;
+                    let field = Arc::make_mut(field);
+                    // With no clip playing on it the control stays where it was put. A sync that built
+                    // this state has it held there already; one that kept may hold what stood before.
+                    if let Some(by) = field.overridden.take() {
+                        field.held = Some(by.value);
+                    }
                 }
             }
         }
+        self.let_off();
+    }
+
+    /// Whether the states in force at the musical instants `a` and `b` hold the same: they are one, or
+    /// syncs that kept lie between them.
+    pub fn same_state(&self, a: Instant, b: Instant) -> bool {
+        self.state(a).zip(self.state(b)).is_some_and(|(a, b)| {
+            Arc::ptr_eq(&a.fields, &b.fields) && Arc::ptr_eq(&a.parameters, &b.parameters)
+        })
     }
 
     fn state(&self, at: Instant) -> Option<&State> {
@@ -940,6 +1175,17 @@ impl Automation {
     ) -> Option<Setters<'a>> {
         let state = self.state(musical)?;
         let indexed = state.parameters.get(target)?;
+        self.setters_of(state, indexed, musical, values)
+    }
+
+    /// `setters`, for a parameter `state` indexes.
+    fn setters_of<'a>(
+        &'a self,
+        state: &'a State,
+        indexed: &'a Driven,
+        musical: Instant,
+        values: &mut [f64; FieldDef::MAX_ARGUMENTS],
+    ) -> Option<Setters<'a>> {
         let mut driven = false;
         let logged = !self.log.is_empty();
         let mut last = None;
@@ -971,6 +1217,8 @@ impl Automation {
             template: &indexed.template,
             positions: &indexed.positions,
             driven,
+            state,
+            indexed,
         })
     }
 
@@ -1068,14 +1316,12 @@ impl Automation {
     pub fn sample(&self, target: &ParameterRef, at: Instant, delay_ms: f64) -> Option<SendValues> {
         let musical = delay::shift(at, -delay_ms)?;
         let mut values = [0.0; FieldDef::MAX_ARGUMENTS];
-        let setters = self.setters(target, musical, &mut values)?;
-        if !setters.driven {
+        let standing = self.standing_at(target, musical, &mut values)?;
+        if !standing.sampled() {
             return None;
         }
-        setters.template.sample(
-            values[..setters.positions.len()].iter().copied(),
-            std::iter::repeat(0.0),
-        )
+        let len = standing.positions.len();
+        standing.template.sample(values[..len].iter().copied())
     }
 }
 
@@ -1083,6 +1329,7 @@ impl Automation {
 mod colour_tests;
 #[cfg(test)]
 mod cost_tests;
+mod offsets;
 #[cfg(test)]
 mod path_tests;
 #[cfg(test)]
@@ -1091,4 +1338,6 @@ mod wake;
 mod writes;
 #[cfg(test)]
 mod writes_tests;
+pub use offsets::{ModulatedValues, WavePlace};
+pub(super) use offsets::{Motion, Offset, When};
 use writes::Log;

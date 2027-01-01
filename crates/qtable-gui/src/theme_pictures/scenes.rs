@@ -3,6 +3,8 @@ use super::*;
 use crate::completion::tests as typing;
 use crate::context_menu::{MenuTarget, OpenMenu};
 use crate::control::xy_path::tests as xy_path;
+use crate::control_focus::View;
+use crate::drafts::{ControlId, DraftKey, LfoField};
 use crate::grid::Action as Grid;
 use crate::inspector::{Message as Inspector, event_editor, lane_view};
 use crate::overlay::Overlay;
@@ -166,6 +168,64 @@ pub(super) const ALL: &[Scene] = &[
     ("remap-variable-closed", || {
         remap_send_as(false, "strings, brass, choir")
     }),
+    ("lfo", || lfo(2)),
+    ("lfo-many", || lfo(8)),
+    ("lfo-new", || lfo(0)),
+    ("lfo-in-the-tab", lfo_in_the_tab),
+    ("lfo-row-menu", lfo_row_menu),
+    ("lfo-off", lfo_off),
+    ("lfo-depth", lfo_depth),
+    ("lfo-menu", || lfo_menu(1)),
+    ("lfo-menu-many", || lfo_menu(60)),
+    ("lfo-menu-pad", lfo_menu_pad),
+    ("moved", || moved::every_kind(moved::State::Playing)),
+    ("moved-off", || moved::every_kind(moved::State::Off)),
+    ("moved-held", || moved::every_kind(moved::State::Held)),
+    ("moved-hand-slider", || {
+        moved::under_a_hand("Speed", 24.0, 0.0)
+    }),
+    ("moved-hand-steps", || {
+        moved::under_a_hand("Voices", 40.0, 0.0)
+    }),
+    ("moved-hand-dial", || {
+        moved::under_a_hand("Gain", 0.0, -20.0)
+    }),
+    ("moved-hand-number", || {
+        moved::under_a_hand("Rate", 0.0, -20.0)
+    }),
+    ("moved-hand-pad", || {
+        moved::under_a_hand("Beam X", 24.0, -12.0)
+    }),
+    ("moved-hand-span", || {
+        moved::under_a_hand("Window Low", 10.0, 0.0)
+    }),
+    ("moved-together", moved::together),
+    ("moved-particles", || {
+        moved::device_of(boxes::particles(), 0)
+    }),
+    ("moved-delivery", || {
+        moved::device_of(delivery_app(true).0, 2)
+    }),
+    ("moved-remap", || {
+        moved::device_of(remap_freq(true, None).app, 1)
+    }),
+    ("moved-told", moved::told_of),
+    ("moved-menu", moved::menu),
+    ("mod-tab-lfo", mod_tab::of_an_lfo),
+    ("mod-tab-open", mod_tab::of_an_opened_device),
+    ("mod-tab-control", mod_tab::of_a_control),
+    ("mod-tab-pad", mod_tab::of_a_pad),
+    ("mod-tab-all", mod_tab::of_the_set),
+    ("mod-tab-none", mod_tab::of_a_set_with_none),
+    ("mod-tab-long", mod_tab::of_long_names),
+    ("mod-tab-filter", mod_tab::of_a_filter),
+    ("mod-tab-menu", mod_tab::of_a_control_menu),
+    ("mod-tab-twins", mod_tab::of_twins),
+    ("mod-tab-add", mod_tab::of_a_row_to_add),
+    ("mod-tab-adds", || mod_tab::under_the_pointer("Haze")),
+    ("mod-tab-adds-pad", || mod_tab::under_the_pointer("Beam")),
+    ("mod-tab-cannot", || mod_tab::under_the_pointer("Strobe")),
+    ("mod-tab-new", mod_tab::of_a_new_lfo),
     ("devices", devices),
     ("device-off", device_off),
     ("dial-focused", dial_focused),
@@ -181,7 +241,9 @@ pub(super) const ALL: &[Scene] = &[
     ("menu-sections", menu_sections),
     ("menu-route", menu_route),
     ("map-mode", || shown(boxes::mapping())),
+    ("menu-ground", menu_ground),
     ("monitor-view", monitor_view),
+    ("monitor-changed", monitor_changed),
     ("status-error", status_error),
     ("status-notice", || said(crate::status::Severity::Notice)),
     ("status-plain", || said(crate::status::Severity::Plain)),
@@ -1922,6 +1984,21 @@ fn monitor_view() -> Window {
     shown(app)
 }
 
+fn monitor_changed() -> Window {
+    let mut app = demo();
+    crate::sidebar::monitor::just_changed(&mut app);
+    shown(app)
+}
+
+/// A right-click under the clips of a set with one scene.
+fn menu_ground() -> Window {
+    let mut window = shown(boxes::load("../../examples/modulators.qtable"));
+    window.click_with(Point::new(620.0, 150.0), mouse::Button::Right);
+    let target = window.app.menu_target();
+    assert_eq!(target, Some(MenuTarget::Ground));
+    window
+}
+
 /// The status bar saying what went wrong, and the field that caused it.
 fn status_error() -> Window {
     let mut app = demo();
@@ -2089,4 +2166,417 @@ fn map_mode_keys() -> Window {
     bind(&mut app, "g", ControlRef::ClipSlot { track, scene });
     boxes::send(&mut app, Message::Map(Action::ToggleKey));
     shown(app)
+}
+
+/// A Surface, and an LFO after it that moves its first `rows` controls, the set playing.
+pub(super) fn lfo(rows: usize) -> Window {
+    use crate::device_chain::lfo_face::tests::{Moved, moved};
+    use qtable_engine::scheduler::{ModulatedValues, WavePlace};
+    let Moved {
+        mut window,
+        lfo,
+        controls,
+        ..
+    } = moved(rows.max(2), rows);
+    let app = &mut window.app;
+    for (at, target) in controls.iter().enumerate() {
+        let target = target.clone();
+        let values = vec![(target.field, 0.2 + 0.1 * at as f64)];
+        let target = target.parameter;
+        edit(app, ProjectEdit::SetParameter { target, values });
+    }
+    app.snapshot.playing = true;
+    app.snapshot.waves = vec![WavePlace {
+        device: lfo,
+        place: 0.15,
+    }];
+    let moved = 0..controls[..rows].len();
+    app.snapshot.modulated = ModulatedValues {
+        fields: controls[..rows].into(),
+        values: moved.map(|at| 0.35 + 0.1 * at as f64).collect(),
+    };
+    window.sized(WIDE)
+}
+
+/// The one the Mod tab is about: the key on its title is lit, and its second row, which has been clicked, is selected.
+fn lfo_in_the_tab() -> Window {
+    let mut window = lfo(2);
+    let (lfo, row) = first_row(&window, 1);
+    crate::sidebar::modulation::open(&mut window.app, lfo, Some(row));
+    boxes::send(&mut window.app, Message::Tick);
+    window
+}
+
+/// The menu of its first row.
+fn lfo_row_menu() -> Window {
+    let mut window = lfo(2);
+    let (lfo, row) = first_row(&window, 0);
+    let at = Point::new(560.0, 520.0);
+    let target = MenuTarget::LfoRow(lfo, row);
+    (window.app).open_overlay(Overlay::Context(OpenMenu { at, target }));
+    window
+}
+
+fn first_row(window: &Window, place: usize) -> (qtable_engine::model::DeviceId, u32) {
+    let (_, lfo) = window.app.project().modulators().next().unwrap();
+    (lfo.id, lfo.kind.modulation()[place].id)
+}
+
+/// A click into the Depth of an LFO's first row.
+fn lfo_depth() -> Window {
+    let mut window = lfo(2);
+    press_number(&mut window, View::Track, 0, |row| LfoField::Depth(row.id));
+    window
+}
+
+/// Clicks into the number box in `view` that `field` names for the row at `place` of the set's first LFO.
+pub(super) fn press_number(
+    window: &mut Window,
+    view: View,
+    place: usize,
+    field: fn(&qtable_engine::model::ModulationRow) -> LfoField,
+) -> ControlId {
+    let tracks = window.app.project().tracks.iter();
+    let mut devices = tracks.flat_map(|track| track.devices.iter());
+    let (device, row) = devices
+        .find_map(|device| Some((device.id, device.kind.modulation().get(place)?)))
+        .expect("a row");
+    let key = DraftKey::Lfo(device, field(row));
+    let control = ControlId::field(view, key);
+    window.rest();
+    let at = window.bounds(control).center();
+    window.click(at);
+    assert!(window.app.control_focus.has(control), "{control:?}");
+    control
+}
+
+fn lfo_off() -> Window {
+    let mut window = lfo(2);
+    let app = &mut window.app;
+    let device = app.project().modulators().next().unwrap().1.id;
+    let active = false;
+    edit(
+        app,
+        ProjectEdit::SetDevicesActive {
+            devices: vec![device],
+            active,
+        },
+    );
+    app.snapshot.modulated = Default::default();
+    window
+}
+
+/// The menu of a control's argument, with `count` modulators in the set.
+fn lfo_menu(count: usize) -> Window {
+    let mut window = lfo(1);
+    let app = &mut window.app;
+    let track = clip_tracks(app)[0];
+    for _ in 1..count {
+        let kind = NewDevice::Lfo;
+        edit(
+            app,
+            ProjectEdit::AddDevice {
+                track,
+                kind,
+                at: None,
+            },
+        );
+    }
+    let control = crate::device_chain::lfo_face::tests::controls_of(app)[1].clone();
+    argument_menu(window, &control)
+}
+
+fn lfo_menu_pad() -> Window {
+    use qtable_engine::edit::DefinitionEdit;
+    use qtable_engine::model::{EntryKey, JointControl, JointKind};
+    let (mut app, surface, controls) =
+        crate::device_chain::lfo_face::tests::surface_with_numbers(2);
+    let joint = DefinitionEdit::SetFieldJoint {
+        entry: EntryKey(controls[0].parameter.key.0.clone()),
+        field: controls[0].field.clone(),
+        joint: Some(JointControl::new(JointKind::Xy, 2)),
+    };
+    crate::device_chain::lfo_face::tests::define(&mut app, surface, joint);
+    let target = controls[1].clone();
+    let kind = NewDevice::Lfo;
+    edit(&mut app, ProjectEdit::AddModulator { target, kind });
+    argument_menu(shown(app).sized(WIDE), &controls[0])
+}
+
+fn argument_menu(mut window: Window, control: &qtable_engine::model::FieldRef) -> Window {
+    let entry = crate::info::EntryRef::Parameter(control.parameter.clone());
+    let subject = crate::info::Subject::SurfaceField(entry, control.field.clone());
+    let revision = window.app.engine.project_revision();
+    let target = MenuTarget::Argument { subject, revision };
+    let at = Point::new(260.0, 520.0);
+    (window.app).open_overlay(Overlay::Context(OpenMenu { at, target }));
+    window
+}
+
+/// The marks on the controls that modulators move.
+mod moved {
+    use super::{App, WIDE, Window, edit, shown};
+    use crate::modulation_marks::tests as marks;
+    use crate::sidebar::modulation::tests::rig;
+    use iced::{Size, Vector};
+    use qtable_engine::edit::{ModulationEdit, ProjectEdit};
+    use qtable_engine::model::{FieldRef, NewDevice};
+    use qtable_engine::scheduler::{AutomationState, AutomationValue, ModulatedValues};
+
+    pub(super) enum State {
+        Playing,
+        Off,
+        Held,
+    }
+
+    pub(super) fn every_kind(state: State) -> Window {
+        let mut face = marks::every_kind();
+        match state {
+            State::Playing => {}
+            State::Off => face.switch_off(),
+            State::Held => face.play(false),
+        }
+        face.window
+    }
+
+    /// What the Info View and the foot line say of one end of a moved span.
+    pub(super) fn told_of() -> Window {
+        use crate::info::{EntryRef, Id, Subject};
+        let mut face = marks::every_kind();
+        let FieldRef { parameter, field } = face.control("Window Low");
+        face.window.app.chrome.info_open = true;
+        face.window.rest();
+        let place = face.place("Window Low").center();
+        face.window.click_with(place, iced::mouse::Button::Middle);
+        let subject = Subject::SurfaceField(EntryRef::Parameter(parameter), field);
+        face.window.app.info.show(Id::SurfaceParameter, subject);
+        face.play(true);
+        face.window
+    }
+
+    /// The menu of a moved pad.
+    pub(super) fn menu() -> Window {
+        let mut face = marks::every_kind();
+        let place = face.place("Beam X").center();
+        face.window.click_with(place, iced::mouse::Button::Right);
+        face.play(true);
+        face.window
+    }
+
+    /// The control that plays `name` dragged by so much and still held. What it is moved by goes on.
+    pub(super) fn under_a_hand(name: &str, x: f32, y: f32) -> Window {
+        let mut face = marks::every_kind();
+        let from = face.place(name).center();
+        face.hold(from, Vector::new(x, y));
+        face.play(true);
+        face.window
+    }
+
+    /// Each of `moved` told of at a place, and those of `led` with a clip's LED: the first follows it, and the
+    /// others were taken from it.
+    fn told(window: &mut Window, moved: &[(FieldRef, f64)], led: &[FieldRef]) {
+        let app = &mut window.app;
+        app.snapshot.playing = true;
+        app.snapshot.modulated = ModulatedValues {
+            fields: moved.iter().map(|(field, _)| field.clone()).collect(),
+            values: moved.iter().map(|(_, value)| *value).collect(),
+        };
+        let led = led.iter().enumerate().map(|(at, field)| AutomationValue {
+            field: field.clone(),
+            value: 0.5,
+            state: match at {
+                0 => AutomationState::Following,
+                _ => AutomationState::Overridden,
+            },
+            clip: None,
+        });
+        app.snapshot.automation = led.collect();
+    }
+
+    /// All that can stand on one control: an LED, the sine, the band and the line, the Mod tab's frame and the
+    /// last hand's brackets.
+    pub(super) fn together() -> Window {
+        let mut rig = rig();
+        let lfo = rig.lfo(rig.lights, &["Dimmer", "Beam X", "Beam Y", "Fan"]);
+        for (name, value) in [("Beam X", 0.5), ("Beam Y", 0.5), ("Fan", 0.6)] {
+            let FieldRef { parameter, field } = rig.target(name);
+            let values = vec![(field, value)];
+            let target = parameter;
+            edit(rig.app(), ProjectEdit::SetParameter { target, values });
+        }
+        rig.select_device(lfo);
+        rig.click_in_tab("hold");
+        rig.click("LFO | Lights \u{b7} Dimmer");
+        rig.press("Dimmer");
+        let at = |name: &str, value: f64| (rig.target(name), value);
+        let moved = [
+            at("Dimmer", 0.6),
+            at("Beam X", 0.65),
+            at("Beam Y", 0.6),
+            at("Fan", 0.7),
+        ];
+        let led = ["Dimmer", "Beam X", "Haze"].map(|name| rig.target(name));
+        rig.window.resize(Size::new(1200.0, 760.0));
+        rig.window.rest();
+        told(&mut rig.window, &moved, &led);
+        rig.window
+    }
+
+    /// Every control of the first track's device at `place` that can be moved, moved.
+    pub(super) fn device_of(mut app: App, place: usize) -> Window {
+        let project = app.project();
+        let owner = project.clip_tracks().next().unwrap();
+        let (track, device) = (owner.id, &owner.devices[place]);
+        let targets: Vec<_> = (project.modulation_targets(owner, device).into_iter())
+            .map(|(target, _)| target)
+            .collect();
+        let kind = NewDevice::Lfo;
+        let at = None;
+        edit(&mut app, ProjectEdit::AddDevice { track, kind, at });
+        let device = app.project().modulators().next().unwrap().1.id;
+        let rows = ModulationEdit::AddRows(targets.clone());
+        edit(&mut app, ProjectEdit::EditModulation { device, edit: rows });
+        let moved: Vec<_> = (targets.into_iter())
+            .map(|target| {
+                let field = app.project().field(&target).unwrap();
+                let (value, spec) = (field.value, &field.spec);
+                let on = value + 0.15 * (spec.max - spec.min).min(100.0);
+                let stands = on.min(spec.max);
+                (target, stands)
+            })
+            .collect();
+        let mut window = shown(app).sized(WIDE);
+        told(&mut window, &moved, &[]);
+        window
+    }
+}
+
+/// The left column's Mod tab, for each thing it can be about.
+pub(super) mod mod_tab {
+    use super::Window;
+    use crate::sidebar::modulation::tests::{Rig, long, rig};
+    use iced::Size;
+
+    fn drawn(mut rig: Rig) -> Window {
+        rig.window.resize(Size::new(1200.0, 760.0));
+        rig.window.rest();
+        rig.window
+    }
+
+    pub(in crate::theme_pictures) fn of_an_lfo() -> Window {
+        let mut rig = rig();
+        let lfo = rig.lfo(rig.lights, &["Dimmer", "Beam X", "Lamp 3"]);
+        rig.press("Haze");
+        rig.press("Fan");
+        rig.select_device(lfo);
+        rig.click("LFO | Lights \u{b7} Beam X");
+        drawn(rig)
+    }
+
+    pub(super) fn of_an_opened_device() -> Window {
+        let mut rig = rig();
+        let lfo = rig.lfo(rig.lights, &["Dimmer"]);
+        rig.select_device(lfo);
+        rig.open("+LFO | All 8");
+        rig.double_click("+LFO |   Lamp 3");
+        rig.click("+LFO |   Lamp 5");
+        drawn(rig)
+    }
+
+    pub(super) fn of_a_control() -> Window {
+        let mut rig = rig();
+        rig.lfo(rig.lights, &["Dimmer"]);
+        rig.lfo(rig.lights, &["Haze"]);
+        rig.lfo(rig.lamps, &["Lamp 1"]);
+        rig.press("Dimmer");
+        rig.click("LFO | Dimmer");
+        drawn(rig)
+    }
+
+    pub(super) fn of_a_pad() -> Window {
+        let mut rig = rig();
+        rig.lfo(rig.lights, &["Beam X"]);
+        rig.press("Beam X");
+        drawn(rig)
+    }
+
+    pub(super) fn of_the_set() -> Window {
+        let mut rig = rig();
+        let lfo = rig.lfo(rig.lights, &["Dimmer", "Lamp 3"]);
+        rig.lfo(rig.lights, &["Beam Y"]);
+        rig.lfo(rig.lamps, &["Lamp 1", "Density"]);
+        rig.switch_off(lfo, 2);
+        rig.select_track(rig.lights);
+        rig.click("Lights \u{b7} LFO | Lights \u{b7} Dimmer");
+        drawn(rig)
+    }
+
+    pub(super) fn of_a_set_with_none() -> Window {
+        drawn(rig())
+    }
+
+    /// Held on the LFO while another device is selected, with a filter typed.
+    pub(super) fn of_a_filter() -> Window {
+        let mut rig = rig();
+        let lfo = rig.lfo(rig.lights, &["Dimmer", "Lamp 3"]);
+        rig.select_device(lfo);
+        rig.click_in_tab("hold");
+        rig.press("Haze");
+        rig.click_in_tab("filter");
+        rig.window.type_text("lamp");
+        drawn(rig)
+    }
+
+    pub(super) fn of_a_control_menu() -> Window {
+        let mut rig = rig();
+        rig.lfo(rig.lights, &["Dimmer"]);
+        rig.window.resize(Size::new(1200.0, 760.0));
+        let haze = rig.shown("Haze").center();
+        rig.window.click_with(haze, iced::mouse::Button::Right);
+        drawn(rig)
+    }
+
+    /// Two LFOs of one name on one control, as in an older set, about another that the second of them moves too.
+    pub(super) fn of_twins() -> Window {
+        let mut rig = rig();
+        rig.lfo(rig.lights, &["Dimmer"]);
+        let device = rig.lfo(rig.lights, &["Dimmer", "Haze"]);
+        let name = "LFO".to_owned();
+        rig.edit(qtable_engine::edit::ProjectEdit::RenameDevice { device, name });
+        rig.press("Haze");
+        rig.click("LFO 2 (Dimmer) | Haze");
+        drawn(rig)
+    }
+
+    pub(super) fn of_a_row_to_add() -> Window {
+        let mut rig = rig();
+        let lfo = rig.lfo(rig.lights, &["Dimmer"]);
+        rig.select_device(lfo);
+        rig.click("+LFO | Haze");
+        drawn(rig)
+    }
+
+    /// Command held over the control called `name`.
+    pub(super) fn under_the_pointer(name: &str) -> Window {
+        use crate::sidebar::modulation::pick_tests::{entry, kinds};
+        let (mut rig, _) = kinds();
+        rig.window.cursor = entry(&mut rig, name)[0].0.center();
+        crate::sidebar::modulation::tests::command(&mut rig, true);
+        rig.window.pointer_drawn = true;
+        rig.window
+    }
+
+    /// In a window of the first size, with no room for the new LFO's editor and its face.
+    pub(super) fn of_a_new_lfo() -> Window {
+        let mut rig = rig();
+        rig.window.resize(crate::dividers::DEFAULT_WINDOW);
+        rig.press("Dimmer");
+        rig.double_click("+New LFO | Dimmer");
+        rig.window.rest();
+        rig.window
+    }
+
+    pub(super) fn of_long_names() -> Window {
+        drawn(long().0)
+    }
 }

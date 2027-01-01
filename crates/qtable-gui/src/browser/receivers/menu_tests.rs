@@ -133,9 +133,15 @@ fn a_right_click_chooses_the_row_and_offers_what_its_node_allows() {
         let row = node(id, at);
         let items = menu(app, &row);
         assert_eq!(app.browser.selected, Some(Item::Node(row)), "{at}");
-        assert_eq!(items.iter().map(|i| i.0).collect::<Vec<_>>(), LABELS);
+        // A server's own row has Add as Output after them (`server_output_tests`).
+        assert_eq!(items.len(), if at == "/" { 4 } else { 3 }, "{at}");
+        assert_eq!(
+            items.iter().take(3).map(|i| i.0).collect::<Vec<_>>(),
+            LABELS
+        );
         items
             .into_iter()
+            .take(3)
             .map(|(_, enabled, info)| (enabled, info))
             .collect::<Vec<_>>()
     };
@@ -445,13 +451,13 @@ fn the_menu_closes_when_the_tree_it_shows_is_replaced() {
 }
 
 #[test]
-fn a_receiver_that_has_not_answered_offers_nothing_and_says_what_to_do() {
+fn a_receiver_that_has_not_answered_offers_no_import_and_says_what_to_do() {
     let stub = Stub::start();
     let mut app = super::tests::app_of(project(&["Chase"]));
     let _ = send(&mut app, Action::AddressChanged(host_port(&stub)));
     let _ = send(&mut app, Action::Add); // never run: no reply
     let id = app.receivers.servers()[0].id;
-    for (label, enabled, why) in menu(&mut app, &node(id, "/")) {
+    for (label, enabled, why) in menu(&mut app, &node(id, "/")).into_iter().take(3) {
         assert!(!enabled, "{label}");
         assert_eq!(why, UNFETCHED);
     }

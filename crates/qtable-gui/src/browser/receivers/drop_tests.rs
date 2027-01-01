@@ -37,7 +37,7 @@ fn serve_gains(stub: &Stub, gains: [f64; 3]) {
 }
 
 /// Make the server's tree read as fetched longer ago than a drop imports from without asking.
-fn age(app: &mut App, id: ServerId) {
+pub(super) fn age(app: &mut App, id: ServerId) {
     let namespace = app
         .receivers
         .servers
@@ -192,6 +192,34 @@ fn a_drop_from_an_old_tree_asks_again_and_imports_the_values_reported_now() {
     assert!(
         server.namespace.as_ref().unwrap().is_open("/seat"),
         "the refetch keeps what was open"
+    );
+}
+
+/// One held for the reply goes in a track of its own as well, though another is chosen meanwhile, and what the
+/// reply no longer has adds no track.
+#[test]
+fn a_drop_in_the_empty_space_from_an_old_tree_waits_for_the_values_reported_now() {
+    let stub = serve_seats();
+    let mut app = app_with(&["A"]);
+    let id = add(&mut app, &host_port(&stub));
+    serve_gains(&stub, [0.9, 0.2, 0.3]);
+    age(&mut app, id);
+    let revision = app.project_revision();
+    let seat = Item::Node(node(id, "/seat/1"));
+    drop_on(&mut app, seat, DropTarget::Empty);
+    assert_eq!(app.project_revision(), revision + 1, "one step");
+    assert_eq!(app.project().tracks.len(), 2);
+    assert!(near(&gains(&app, &["Seats"]), &[0.9]));
+
+    let bare = r#"{"FULL_PATH":"/","CONTENTS":{}}"#;
+    stub.serve_server(bare, r#"{"NAME":"Seats","OSC_PORT":9000}"#);
+    age(&mut app, id);
+    let gone = Item::Node(node(id, "/seat/2"));
+    drop_on(&mut app, gone, DropTarget::Empty);
+    assert_eq!(app.project().tracks.len(), 2);
+    assert_eq!(
+        app.status.message(),
+        Some("Can't import Seats /seat/2: the receiver no longer has it")
     );
 }
 

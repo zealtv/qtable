@@ -142,8 +142,9 @@ pub enum Action {
     HeaderMenu(TrackId),
     /// Right-click on a scene in Main: select it and open its menu.
     SceneMenu(SceneId),
-    /// Right-click on empty space in a region (the outputs area): open its Insert menu.
-    RegionMenu(qtable_engine::model::Region),
+    /// Right-click on the empty ground under the clips, right of the tracks or round the outputs: open the menu of
+    /// what can be added.
+    GroundMenu,
     /// Pointer-only header selection: preserve selected drag sources until release.
     PressHeader(Box<Action>),
     SelectTrack(TrackId, bool),
@@ -321,6 +322,7 @@ struct Master<'a> {
     scene_follow: Option<(SceneId, f32)>,
     follow_enabled: bool,
     blink_on: bool,
+    moved: header::Moved,
     revision: u64,
     focused: Option<ControlId>,
 }
@@ -356,6 +358,10 @@ impl Program<Action> for Master<'_> {
                 return Some(canvas::Action::publish(Action::SceneMenu(
                     self.scenes.get(slot)?.id,
                 )));
+            }
+            if p.x < self.width && p.y >= self.header_h + self.scenes.len() as f32 * (CELL_H + GAP)
+            {
+                return Some(canvas::Action::publish(Action::GroundMenu));
             }
         }
         if !matches!(
@@ -473,6 +479,7 @@ struct Grid<'a> {
     scene_stop: Vec<crate::scene_stop_feedback::Row>,
     blink_on: bool,
     selected_tracks: &'a [TrackId],
+    moved: header::Moved,
     revision: u64,
     layout: std::rc::Rc<Layout>,
     shift_down: bool,
@@ -797,6 +804,9 @@ mod double_click_tests;
 
 #[cfg(test)]
 mod context_tests;
+
+#[cfg(test)]
+mod ground_menu_tests;
 
 #[cfg(test)]
 mod selection_tests;

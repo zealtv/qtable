@@ -173,7 +173,7 @@ fn files_wait_for_the_window() {
         Message::WindowOpened(iced::Size::new(1200.0, 800.0)),
     );
     assert_eq!(app.path, Some(first));
-    assert_eq!(tracks(&app), [on("Track 1", &["Seat"])]);
+    assert_eq!(tracks(&app), [on("Seat", &["Seat"])]);
 }
 
 #[test]
@@ -215,7 +215,7 @@ fn unsaved_changes_are_asked_about_first() {
     assert_eq!(hand(&mut app, &[&seat, &show]), 1);
     answer(&mut app, MessageDialogResult::No);
     assert_eq!(app.path.as_ref(), Some(&show));
-    assert_eq!(tracks(&app), [on("Track 1", &["Seat"])]);
+    assert_eq!(tracks(&app), [on("Seat", &["Seat"])]);
 
     // Save writes the old set, then opens the new one.
     let old = desk.set("Old.qtable", 60.0);
@@ -262,7 +262,7 @@ fn a_preset_gets_a_track_of_its_own_beside_work_with_no_question() {
     change(&mut app);
     let set = app.project().clone();
     assert_eq!(hand(&mut app, &[&desk.preset("Seat")]), 0);
-    assert_eq!(tracks(&app), [on("Track", &[]), on("Track 2", &["Seat"])]);
+    assert_eq!(tracks(&app), [on("Track", &[]), on("Seat", &["Seat"])]);
     let added = &app.project().tracks[1];
     assert_eq!(app.selection.tracks, [added.id]);
     assert_eq!(app.selection.devices, [added.devices[0].id]);
@@ -301,14 +301,14 @@ fn a_preset_on_a_track_of_its_own_sends_nothing_nor_its_undo_and_redo() {
             assert!(heard.is_err(), "{after}, playing {playing}: {heard:?}");
         };
         hand(&mut app, &[&path]);
-        assert_eq!(tracks(&app)[1], on("Track 2", &["Seat"]));
+        assert_eq!(tracks(&app)[1], on("Seat", &["Seat"]));
         silent("the load");
         undo(&mut app);
         let undone = app.status.message().map(str::to_owned);
         assert_eq!(tracks(&app), [on("Track", &[])]);
         silent("the undo");
         let _ = crate::undo::update(&mut app, crate::undo::Step::Redo);
-        assert_eq!(tracks(&app)[1], on("Track 2", &["Seat"]));
+        assert_eq!(tracks(&app)[1], on("Seat", &["Seat"]));
         silent("the redo");
         assert_eq!(undone.as_deref(), Some("Undo: Load Preset"));
     }
@@ -320,7 +320,7 @@ fn several_presets_get_a_track_each_and_a_bad_one_changes_nothing() {
     let mut app = running();
     let (seat, desk_lamp) = (desk.preset("Seat"), desk.preset("Lamp"));
     hand(&mut app, &[&seat, &desk.broken("Bad.qpreset"), &desk_lamp]);
-    let both = [on("Track", &["Seat"]), on("Track 2", &["Lamp"])];
+    let both = [on("Track", &["Seat"]), on("Lamp", &["Lamp"])];
     assert_eq!(tracks(&app), both);
     let said = app.status.message().unwrap().to_owned();
     assert!(said.starts_with("Can't load Bad: "), "{said}");
@@ -350,7 +350,7 @@ fn a_preset_the_set_refuses_adds_no_track() {
     let mut bad = preset(NewDevice::Surface, "Seat");
     bad.outputs[0].output.destination.host.clear();
     let set = app.project().clone();
-    let refused = presets::put(&mut app, "Seat", &bad, Onto::NewTrack);
+    let refused = presets::put(&mut app, "Seat", "Seat", &bad, Onto::NewTrack);
     assert!(refused.unwrap_err().starts_with("Can't load Seat: "));
     assert_eq!(app.project(), &set);
     assert!(!app.engine.can_undo());
@@ -413,12 +413,12 @@ fn the_set_that_is_open_stays_as_it_is() {
 
     hand(&mut app, &[&show, &other, &desk.preset("Seat")]);
     assert_eq!(tempo(&app), 77.0);
-    assert_eq!(tracks(&app).last(), Some(&on("Track 1", &["Seat"])));
+    assert_eq!(tracks(&app).last(), Some(&on("Seat", &["Seat"])));
     assert_eq!(
         app.status.message(),
         Some(
             "Show is already open, and not Other: one set is open at a time; \
-             Loaded Seat on Track 1: 2 entries, sending to bopOS (127.0.0.1:9001)"
+             Loaded Seat on Seat: 2 entries, sending to bopOS (127.0.0.1:9001)"
         )
     );
     // Another set, or a copy of this one, opens as ever.
@@ -445,11 +445,7 @@ fn files_wait_for_a_question_a_dialog_and_an_open_under_way() {
     assert_eq!(app.project(), &set, "the preset waits for the answer");
     answer(&mut app, MessageDialogResult::No);
     assert_eq!(app.path.as_ref(), Some(&a));
-    assert_eq!(
-        tracks(&app),
-        [on("Track 1", &["Seat"])],
-        "A, then its preset"
-    );
+    assert_eq!(tracks(&app), [on("Seat", &["Seat"])], "A, then its preset");
 
     let mut app = running();
     hand(&mut app, &[&b]);

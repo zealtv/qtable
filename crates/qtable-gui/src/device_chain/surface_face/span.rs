@@ -6,12 +6,14 @@ use super::collapsed::{self, FaceField};
 use super::xy::{self, PAD, Spot};
 use super::{Action, run};
 use crate::app::App;
+use crate::control::corner::Place;
 use crate::control::double_click::on_double_click_in;
 use crate::control::span::{Figure, Grip, Set};
 use crate::control::{Nudge, Span};
 use crate::drafts::{Control, ControlId, DraftKey, SurfaceField};
 use crate::info::Id;
 use crate::messages::Message;
+use crate::modulation_marks;
 use crate::parameter_gesture::{self, AutomationState};
 use iced::alignment::Horizontal;
 use iced::widget::{container, stack};
@@ -153,6 +155,9 @@ pub(super) fn view<'a>(
         figures: std::array::from_fn(|at| collapsed::display(fields[at], value[at])),
         drawn: open.map(|open| live && !open),
         room: crate::control::span::figure_room(fields[0]),
+        moved: std::array::from_fn(|at| {
+            modulation_marks::moves(app, references[at].as_ref(), &spec, value[at])
+        }),
     };
     let places = span.figure_places(Rectangle::with_size(area));
     let id = ControlId::field_action(location, named(0), PAD);
@@ -178,6 +183,7 @@ pub(super) fn view<'a>(
         area,
         live,
         [low, slide, high],
+        places.map(|figure| figure.area),
         set(false),
         set(true),
         taken,
@@ -185,6 +191,8 @@ pub(super) fn view<'a>(
     );
     let mut layers = stack![widget];
     let mut parts = places.map(|figure| figure.area);
+    let mut corner = Place::default();
+    let sine = corner.hit(Rectangle::with_size(area));
     if live && open != [false; 2] {
         // A layer for each end, open or not: a box in the other's layer would take its text cursor.
         for at in [0, 1] {
@@ -206,6 +214,7 @@ pub(super) fn view<'a>(
             };
             let x = x.min(area.width - width).max(0.0);
             parts[at] = Rectangle { x, width, ..place };
+            corner.typing |= typed(at).is_some() && parts[at].intersects(&sine);
             layers = layers.push(
                 container(figure)
                     .width(area.width)
@@ -215,14 +224,12 @@ pub(super) fn view<'a>(
             );
         }
     }
-    let states: Vec<_> = (references.iter().flatten())
-        .map(|end| parameter_gesture::automation_state(app, end))
-        .collect();
+    let references: Vec<_> = references.into_iter().flatten().collect();
     // A click on a figure puts its number box under the pointer, which would count its own presses from there.
     let resets = keys.map(|key| super::view::msg(Action::Reset(key)));
     let parts = parts.into_iter().zip(resets).filter(|_| live).collect();
     let widget = on_double_click_in(layers, parts);
-    parameter_gesture::menu_over(app, Horizontal::Left, widget, &states, &subjects[0])
+    parameter_gesture::menu_over(app, corner, widget, &references, &subjects[0])
 }
 
 #[cfg(test)]

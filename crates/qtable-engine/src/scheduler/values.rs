@@ -1,46 +1,34 @@
 //! The value seam: the one type the output stages pull parameter values through.
 //!
 //! `Values` answers four reads for the stages (`sample`, `next_frame`, `follows`, `values`) and one
-//! for code off the scheduler thread (`read`). Two kinds of contributor feed it. The envelope
-//! index (`Automation`) gives each argument's **setter**: the newest of a setter line's write and
+//! for code off the scheduler thread (`read`). Two things make a value, both in the envelope index
+//! (`Automation`). It gives each argument's **setter**: the newest of a setter line's write and
 //! the override if a hand has taken the argument, else the live envelope's value, else the held
-//! value, else the stored value. An
-//! `Offset` contributor gives **offsets**: modulation in control units, added to the setter
-//! before the one clamp in `parameter_value_flow`, so that
+//! value, else the stored value. And the modulators' rows on the argument (`Offset`) give
+//! **offsets** in control units, added to the setter before the one clamp in `effective_value`, so
+//! that
 //!
-//! > effective = clamp to the spec(setter + Σ offsets), then mapping, then conversion.
+//! > effective = clamp to the spec, on its step(setter + Σ offsets), then mapping, then conversion.
 //!
 //! A hand on a control therefore replaces the envelope (Live's rule) but never the modulation,
 //! which keeps moving around whatever the setter gives, and an offset can never push a value out
 //! of its range. `values` (what `Snapshot.automation` publishes) stays the setter's, so a control
-//! does not wobble under modulation. As of 2026-12-03 nothing
-//! ships an offset yet: only tests install one, and with none every read is exactly the envelope
-//! index's.
+//! does not wobble under modulation; where a moved control stands is published beside it
+//! (`modulated`). The set's modulators bring the offsets (`super::modulation`), and in a set with none
+//! every read is exactly the setter's. Tests and measurements install others.
 //!
 //! A published `Values` is immutable and shared by `Arc` (the stages hold one each, and a change
 //! makes a new one), and it is `Send + Sync`, so another thread can `read` from a snapshot of it.
 use std::sync::Arc;
 use std::time::Instant;
 
-use super::automation::{Automation, AutomationValue};
+use super::automation::{Automation, AutomationValue, ModulatedValues, WavePlace};
+#[cfg(any(test, feature = "dev-hooks"))]
+pub(super) use super::automation::{Motion, Offset, When};
 use super::parameter_controls::SendValues;
 use super::{Planner, delay};
 use crate::clock::InternalClock;
 use crate::model::{FieldDef, FieldRef, ParameterRef, Project, effective_value};
-
-/// A source of modulation offsets. Each is a function of the musical instant (the send time less
-/// the output's delay, as envelopes are sampled), so every output, whatever its delay, sends the
-/// same modulated stream shifted in time.
-pub(super) trait Offset: Send + Sync {
-    /// The arguments this contributor moves. Their parameters are sampled on every frame they
-    /// ask for, whether or not an envelope drives them.
-    fn fields(&self) -> &[FieldRef];
-    /// The offset on `field` at the musical instant `at`, in control units; 0.0 where it has none.
-    fn at(&self, field: &FieldRef, at: Instant) -> f64;
-    /// The first musical instant at or after `from` at which `field`'s offset may change: `from`
-    /// itself while it is moving, None while it holds from `from` on.
-    fn next_change(&self, field: &FieldRef, from: Instant) -> Option<Instant>;
-}
 
 /// A stored value `Values::read_recalled` looked up, and the project it read it from.
 type Remembered = (Arc<Project>, Option<f64>);
@@ -55,7 +43,6 @@ pub(super) struct Recall {
 #[derive(Clone, Default)]
 pub(super) struct Values {
     envelopes: Automation,
-    offsets: Option<Arc<dyn Offset>>,
 }
 
 /// The generator thread will read a published snapshot while the scheduler builds the next one.
@@ -66,17 +53,10 @@ const _: () = {
 };
 
 impl Values {
-    /// Install the offset contributor. Its parameters are indexed from the next sync on.
-    #[cfg(test)]
-    pub fn set_offsets(&mut self, offsets: Arc<dyn Offset>) {
-        let mut parameters: Vec<ParameterRef> = Vec::new();
-        for field in offsets.fields() {
-            if !parameters.contains(&field.parameter) {
-                parameters.push(field.parameter.clone());
-            }
-        }
-        self.envelopes.index_also(parameters.into());
-        self.offsets = Some(offsets);
+    /// What moves the set's parameters, from the next sync on.
+    #[cfg(any(test, feature = "dev-hooks"))]
+    pub fn set_offsets(&mut self, offsets: impl Into<Arc<[Arc<dyn Offset>]>>) {
+        self.envelopes.set_contributors(offsets.into());
     }
 
     /// The instant the oldest retained state took effect.
@@ -89,9 +69,17 @@ impl Values {
         self.envelopes.changes(planner, clock, at)
     }
 
-    /// Rebuild at a command or voice transition, never on a frame or spin iteration.
-    pub fn sync(&mut self, planner: &Planner, clock: &InternalClock, at: Instant) {
-        self.envelopes.sync(planner, clock, at);
+    /// Take up what a command or a voice transition changed: see `Automation::sync`. Returns whether
+    /// that was nothing.
+    pub fn sync(&mut self, planner: &Planner, clock: &InternalClock, at: Instant) -> bool {
+        self.envelopes.sync(planner, clock, at)
+    }
+
+    /// Whether no edit, launch or change of the clock came between two output times, through an output
+    /// `delay_ms` late: see `Automation::same_state`.
+    pub fn same_state(&self, a: Instant, b: Instant, delay_ms: f64) -> bool {
+        let musical = |at| delay::shift(at, -delay_ms);
+        (musical(a).zip(musical(b))).is_some_and(|(a, b)| self.envelopes.same_state(a, b))
     }
 
     /// A value-only command: see `Automation::update_parameters`.
@@ -140,6 +128,12 @@ impl Values {
         self.envelopes.write_mark()
     }
 
+    /// How many syncs changed nothing here.
+    #[cfg(test)]
+    pub fn syncs_kept(&self) -> usize {
+        self.envelopes.kept
+    }
+
     #[cfg(test)]
     pub fn write_log_len(&self) -> usize {
         self.envelopes.write_log_len()
@@ -156,6 +150,16 @@ impl Values {
         self.envelopes.values(at)
     }
 
+    /// Where every argument a modulator moves stands at `at`, for the Snapshot.
+    pub fn modulated(&self, at: Instant) -> ModulatedValues {
+        self.envelopes.modulated(at)
+    }
+
+    /// Where each modulator's wave stands at `at`, for the Snapshot.
+    pub fn wave_places(&self, at: Instant) -> Vec<WavePlace> {
+        self.envelopes.wave_places(at)
+    }
+
     /// Whether `field` follows its envelope (isn't overridden) at the output time `at`.
     pub fn follows(&self, field: &FieldRef, at: Instant, delay_ms: f64) -> bool {
         self.envelopes.follows(field, at, delay_ms)
@@ -164,33 +168,13 @@ impl Values {
     /// The complete message `target` sends at the output time `at` through an output `delay_ms`
     /// late, or None where nothing drives or moves it (the stored value then stands).
     pub fn sample(&self, target: &ParameterRef, at: Instant, delay_ms: f64) -> Option<SendValues> {
-        let Some(offsets) = &self.offsets else {
-            return self.envelopes.sample(target, at, delay_ms);
-        };
-        let musical = delay::shift(at, -delay_ms)?;
-        let mut values = [0.0; FieldDef::MAX_ARGUMENTS];
-        let setters = self.envelopes.setters(target, musical, &mut values)?;
-        let mut moved = [0.0; FieldDef::MAX_ARGUMENTS];
-        let mut modulated = false;
-        for (i, position) in setters.positions.iter().enumerate() {
-            if offsets.fields().contains(&position.key) {
-                moved[i] = offsets.at(&position.key, musical);
-                modulated = true;
-            }
-        }
-        if !setters.driven && !modulated {
-            return None;
-        }
-        let len = setters.positions.len();
-        setters
-            .template
-            .sample(values[..len].iter().copied(), moved[..len].iter().copied())
+        self.envelopes.sample(target, at, delay_ms)
     }
 
     /// Each argument of `parameter` as it stands at the musical instant `musical`, in control
     /// units: where a state indexes the parameter there, `values` holds what sets each argument
     /// (a write or the override, else the envelope, else the held value, else the stored base then) plus
-    /// any offset, in the order of the positions returned. Where none does, the project whose
+    /// any offset, inside the range (`Automation::standing_at`), in the order of the positions returned. Where none does, the project whose
     /// stored values were in force then. A following hit reads its Surface's path variables
     /// through this when it is sent, so a hand move made after its beat doesn't reach it.
     pub(super) fn in_force<'a>(
@@ -199,15 +183,8 @@ impl Values {
         musical: Instant,
         values: &mut [f64; FieldDef::MAX_ARGUMENTS],
     ) -> InForce<'a> {
-        if let Some(setters) = self.envelopes.setters(parameter, musical, values) {
-            if let Some(offsets) = &self.offsets {
-                for (i, position) in setters.positions.iter().enumerate() {
-                    if offsets.fields().contains(&position.key) {
-                        values[i] += offsets.at(&position.key, musical);
-                    }
-                }
-            }
-            return InForce::Indexed(setters.positions);
+        if let Some(standing) = self.envelopes.standing_at(parameter, musical, values) {
+            return InForce::Indexed(standing.positions);
         }
         match self.envelopes.stored_project(parameter, musical) {
             Some(project) => InForce::Stored(project),
@@ -270,26 +247,13 @@ impl Values {
         from: Instant,
         delay_ms: f64,
     ) -> Option<Instant> {
-        let envelope = self.envelopes.next_frame(target, from, delay_ms);
-        let Some(offsets) = &self.offsets else {
-            return envelope;
-        };
-        let offset = delay::shift(from, -delay_ms).and_then(|musical| {
-            offsets
-                .fields()
-                .iter()
-                .filter(|field| field.parameter == *target)
-                .filter_map(|field| offsets.next_change(field, musical))
-                .min()
-                .and_then(|at| delay::shift(at, delay_ms))
-        });
-        envelope.into_iter().chain(offset).min()
+        self.envelopes.next_frame(target, from, delay_ms)
     }
 
     /// The effective value of each of `fields` at the musical instant `at`, in control units: the
     /// number the parameter flow maps and converts when `sample` sends it (setter plus offsets,
     /// clamped), or, where `sample` sends nothing and the stage keeps the stored value, that stored
-    /// value. It reads through `Automation::setters`, as `sample` does. `out` gets one entry per
+    /// value. It reads through `Automation::standing_at`, as `sample` does. `out` gets one entry per
     /// field: None for one that doesn't exist, or for every field of a parameter whose message
     /// `sample` drops because a value fails its spec (unreachable with finite envelope values).
     /// For readers off the scheduler thread, such as a generator reading its own parameters; an
@@ -332,7 +296,7 @@ impl Values {
         memo: &mut Option<Remembered>,
     ) -> Option<f64> {
         let mut values = [0.0; FieldDef::MAX_ARGUMENTS];
-        let Some(setters) = self.envelopes.setters(&field.parameter, at, &mut values) else {
+        let Some(standing) = (self.envelopes).standing_at(&field.parameter, at, &mut values) else {
             // No state or no index: `sample` sends nothing, and the stage keeps the stored value.
             let project = self.envelopes.stored_in(field, at)?;
             if let Some((from, value)) = memo
@@ -350,22 +314,18 @@ impl Values {
             *memo = Some((Arc::clone(project), value));
             return value;
         };
-        let index = setters
-            .positions
-            .iter()
-            .position(|p| p.key.field == field.field)?;
-        let key = &setters.positions[index].key;
-        let offset = self
-            .offsets
-            .as_ref()
-            .filter(|offsets| offsets.fields().contains(key))
-            .map_or(0.0, |offsets| offsets.at(key, at));
-        Some(setters.template.effective(index, values[index], offset))
+        let mut positions = standing.positions.iter();
+        let index = positions.position(|p| p.key.field == field.field)?;
+        Some(standing.template.effective(index, values[index], 0.0))
     }
 }
 
 #[cfg(test)]
+mod offset_tests;
+#[cfg(test)]
 pub(super) mod ramp;
+#[cfg(any(test, feature = "dev-hooks"))]
+pub(super) mod sway;
 #[cfg(test)]
 mod tests;
 

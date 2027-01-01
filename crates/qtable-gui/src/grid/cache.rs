@@ -193,6 +193,7 @@ impl Clicks {
 
 struct BaseKey {
     theme: crate::control::Theme,
+    moved: super::header::Moved,
     revision: u64,
     shown: super::Shown,
     selected_tracks: Vec<TrackId>,
@@ -284,6 +285,7 @@ impl GridState {
         let mut key = self.key.borrow_mut();
         let changed = key.as_ref().is_none_or(|key| {
             key.theme != grid.theme
+                || key.moved != grid.moved
                 || key.revision != grid.revision
                 || key.shown != grid.shown
                 || key.selected_tracks != grid.selected_tracks
@@ -296,6 +298,7 @@ impl GridState {
         if changed {
             *key = Some(BaseKey {
                 theme: grid.theme,
+                moved: grid.moved.clone(),
                 revision: grid.revision,
                 shown: grid.shown,
                 selected_tracks: grid.selected_tracks.to_vec(),
@@ -389,6 +392,7 @@ pub(super) struct MasterState {
 #[derive(Debug, PartialEq)]
 struct MasterKey {
     theme: crate::control::Theme,
+    moved: super::header::Moved,
     revision: u64,
     shown: super::Shown,
     selected_scene: Option<SceneId>,
@@ -405,6 +409,7 @@ impl MasterKey {
     fn new(master: &Master<'_>) -> Self {
         Self {
             theme: master.theme,
+            moved: master.moved.clone(),
             revision: master.revision,
             shown: master.shown,
             selected_scene: master.selected_scene,

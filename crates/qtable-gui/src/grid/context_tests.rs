@@ -1,4 +1,4 @@
-//! Right-click on a slot publishes the context-menu action; elsewhere it does nothing.
+//! Right-click on a slot or a title publishes its context menu's action.
 use super::last_row_tests::{press_button_sequence, renderer};
 use super::*;
 use crate::app::App;

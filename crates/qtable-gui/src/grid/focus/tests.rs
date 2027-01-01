@@ -122,6 +122,7 @@ fn main_buttons_claim_scene_stop_all_and_follow_actions() {
         scene_follow: None,
         follow_enabled: true,
         blink_on: false,
+        moved: Default::default(),
         revision: 0,
         focused: None,
     };

@@ -79,6 +79,7 @@ fn large_grid_view_construction_budget() {
                 shift_down: false,
                 scene_stop: Vec::new(),
                 blink_on: true,
+                moved: Default::default(),
                 revision: 0,
             },
             &cache,
@@ -240,6 +241,7 @@ fn master_program_maps_canvas_clicks_to_scene_ids_and_rejects_blank_space() {
             scene_follow: None,
             follow_enabled: true,
             blink_on: false,
+            moved: Default::default(),
             revision: 0,
             focused: None,
         };

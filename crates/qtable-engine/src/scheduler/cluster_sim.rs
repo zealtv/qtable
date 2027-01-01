@@ -399,7 +399,7 @@ pub(super) struct Sim {
     pub(super) frames: Vec<Frame>,
     /// Decode every frame's datagrams into `values` (off: they're drained unread).
     pub(super) record_values: bool,
-    /// With `record_values`, each frame's messages as (address, first float argument), parallel
+    /// With `record_values`, each frame's messages as (address, first number), parallel
     /// to `frames`.
     pub(super) values: Vec<Vec<(String, f32)>>,
     /// Passes that held back a due grid frame: (its tick, the pass).
@@ -1335,6 +1335,7 @@ fn messages_of(packet: rosc::OscPacket, into: &mut VecDeque<(String, f32)>) {
             let value = match message.args.first() {
                 Some(rosc::OscType::Float(v)) => *v,
                 Some(rosc::OscType::Double(v)) => *v as f32,
+                Some(rosc::OscType::Int(v)) => *v as f32,
                 _ => f32::NAN,
             };
             into.push_back((message.addr, value));

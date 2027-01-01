@@ -17,6 +17,9 @@ cargo fmt --check
 check_load_gate "the timing tests"
 cargo test -p qtable-engine --lib -- \
     scheduler::automation \
+    scheduler::values \
+    scheduler::moved_frames \
+    scheduler::kept_sync \
     scheduler::plan_cost_tests::dense_envelope_frame_wake_plan_cost \
     scheduler::cluster \
     scheduler::held_frame \
@@ -43,6 +46,7 @@ cargo test -p qtable-engine --lib -- \
 cargo test -p qtable-engine \
     --test cluster_frames \
     --test envelope_playback \
+    --test modulated_values \
     --test grid_lead \
     --test held_frame_commands \
     --test fire_event \

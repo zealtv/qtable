@@ -236,6 +236,7 @@ fn an_outputs_left_edge_resizes_it_and_the_output_area_follows() {
                 columns: cols,
             }),
             visible: true,
+            moved: Default::default(),
             revision: 0,
             drag: Default::default(),
             pointer: Default::default(),

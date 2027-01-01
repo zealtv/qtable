@@ -497,6 +497,8 @@ pub(crate) struct Number {
     pub around: [&'static str; 2],
     /// In the ink of a disabled one, though it works: it has no effect now.
     pub dim: bool,
+    /// How modulators move it, for a number with a range.
+    pub moved: Option<super::moved::Moves>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -517,6 +519,7 @@ impl Number {
             time_field: None,
             around: [""; 2],
             dim: false,
+            moved: None,
         }
     }
 

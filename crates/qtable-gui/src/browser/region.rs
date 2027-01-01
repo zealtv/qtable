@@ -141,7 +141,7 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
         for (hit, target, marker) in zones {
             let translate = |rect: Rectangle| rect + Vector::new(bounds.x, bounds.y);
             let shown = translate(hit).intersection(viewport);
-            // With Outputs past the view's edge no blank area shows, but the bar still may.
+            // With Outputs past the view's edge no empty space shows, but the bar still may.
             if shown.is_some() || target == DropTarget::Outputs {
                 let window_hit = shown.unwrap_or_default() - scroll;
                 if shown.is_some() {
@@ -151,14 +151,13 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
                     drag.moved
                         && drag.refused.is_none()
                         && match target {
-                            DropTarget::Column(_) | DropTarget::Outputs => {
+                            DropTarget::Column(_) | DropTarget::Empty | DropTarget::Outputs => {
                                 drag.over == Some(target)
                             }
                             DropTarget::Chain { .. } => {
                                 !matches!(drag.item, super::Item::App(_))
                                     && window_hit.contains(drag.cursor)
                             }
-                            DropTarget::Empty => false,
                         }
                 }) && let Some(marker) = translate(marker).intersection(viewport)
                 {

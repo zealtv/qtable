@@ -23,12 +23,13 @@ It leaves out what belongs to the set: clips, envelopes, MIDI and key mappings, 
 
 ## Loading one
 
-Open the Browser (⌥⌘B). ▶ beside a device, or the Right arrow, opens its folders and presets. Then either:
+Open the Browser (⌥⌘B). ▶ beside a device, or the Right arrow, opens its folders and presets. Then do one of these:
 
 - drag the preset onto a track, or to a place in a track's chain;
-- or select a track, and double-click the preset or press Return.
+- drag it to the empty space right of the last track, for a new track with the preset's name;
+- select a track, and double-click the preset or press Return.
 
-On a Mac with `qtable.app` installed, you can also double-click a `.qpreset` file in Finder, wherever it is. It goes on a track of its own in the set that is open: the empty track of a new set you haven't changed, otherwise a new track at the end. Several at once get a track each. The file stays where it is, and isn't added to your library.
+On a Mac with `qtable.app` installed, you can also double-click a `.qpreset` file in Finder, wherever it is. It goes on a track of its own in the set that is open: the empty track of a new set you haven't changed, otherwise a new track at the end, with the preset's name. Several at once get a track each. The file stays where it is, and isn't added to your library.
 
 One undo takes it back. You get a copy: changing the device later doesn't change the file, and changing the file doesn't change devices you already loaded.
 

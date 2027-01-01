@@ -4,7 +4,7 @@ A set (a project) saves as RON text, by convention with the `.qtable` extension.
 
 ```ron
 (
-    version: 33,
+    version: 34,
     project: ( ... ),
 )
 ```
@@ -13,11 +13,11 @@ A set (a project) saves as RON text, by convention with the `.qtable` extension.
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, format 30 (release 4.7.0) read formats 24 to 29, format 31 (release 4.10.0) read formats 24 to 30, format 32 (release 4.12.0) read formats 24 to 31, and format 33 reads formats 24 to 32 through frozen readers (`file/v24.rs` to `file/v32.rs`) as well as its own format 33. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 32 as a set it then saves as format 33. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, format 30 (release 4.7.0) read formats 24 to 29, format 31 (release 4.10.0) read formats 24 to 30, format 32 (release 4.12.0) read formats 24 to 31, format 33 (release 4.14.0) read formats 24 to 32, and format 34 reads formats 24 to 33 through frozen readers (`file/v24.rs` to `file/v33.rs`) as well as its own format 34. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 33 as a set it then saves as format 34. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
-- A later format may add a device kind. Format 16 added the Particles device, format 28 the Triggers device, and format 32 Delivery and Remap.
+- A later format may add a device kind. Format 16 added the Particles device, format 28 the Triggers device, format 32 Delivery and Remap, and format 34 the LFO.
 - A later format may remove something a track stored. Format 15 removed the Mixer device.
 
 ## Control Surfaces and their definitions
@@ -275,7 +275,7 @@ What follows is the file itself; [presets.md](presets.md) says how to use one.
 A device preset is a file with the `.qpreset` extension, and inside it is a set in the format above: one track holding the one device, no scenes and no clips. A Control Surface's definition is in `definitions`, and the Outputs the device's track sends to are in `outputs`, with the track's `route` naming them. Nothing about it is a format of its own: it carries a set's `version`, an older one reads as an older set does, and it opens as a set. The extension only says what the file is for; the loader never reads it.
 
 - A preset is the first device of the file's first track. Anything else in the file is ignored, so a set renamed to `.qpreset` offers that device.
-- Control Surfaces, Particles, Triggers and Remaps have presets. A Monitor and a Delivery have none, and a file whose first device is one is refused as a preset.
+- Control Surfaces, Particles, Triggers and Remaps have presets. A Monitor, a Delivery and an LFO have none, and a file whose first device is one is refused as a preset.
 - It holds the whole stored device: its name, its Device On switch, whether its editor shows, and its settings and values. It leaves out clips, envelopes, hits and mappings, the Path of the track the device was on, and an imported definition's `snapshot`; the definition's `mount` and each entry's `source` stay.
 - An Output keeps its name, Path, latency, destination and output stage. A track that sends to Main names no Output for it: every set has its own Main.
 
@@ -419,7 +419,7 @@ Format 29 is the format release 4.6.0 stores into (decided 2026-12-21, so that i
 
 From format 29 the device that formats 24 to 28 stored as `kind: Target((…))` is stored as `kind: Surface((…))`: the Target device became the Control Surface (decided 2026-12-21). The fields inside are unchanged, and so are `target_path`, the parameter its variables answer under, and an envelope lane's `target:`, which names what a lane drives on any device. The frozen readers turn `Target` into `Surface` on the way in, and a device or definition named "Target", the name a new one had, opens named "Control Surface"; a name the user typed stays. Format 29 takes no alias: a version-29 file holding `Target((` is refused, so each format has one spelling.
 
-From format 29 a track's `devices` may stand in any order (decided 2026-12-21). The stored shape is unchanged. Up to format 28 a chain had to keep its devices in category order (Particles, then Targets, as Control Surfaces were called then, and Triggers, then Monitors), which stays a valid order, so a format-24 to format-28 set opens with each chain as it was saved. Placement stays: a Control Surface, a Triggers device or Particles only on a track that holds clips, a Monitor (and from format 32 a Delivery and a Remap) on any chain. The order is the order a track's messages pass the chain in: a Monitor on a track shows the clip's own messages and what the devices stored before it send, so moving a device across it changes what it shows and nothing else. A Delivery and a Remap act on the same messages a Monitor in their place would show, so moving a device across one of them changes what is sent.
+From format 29 a track's `devices` may stand in any order (decided 2026-12-21). The stored shape is unchanged. Up to format 28 a chain had to keep its devices in category order (Particles, then Targets, as Control Surfaces were called then, and Triggers, then Monitors), which stays a valid order, so a format-24 to format-28 set opens with each chain as it was saved. Placement stays: a Control Surface, a Triggers device or Particles only on a track that holds clips, a Monitor (from format 32 a Delivery and a Remap too, and from format 34 an LFO) on any chain. The order is the order a track's messages pass the chain in: a Monitor on a track shows the clip's own messages and what the devices stored before it send, so moving a device across it changes what it shows and nothing else. A Delivery and a Remap act on the same messages a Monitor in their place would show, so moving a device across one of them changes what is sent.
 
 ## The frozen format-29 reader
 
@@ -458,6 +458,51 @@ Format 33 gave a Triggers row a field, so this reader and the format-29 and form
 **The rule:** a field added to a live type later must still be refused by the v32 reader, and by the older ones. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v32.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
 
 `crates/qtable-engine/tests/fixtures/format-32/` holds sets the format-32 writer saved (the `version: 32` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, read a Triggers preset of each format from 28 on, and give each of those readers a row that holds `on_stop`, which it refuses. `v33-stop-rows.ron`, beside that directory, holds two such rows, and the current writer saves it byte for byte.
+
+## The frozen format-33 reader
+
+`file/v33.rs` reads exactly what format 33 holds, on the same terms as the format-32 reader. Format 33 shipped in release 4.14.0. Its copies follow the one chain format 34 changed: the file, `Project`, a track, and a track's devices (the device and its kind). What has no copy, a definition, a clip, a mapping or a Triggers device among them, it reads through the live model, and the first change to one of those types brings its copy here.
+
+**The rule:** a field added to a live type later must still be refused by the v33 reader, and by the older ones. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v33.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
+
+`crates/qtable-engine/tests/fixtures/format-33/` holds sets the format-33 writer saved (the `version: 33` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, and give each frozen reader a set that holds an LFO, which it refuses. `v34-lfo.ron`, beside that directory, holds one, and the current writer saves it byte for byte.
+
+## The LFO (format 34)
+
+An LFO is a modulator: it moves controls anywhere in the set, sends nothing itself and changes no message. Any chain takes one. A field at its default is left out of the file, so a new one is `Lfo(())`.
+
+```ron
+kind: Lfo((
+    wave: Triangle,
+    sync: Set,
+    rate: Quarter,
+    phase: 90.0,
+    rows: [
+        (
+            id: 1,
+            target: (parameter: (track: (1), device: Chain((7)), key: "place"), field: ("x")),
+            depth: 0.25,
+        ),
+    ],
+)),
+```
+
+- `wave`: `Sine` (the default), `Triangle`, `SawUp`, `SawDown` or `Square`.
+- `sync`: what it keeps time with. `Clip` (the default) counts beats from the last launch on its track, or from Play before there has been one; `Set` counts beats as the set's bars do; `Free` counts seconds from Play.
+- `rate`: how long one turn is in `Clip` and `Set`: `EightBars`, `FourBars`, `TwoBars`, `Bar` (the default), `Half`, `Quarter`, `Eighth` or `Sixteenth`.
+- `free_rate`: turns a second in `Free`, 0.01 to 20 (default 1). No clip's lane plays it.
+- `phase`: where in the wave it starts, 0 to 360 degrees (default 0).
+- `rows`: the controls it moves, at most 256, each at most once.
+  - `id`: the row's own number, from 1, no two alike. It names the row's Depth, the parameter `depth-1` for the row with id 1, which a lane, a mapping or a hand moves as they move `wave`, `rate` and `phase`.
+  - `target`: the number it moves, as a mapping names one, on any track. A row whose control an edit takes away goes with it. A row whose target can't be moved, or isn't there, is kept and moves nothing; so is a row on another modulator's number.
+  - `depth`: how far it moves the control, in the control's own units; below zero the other way up. It goes no further than the control's range is wide.
+  - `polarity`: `Around` (the default), as far either way of where the control stands, or `OneWay`, from there to `depth`.
+  - `curve`: how the way between bends, -1 to 1, as an envelope's segment does (default 0).
+  - `on`: `false` for a row that moves nothing for now (default true).
+
+What a control is moved to is never stored: the set holds where a hand left it.
+
+The format holds the fields of later steps now, so that it moves once: the waves `Jump`, `Glide` and `Wander`, `spread` (default 0) and `repeats` (default true). A build whose step hasn't shipped refuses a set that gives one of them a value of its own, and says it needs a newer build.
 
 ## Delivery and Remap (format 32)
 

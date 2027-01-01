@@ -146,6 +146,20 @@ pub(super) fn drop_on(app: &mut App, item: Item, target: DropTarget) {
     browser(app, BrowserAction::Release);
 }
 
+/// The Browser has gone to `output`: selected, its settings in the Detail View, and the keyboard still the Browser's.
+pub(super) fn assert_went_to(app: &App, output: TrackId, way: &str) {
+    let owner = Some(crate::selection::ColumnOwner::Track(output));
+    assert_eq!(app.selection.owner, owner, "{way}");
+    let detail = crate::view::detail_view(app);
+    let texts = crate::browser::tests::rendered_texts_at(detail, Size::new(1400.0, 400.0));
+    let name = &app.project().output(output).unwrap().name;
+    assert!(
+        texts.contains(name) && texts.iter().any(|text| text == "Throughput"),
+        "{way}: {texts:?}"
+    );
+    assert_eq!(app.focus, crate::focus::Focus::Browser, "{way}");
+}
+
 pub(super) fn host_port(stub: &Stub) -> String {
     stub.url()
         .trim_start_matches("http://")
@@ -570,20 +584,37 @@ fn a_chain_drop_inserts_before_the_device_under_the_marker() {
     );
 }
 
+/// A node dropped in the empty space gets a track with clips, named as its Surface is, that sends to the
+/// receiver; one undo takes back the track, the Surface and the Output.
 #[test]
-fn a_node_dropped_right_of_the_last_track_says_there_is_no_track() {
+fn a_node_dropped_in_the_empty_space_gets_a_track_of_its_own() {
     let stub = serve();
     let mut app = app_with(&["Strings"]);
     let id = add(&mut app, &host_port(&stub));
-    let revision = app.project_revision();
+    let before = app.project().clone();
     drop_on(
         &mut app,
         Item::Node(node(id, "/strings")),
         DropTarget::Empty,
     );
-    assert_eq!(app.project_revision(), revision, "nothing placed");
-    assert_eq!(app.status.message(), Some("No track here: drop on a track"));
-    assert_eq!(app.status.severity(), crate::status::Severity::Error);
+    let set = app.project();
+    let [first, added] = &set.tracks[..] else {
+        panic!("one track more");
+    };
+    assert_eq!(*first, before.tracks[0], "the track there is left alone");
+    assert_eq!(added.name, "bopOS");
+    assert_eq!(added.devices.len(), 1);
+    assert_eq!(added.devices[0].name, added.name);
+    assert!(set.resolved_route(added.id).contains(&set.outputs[0].id));
+    assert_eq!(app.selection.tracks, [added.id]);
+    assert_eq!(app.selection.devices, [added.devices[0].id]);
+    let said = app.status.message().unwrap();
+    assert!(said.starts_with("Imported bopOS /strings: "), "{said}");
+    assert!(said.contains(" on bopOS, sending to bopOS ("), "{said}");
+    assert_eq!(app.engine.undo_label(), Some("Import Receiver"));
+    let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+    assert_eq!(app.project().tracks, before.tracks);
+    assert_eq!(app.project().outputs, before.outputs);
 }
 
 #[test]
@@ -758,7 +789,7 @@ fn arrow_keys_run_on_from_the_devices_into_the_receivers_and_open_containers() {
         );
     };
     use iced::keyboard::key::Named;
-    app.browser.selected = Some(qtable_engine::model::NewDevice::Monitor.into());
+    app.browser.selected = Some(qtable_engine::model::NewDevice::Lfo.into());
     key(&mut app, Named::ArrowDown);
     assert_eq!(app.browser.selected, Some(Item::Node(node(id, "/"))));
     key(&mut app, Named::ArrowDown);

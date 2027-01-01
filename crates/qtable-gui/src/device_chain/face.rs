@@ -1,10 +1,12 @@
 //! One dispatch for the closed set of stored device kinds.
-use super::{delivery_face, monitor_face, particles_face, remap_face, surface_face, triggers_face};
+use super::{
+    delivery_face, lfo_face, monitor_face, particles_face, remap_face, surface_face, triggers_face,
+};
 use crate::{app::App, control_focus::View, messages::Message};
 use iced::Element;
 use qtable_engine::model::{Definitions, Device, DeviceKind};
 
-/// The body of a device. A Surface has the generated face, a Monitor, a Delivery, a Remap, the
+/// The body of a device. A Surface has the generated face, a Monitor, a Delivery, a Remap, an LFO, the
 /// Particles and the Triggers devices their own; a kind with no
 /// face of its own (the test kind) shows an empty body, so a kind gets its parameters through
 /// the seam alone.
@@ -23,6 +25,9 @@ pub(super) fn view<'a>(app: &'a App, device: &'a Device, location: View) -> Elem
     }
     if matches!(device.kind, DeviceKind::Remap(_)) {
         return remap_face::view(app, device, location);
+    }
+    if matches!(device.kind, DeviceKind::Lfo(_)) {
+        return lfo_face::view(app, device, location);
     }
     match device.surface_view(&app.project().definitions) {
         Some(_) => surface_face::view(app, device, location),
@@ -45,6 +50,9 @@ pub(crate) fn width(device: &Device, definitions: &Definitions) -> f32 {
     }
     if matches!(device.kind, DeviceKind::Remap(_)) {
         return remap_face::width(device);
+    }
+    if matches!(device.kind, DeviceKind::Lfo(_)) {
+        return lfo_face::FACE;
     }
     match device.surface_view(definitions) {
         // Expanding adds the entry editor and the argument inspector left of the face.

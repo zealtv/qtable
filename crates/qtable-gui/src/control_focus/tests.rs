@@ -390,3 +390,20 @@ fn every_view_frame_rounds_at_the_view_radius_focused_or_not() {
     assert_eq!(crate::style::view_panel(&LIVE_DARK).border.radius, radius);
     assert_ne!(crate::style::tooltip(&LIVE_DARK).border.radius, radius);
 }
+
+/// The half of an outline that lies outside its control shows at the end of a list, and not past a cut.
+#[test]
+fn an_outline_passes_the_end_of_a_list_only_where_its_control_shows_whole() {
+    let area = |x, y, width, height| Rectangle::new(Point::new(x, y), Size::new(width, height));
+    let list = area(10.0, 10.0, 100.0, 50.0);
+    let room = |control: Rectangle| super::outline_room(control.expand(1.0), control, list);
+    assert_eq!(
+        room(area(40.0, 20.0, 20.0, 20.0)),
+        list,
+        "clear of the ends"
+    );
+    let flush = area(60.0, 10.0, 50.0, 20.0);
+    assert_eq!(room(flush), area(10.0, 9.0, 101.0, 51.0), "top and right");
+    let cut = area(60.0, 0.0, 50.0, 20.0);
+    assert_eq!(room(cut), area(10.0, 10.0, 101.0, 50.0), "cut at the top");
+}

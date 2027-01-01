@@ -360,7 +360,11 @@ fn a_screen_too_small_for_the_zoom_is_said_and_the_zoom_stays() {
 fn panels_fit_the_window_again_when_the_zoom_changes() {
     let mut screen = Screen::new("fit", Size::new(1200.0, 840.0));
     screen.window.app.chrome.browser_open = true;
-    screen.window.app.dividers.set_column_widths([700.0; 2]);
+    screen
+        .window
+        .app
+        .dividers
+        .set_column_widths([700.0; ColumnView::COUNT]);
     let width = |screen: &Screen| screen.app().dividers.column_width(ColumnView::Browser);
     assert_eq!(width(&screen), 700.0);
     screen.choose(Zoom(150));

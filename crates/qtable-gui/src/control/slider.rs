@@ -1,6 +1,7 @@
 //! A horizontal slider with its value drawn over it, as Live's generic plug-in panel draws a
 //! parameter. It publishes the position as a fraction of the range; the caller maps it.
 use super::measure::{Face, fit_ellipsis_kept, width_kept};
+use super::moved::Moves;
 use super::{Control, ControlKind, Interaction, Look, SizeRole, State, Theme};
 use crate::control::pixels::Frame;
 use crate::control_focus::{ControlId, ControlKey};
@@ -15,6 +16,8 @@ pub(crate) struct Slider {
     pub label: String,
     /// At the left, for a slider with no label over it. It gives way to the value.
     pub name: String,
+    /// How modulators move it.
+    pub moved: Option<Moves>,
 }
 
 impl ControlKind for Slider {
@@ -59,6 +62,10 @@ impl ControlKind for Slider {
                 look.accent,
             );
         }
+        // Under the value, which stays readable as the line passes.
+        if let Some(moved) = &self.moved {
+            moved.paint_along(frame, bounds.shrink(1.0));
+        }
         frame.outline_inner_half(bounds, corner, look.frame, 1.0);
         frame.fill_text(Text {
             content: self.label.clone(),
@@ -93,6 +100,12 @@ impl ControlKind for Slider {
 
 /// Before a slider's name.
 pub(crate) const NAME_INSET: f32 = 6.0;
+
+/// Where a slider with this name in it has room after the name, for a mark.
+pub(crate) fn after(name: &str) -> f32 {
+    let face = Face::canvas(crate::style::detail::TEXT_SIZE as f32);
+    (NAME_INSET + width_kept(name, face) + 4.0).ceil()
+}
 
 /// A horizontal drag changes the held value relative to the press, without sending on
 /// a click. Release (or window blur) publishes the final value only after movement.
@@ -181,6 +194,12 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
             state.keyboard = Default::default();
             return None;
         }
+        if matches!(event, canvas::Event::Window(iced::window::Event::Unfocused)) {
+            state.modifiers = keyboard::Modifiers::NONE;
+            if let Some(drag) = state.dragging.take().filter(|drag| drag.changed) {
+                return Some(canvas::Action::publish((self.on_release)(drag.fraction)));
+            }
+        }
         if let Some((adjustment, capture)) = state.keyboard.update(
             event,
             self.focused,
@@ -203,6 +222,7 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
                     && state.click.register(position)
                 {
                     state.dragging = None;
+                    state.keyboard.give_way();
                     return Some(canvas::Action::publish((self.on_release)(default)).and_capture());
                 }
                 state.modifiers = if self.shift {
@@ -230,6 +250,7 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
                 if !drag.move_to(position.x, state.modifiers.shift()) {
                     return Some(canvas::Action::capture());
                 }
+                state.keyboard.give_way();
                 Some(canvas::Action::publish((self.on_change)(drag.fraction)).and_capture())
             }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
@@ -241,12 +262,6 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
                 } else {
                     canvas::Action::capture()
                 })
-            }
-            canvas::Event::Window(iced::window::Event::Unfocused) => {
-                state.modifiers = keyboard::Modifiers::NONE;
-                let drag = state.dragging.take()?;
-                drag.changed
-                    .then(|| canvas::Action::publish((self.on_release)(drag.fraction)))
             }
             _ => None,
         }

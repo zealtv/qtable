@@ -1,5 +1,7 @@
 //! A transparent wrapper: observes hover even when a child captures the event.
-use super::{Declared, DeclaredRegions, HelpId, Hover, Identity, Source};
+use super::{
+    Declared, DeclaredNumbers, DeclaredOther, DeclaredRegions, HelpId, Hover, Identity, Source,
+};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer, widget};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Theme, Vector, mouse};
 use widget::{Operation, Tree, tree};
@@ -26,6 +28,8 @@ pub(crate) fn widget_about<'a, M: 'a, H: HelpId>(
         subject: Some(subject),
         drives: None,
         regions: None,
+        numbers: None,
+        other: None,
         about: None,
         on_hover: Box::new(on_hover),
     })
@@ -46,6 +50,8 @@ pub(crate) fn widget_with<'a, M: 'a, H: HelpId>(
         subject,
         drives: identity.drives,
         regions: None,
+        numbers: None,
+        other: None,
         about: None,
         on_hover: Box::new(on_hover),
     })
@@ -80,6 +86,49 @@ pub(crate) fn widget_declaring_parts<'a, M: 'a, H: HelpId>(
         subject,
         drives: None,
         regions: Some(Box::new(move || parts.clone())),
+        numbers: None,
+        other: None,
+        about: None,
+        on_hover: Box::new(on_hover),
+    })
+}
+
+/// `widget_declaring_parts` for a control with a number box on it for each of two numbers.
+pub(crate) fn widget_declaring_numbers<'a, M: 'a, H: HelpId>(
+    content: impl Into<Element<'a, M>>,
+    help: H,
+    subject: Option<H::Subject>,
+    parts: Vec<(Rectangle, qtable_engine::model::ControlRef)>,
+    numbers: DeclaredNumbers,
+    on_hover: impl Fn(Hover<H>) -> M + 'a,
+) -> Element<'a, M> {
+    Element::new(Area {
+        content: content.into(),
+        at: Box::new(move |_, _| Some(help)),
+        subject,
+        drives: None,
+        regions: Some(Box::new(move || parts.clone())),
+        numbers: Some(numbers),
+        other: None,
+        about: None,
+        on_hover: Box::new(on_hover),
+    })
+}
+
+/// A control that holds no number, and has help already: it says to what asks that it is `what`.
+pub(crate) fn standing_for<'a, M: 'a, H: HelpId>(
+    content: impl Into<Element<'a, M>>,
+    what: &'static str,
+    on_hover: impl Fn(Hover<H>) -> M + 'a,
+) -> Element<'a, M> {
+    Element::new(Area {
+        content: content.into(),
+        at: Box::new(|_, _| None),
+        subject: None,
+        drives: None,
+        regions: None,
+        numbers: None,
+        other: Some(what),
         about: None,
         on_hover: Box::new(on_hover),
     })
@@ -98,6 +147,8 @@ pub(crate) fn region<'a, M: 'a, H: HelpId>(
         subject: None,
         drives: None,
         regions: None,
+        numbers: None,
+        other: None,
         about: None,
         on_hover: Box::new(on_hover),
     })
@@ -117,6 +168,8 @@ pub(crate) fn region_declaring<'a, M: 'a, H: HelpId>(
         subject: None,
         drives: None,
         regions: Some(Box::new(regions)),
+        numbers: None,
+        other: None,
         about: None,
         on_hover: Box::new(on_hover),
     })
@@ -135,6 +188,8 @@ pub(crate) fn region_about<'a, M: 'a, H: HelpId>(
         subject: None,
         drives: None,
         regions: None,
+        numbers: None,
+        other: None,
         about: Some(Box::new(about)),
         on_hover: Box::new(on_hover),
     })
@@ -150,6 +205,8 @@ struct Area<'a, M, H: HelpId> {
     drives: Option<qtable_engine::model::ControlRef>,
     #[allow(clippy::type_complexity)]
     regions: Option<Box<dyn Fn() -> Vec<(Rectangle, qtable_engine::model::ControlRef)> + 'a>>,
+    numbers: Option<DeclaredNumbers>,
+    other: Option<&'static str>,
     about: Option<About<'a, H>>,
     on_hover: Box<dyn Fn(Hover<H>) -> M + 'a>,
 }
@@ -249,6 +306,13 @@ impl<M, H: HelpId> Widget<M, Theme, Renderer> for Area<'_, M, H> {
                 .map(|(rect, control)| (rect + Vector::new(origin.x, origin.y), control))
                 .collect();
             operation.custom(None, layout.bounds(), &mut DeclaredRegions(moved));
+        }
+        if let Some(other) = self.other {
+            operation.custom(None, layout.bounds(), &mut DeclaredOther(other));
+        }
+        if let Some(numbers) = &self.numbers {
+            let mut moved = numbers.at(layout.bounds().position());
+            operation.custom(None, layout.bounds(), &mut moved);
         }
         self.content
             .as_widget_mut()

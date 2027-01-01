@@ -385,3 +385,23 @@ fn shift_drag_is_four_times_finer_and_changing_shift_has_no_jump() {
         Some(0.7)
     );
 }
+
+#[test]
+fn a_window_losing_focus_ends_a_drag_and_the_arrow_held_through_it() {
+    use crate::control::hand_events::{BLUR, NONE, NOWHERE, PRESS, key, key_up};
+    let up = iced::keyboard::key::Named::ArrowUp;
+    let mut host = hosted();
+    host.focused = true;
+    let mut state = Drag::default();
+    let mut said = |event, cursor| message(host.update(&mut state, &event, BOUNDS, cursor));
+    assert_eq!(said(key(up, NONE, false), NOWHERE), Some(0.51));
+    said(PRESS, at(40.0));
+    assert_eq!(said(moved(50.0), at(50.0)), Some(0.6));
+    assert_eq!(said(BLUR, NOWHERE), Some(-0.6));
+    assert_eq!(
+        said(moved(70.0), at(70.0)),
+        None,
+        "nothing is held any more"
+    );
+    assert_eq!(said(key_up(up), NOWHERE), None);
+}

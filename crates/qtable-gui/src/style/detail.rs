@@ -269,14 +269,26 @@ pub const MAPPING_INSPECTOR_INSET: f32 = 8.0;
 /// The Browser's width before anyone drags its divider. Map Mode's list and inspector are sized
 /// against it (`MAPPING_INSPECTOR_MIN_WIDTH`), so they fit at the default without scrolling.
 pub const DEFAULT_BROWSER_WIDTH: f32 = 220.0;
-/// The left column's header, and a view's tab in it: two tabs and a tool button fit the column at
-/// its narrowest (120 px).
+/// The left column's header, and a view's tab in it: three tabs and a tool button fit the column at its first
+/// width. The least is what a tab of three letters needs, to which the last gives way in a narrower column.
 pub const COLUMN_HEADER_HEIGHT: f32 = 20.0;
 pub const COLUMN_TAB_WIDTH: f32 = 48.0;
+pub const COLUMN_TAB_LEAST: f32 = 28.0;
 pub const COLUMN_TAB_HEIGHT: f32 = 16.0;
 /// The inspector's least content width: the default Browser inside its `REGION_FRAME` on both
 /// sides. A narrower Browser scrolls the inspector sideways instead of squeezing its columns.
 pub const MAPPING_INSPECTOR_MIN_WIDTH: f32 = DEFAULT_BROWSER_WIDTH - 2.0 * REGION_FRAME;
+/// The Mod tab's list: a row's Source from its edge, and its Depth at the other. Control takes the room between.
+pub const MODULATION_SOURCE_WIDTH: f32 = 52.0;
+pub const MODULATION_DEPTH_WIDTH: f32 = 44.0;
+/// A heading over the rows to add, and the strip over those of one track.
+pub const MODULATION_HEADING_HEIGHT: f32 = 17.0;
+pub const MODULATION_UNDER_HEIGHT: f32 = 18.0;
+/// How far a row stands in under its track's strip, and a control again under its device's row.
+pub const MODULATION_INDENT: f32 = 8.0;
+/// The Mod tab's inspector, pinned under the list: tall enough for a path on two lines, so selecting another
+/// row never moves the list. A longer path scrolls the inspector.
+pub const MODULATION_INSPECTOR_HEIGHT: f32 = 166.0;
 /// The Info View beside the Detail View. A separate measure from the Output column, the
 /// Browser's default width and `control::NAME_MAX_WIDTH`, which are also 220 today.
 pub const INFO_VIEW_WIDTH: f32 = 220.0;
@@ -306,12 +318,15 @@ pub fn title_bar<'a, M: 'a>(
         })
 }
 
+/// The weight of a title, a section's name and a figure that stands out in a row.
+pub const HEADING_FONT: Font = Font {
+    weight: iced::font::Weight::Semibold,
+    ..Font::DEFAULT
+};
+
 /// Shared typography for title and section names.
 pub fn heading<'a>(label: impl text::IntoFragment<'a>) -> iced::widget::Text<'a> {
-    text(label).size(HEADER_SIZE).font(Font {
-        weight: iced::font::Weight::Semibold,
-        ..Font::DEFAULT
-    })
+    text(label).size(HEADER_SIZE).font(HEADING_FONT)
 }
 
 /// Full-width section affordance. `icon` is a caller-supplied section symbol,

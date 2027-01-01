@@ -569,7 +569,13 @@ pub(in crate::device_chain) fn drawn_under(
         app.theme,
         crate::map_mode::ink(app),
         crate::map_mode::marks(app),
-        |control| Message::Map(crate::map_mode::Action::Pick(control)),
+        Vec::new(),
+        None,
+        |hit, _| {
+            let pick = crate::map_mode::Action::Pick(hit.control()?.clone());
+            app.map_mode.on.then_some(Message::Map(pick))
+        },
+        crate::sidebar::modulation::pressed,
     );
     let mut renderer = crate::grid::test_renderer();
     let mut tree = Tree::new(&widget);
@@ -806,4 +812,43 @@ fn a_key_lights_in_the_accent_and_its_automation_light_stands_clear_of_the_name(
     assert_eq!(corners(&app), [false, false]);
     follows(&mut app, &mute, 0.0);
     assert_eq!(corners(&app), [false, true], "at the right, past the name");
+}
+
+/// Over a control that an LFO moves the line reads what was sent, while the control keeps the hand's number.
+#[test]
+fn the_line_reads_a_moved_control_as_it_last_left_ten_times_a_second() {
+    let clock = crate::gesture_clock::test::Clock::new();
+    let mut face = crate::modulation_marks::tests::every_kind();
+    let speed = face.control("Speed");
+    let DeviceRef::Chain(id) = speed.parameter.device;
+    let sent = |face: &crate::modulation_marks::tests::Face| {
+        let (line, _) = line(&face.window.app, id).unwrap();
+        match &line.arguments[0].value {
+            message_line::Value::Sent(argument) => format!("{argument:?}"),
+            _ => panic!("it reads what it sends"),
+        }
+    };
+    let entry = EntryKey(speed.parameter.key.0.clone());
+    crate::device_chain::foot_line::touch(&mut face.window.app, id, Touched::Entry(entry));
+    let hand = format!("Float({:?})", face.stored("Speed") as f32);
+    face.play(true);
+    let moved = sent(&face);
+    assert_ne!(moved, hand);
+    let shown = crate::parameter_gesture::shown_value(&face.window.app, &speed);
+    assert_eq!(shown, Some(face.stored("Speed")));
+
+    let place = |face: &crate::modulation_marks::tests::Face| {
+        let fields = &face.window.app.snapshot.modulated.fields;
+        fields.iter().position(|field| *field == speed).unwrap()
+    };
+    let at = place(&face);
+    face.window.app.snapshot.modulated.values[at] = 0.125;
+    clock.advance(Duration::from_millis(33));
+    assert_eq!(sent(&face), moved, "too soon to read");
+    clock.advance(Duration::from_millis(67));
+    let later = sent(&face);
+    assert!(later.contains("0.125"), "{later}");
+    // Let go of, it reads the hand's at once.
+    face.switch_off();
+    assert_eq!(sent(&face), hand);
 }

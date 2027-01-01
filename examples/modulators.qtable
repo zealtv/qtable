@@ -1,0 +1,903 @@
+// The LFO at work, one idea to a track. Everything goes to 127.0.0.1, port 9000.
+// Press Play and they all move; click a track's title to see its devices. A sine on a control says that an LFO moves
+// it: the control keeps the value your hand gave it, and the Monitor shows what was sent. Launch the scene to hear
+// Grow's lane. docs/modulators.md says more. Tracks:
+//   Swell   a slider goes a quarter to each side of its value, once a bar
+//   Flash   the level jumps up from its value and falls back to it, every beat: Polarity at +, a Saw Down
+//   Circle  two LFOs on one pad, X and Y, a quarter of a turn apart by their Phase
+//   Lamps   one LFO moves eight sliders, each round its own value
+//   Drift   Sync at Free: a turn every ten seconds, whatever the tempo
+//   Grow    the clip's lane moves the LFO's Depth, so the movement grows over two bars
+#![enable(implicit_some)]
+(
+    version: 34,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 0,
+        outputs: [
+            (
+                id: (201),
+                kind: Output,
+                name: "Receiver",
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [],
+                output: (
+                    destination: (
+                        host: "127.0.0.1",
+                        port: 9000,
+                        mode: Unicast,
+                    ),
+                ),
+            ),
+        ],
+        tracks: [
+            (
+                id: (1),
+                name: "Swell",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (11),
+                        name: "Swell",
+                        kind: Surface((
+                            definition: (1),
+                            values: {
+                                ("dimmer"): {
+                                    ("arg_1"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (12),
+                        name: "LFO",
+                        kind: Lfo((
+                            rows: [
+                                (
+                                    id: 1,
+                                    target: (
+                                        parameter: (
+                                            track: (1),
+                                            device: Chain((11)),
+                                            key: "dimmer",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.25,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (19),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor(()),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Flash",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 240,
+                    green: 200,
+                    blue: 150,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (21),
+                        name: "Flash",
+                        kind: Surface((
+                            definition: (2),
+                            values: {
+                                ("level"): {
+                                    ("arg_1"): 0.1,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (22),
+                        name: "LFO",
+                        kind: Lfo((
+                            wave: SawDown,
+                            rate: Quarter,
+                            rows: [
+                                (
+                                    id: 1,
+                                    target: (
+                                        parameter: (
+                                            track: (2),
+                                            device: Chain((21)),
+                                            key: "level",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.8,
+                                    polarity: OneWay,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (29),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor(()),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Circle",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 200,
+                    green: 220,
+                    blue: 150,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (31),
+                        name: "Circle",
+                        kind: Surface((
+                            definition: (3),
+                            values: {
+                                ("place"): {
+                                    ("x"): 0.5,
+                                    ("y"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (32),
+                        name: "LFO X",
+                        kind: Lfo((
+                            rate: TwoBars,
+                            phase: 90.0,
+                            rows: [
+                                (
+                                    id: 1,
+                                    target: (
+                                        parameter: (
+                                            track: (3),
+                                            device: Chain((31)),
+                                            key: "place",
+                                        ),
+                                        field: ("x"),
+                                    ),
+                                    depth: 0.35,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (33),
+                        name: "LFO Y",
+                        kind: Lfo((
+                            rate: TwoBars,
+                            rows: [
+                                (
+                                    id: 1,
+                                    target: (
+                                        parameter: (
+                                            track: (3),
+                                            device: Chain((31)),
+                                            key: "place",
+                                        ),
+                                        field: ("y"),
+                                    ),
+                                    depth: 0.35,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (39),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor(()),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Lamps",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 150,
+                    green: 215,
+                    blue: 200,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (41),
+                        name: "Lamps",
+                        kind: Surface((
+                            definition: (4),
+                            values: {
+                                ("lamp_1"): {
+                                    ("arg_1"): 0.3,
+                                },
+                                ("lamp_2"): {
+                                    ("arg_1"): 0.4,
+                                },
+                                ("lamp_3"): {
+                                    ("arg_1"): 0.5,
+                                },
+                                ("lamp_4"): {
+                                    ("arg_1"): 0.6,
+                                },
+                                ("lamp_5"): {
+                                    ("arg_1"): 0.7,
+                                },
+                                ("lamp_6"): {
+                                    ("arg_1"): 0.6,
+                                },
+                                ("lamp_7"): {
+                                    ("arg_1"): 0.5,
+                                },
+                                ("lamp_8"): {
+                                    ("arg_1"): 0.4,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (42),
+                        name: "LFO",
+                        kind: Lfo((
+                            wave: Triangle,
+                            rate: Half,
+                            rows: [
+                                (
+                                    id: 1,
+                                    target: (
+                                        parameter: (
+                                            track: (4),
+                                            device: Chain((41)),
+                                            key: "lamp_1",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.2,
+                                ),
+                                (
+                                    id: 2,
+                                    target: (
+                                        parameter: (
+                                            track: (4),
+                                            device: Chain((41)),
+                                            key: "lamp_2",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.2,
+                                ),
+                                (
+                                    id: 3,
+                                    target: (
+                                        parameter: (
+                                            track: (4),
+                                            device: Chain((41)),
+                                            key: "lamp_3",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.2,
+                                ),
+                                (
+                                    id: 4,
+                                    target: (
+                                        parameter: (
+                                            track: (4),
+                                            device: Chain((41)),
+                                            key: "lamp_4",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.2,
+                                ),
+                                (
+                                    id: 5,
+                                    target: (
+                                        parameter: (
+                                            track: (4),
+                                            device: Chain((41)),
+                                            key: "lamp_5",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.2,
+                                ),
+                                (
+                                    id: 6,
+                                    target: (
+                                        parameter: (
+                                            track: (4),
+                                            device: Chain((41)),
+                                            key: "lamp_6",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.2,
+                                ),
+                                (
+                                    id: 7,
+                                    target: (
+                                        parameter: (
+                                            track: (4),
+                                            device: Chain((41)),
+                                            key: "lamp_7",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.2,
+                                ),
+                                (
+                                    id: 8,
+                                    target: (
+                                        parameter: (
+                                            track: (4),
+                                            device: Chain((41)),
+                                            key: "lamp_8",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.2,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (49),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor(()),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (5),
+                name: "Drift",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 160,
+                    green: 200,
+                    blue: 240,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (51),
+                        name: "Drift",
+                        kind: Surface((
+                            definition: (5),
+                            values: {
+                                ("pan"): {
+                                    ("arg_1"): 0.0,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (52),
+                        name: "LFO",
+                        kind: Lfo((
+                            wave: Triangle,
+                            sync: Free,
+                            free_rate: 0.1,
+                            rows: [
+                                (
+                                    id: 1,
+                                    target: (
+                                        parameter: (
+                                            track: (5),
+                                            device: Chain((51)),
+                                            key: "pan",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 90.0,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (59),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor(()),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (6),
+                name: "Grow",
+                route: Outputs([
+                    (201),
+                ]),
+                colour: (
+                    red: 205,
+                    green: 180,
+                    blue: 240,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (61),
+                        name: "Grow",
+                        kind: Surface((
+                            definition: (6),
+                            values: {
+                                ("size"): {
+                                    ("arg_1"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (62),
+                        name: "LFO",
+                        kind: Lfo((
+                            rate: Quarter,
+                            rows: [
+                                (
+                                    id: 1,
+                                    target: (
+                                        parameter: (
+                                            track: (6),
+                                            device: Chain((61)),
+                                            key: "size",
+                                        ),
+                                        field: ("arg_1"),
+                                    ),
+                                    depth: 0.0,
+                                ),
+                            ],
+                        )),
+                    ),
+                    (
+                        id: (69),
+                        name: "Monitor",
+                        expanded: true,
+                        kind: Monitor(()),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Grow",
+                            colour: (
+                                red: 205,
+                                green: 180,
+                                blue: 240,
+                            ),
+                            start: 0.0,
+                            end: 8.0,
+                            loop_start: 0.0,
+                            loop_end: 8.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 8.0,
+                            ),
+                            lanes: [
+                                Envelope((
+                                    target: (
+                                        device: Chain((62)),
+                                        parameter: "depth-1",
+                                        field: ("value"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.0,
+                                        ),
+                                        (
+                                            time: 8.0,
+                                            value: 0.45,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [],
+                        ),
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Grow",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 8.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Swell",
+                parameters: [
+                    (
+                        key: ("dimmer"),
+                        name: "Dimmer",
+                        path: Relative("/swell/dimmer"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Flash",
+                parameters: [
+                    (
+                        key: ("level"),
+                        name: "Level",
+                        path: Relative("/flash/level"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.1),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Circle",
+                parameters: [
+                    (
+                        key: ("place"),
+                        name: "Place",
+                        path: Relative("/circle/place"),
+                        fields: [
+                            (
+                                key: ("x"),
+                                name: "x",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                                joint: (
+                                    kind: Xy,
+                                    takes: Arguments(2),
+                                ),
+                            ),
+                            (
+                                key: ("y"),
+                                name: "y",
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Lamps",
+                parameters: [
+                    (
+                        key: ("lamp_1"),
+                        name: "Lamp 1",
+                        path: Relative("/lamps/1"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.3),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("lamp_2"),
+                        name: "Lamp 2",
+                        path: Relative("/lamps/2"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.4),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("lamp_3"),
+                        name: "Lamp 3",
+                        path: Relative("/lamps/3"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("lamp_4"),
+                        name: "Lamp 4",
+                        path: Relative("/lamps/4"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.6),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("lamp_5"),
+                        name: "Lamp 5",
+                        path: Relative("/lamps/5"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.7),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("lamp_6"),
+                        name: "Lamp 6",
+                        path: Relative("/lamps/6"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.6),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("lamp_7"),
+                        name: "Lamp 7",
+                        path: Relative("/lamps/7"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                    (
+                        key: ("lamp_8"),
+                        name: "Lamp 8",
+                        path: Relative("/lamps/8"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.4),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (5),
+                name: "Drift",
+                parameters: [
+                    (
+                        key: ("pan"),
+                        name: "Pan",
+                        path: Relative("/drift/pan"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Dial,
+                                range: (-180.0, 180.0),
+                                default: Float(0.0),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+            (
+                id: (6),
+                name: "Grow",
+                parameters: [
+                    (
+                        key: ("size"),
+                        name: "Size",
+                        path: Relative("/grow/size"),
+                        fields: [
+                            (
+                                key: ("arg_1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Continuous,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

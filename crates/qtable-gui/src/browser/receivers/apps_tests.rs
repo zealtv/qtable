@@ -4,14 +4,15 @@
 use super::apps::{AppRef, KNOWN};
 use super::discovery::{Event, Found, SERVICE, events};
 use super::tests::{
-    add, app_of, app_with, browser, drop_on, host_port, project, run, send, serve, track,
+    add, app_of, app_with, assert_went_to, browser, drop_on, host_port, project, run, send, serve,
+    track,
 };
 use super::*;
-use crate::browser::{Action as BrowserAction, Item};
+use crate::browser::{Action as BrowserAction, DropTarget, Item};
 use crate::context_menu::{Entry, MenuTarget};
 use iced::futures::StreamExt;
 use mdns_sd::{ServiceDaemon, ServiceInfo};
-use qtable_engine::edit::ProjectEdit;
+use qtable_engine::engine::Command;
 use qtable_engine::model::{Route, Track};
 use std::net::Ipv4Addr;
 
@@ -117,7 +118,7 @@ fn a_drop_adds_an_output_and_routes_the_track_as_one_undo_step() {
     assert!(app.project().track(a).unwrap().devices.is_empty());
     assert_eq!(
         status(&app),
-        "A now sends to a new Output, Mixer (127.0.0.1:9123)"
+        "A now sends to a new Output, Mixer (127.0.0.1:9123), as well as Main"
     );
 
     // The next track reuses it, in a step of its own.
@@ -125,7 +126,11 @@ fn a_drop_adds_an_output_and_routes_the_track_as_one_undo_step() {
     drop_on(&mut app, Item::App(id), DropTarget::Column(b));
     assert_eq!(app.project().outputs.len(), 1);
     assert!(routes_to(&app, "B", output));
-    assert_eq!(status(&app), "B now sends to Mixer (127.0.0.1:9123)");
+    assert_eq!(
+        status(&app),
+        "B now sends to Mixer (127.0.0.1:9123), as well as Main"
+    );
+    assert_eq!(app.engine.undo_label(), Some("Route Track"));
     undo(&mut app);
     assert!(routes_to(&app, "A", output) && !routes_to(&app, "B", output));
     undo(&mut app);
@@ -144,6 +149,8 @@ fn a_double_click_return_and_the_menu_add_the_output_and_go_to_it() {
         }
     };
     let by_return = |app: &mut App, id: &AppRef| {
+        // Return reaches the Browser only while it has the keyboard.
+        app.focus = crate::focus::Focus::Browser;
         app.browser.selected = Some(Item::App(id.clone()));
         browser(app, BrowserAction::Load);
     };
@@ -187,8 +194,7 @@ fn a_double_click_return_and_the_menu_add_the_output_and_go_to_it() {
         );
         let output = app.project().outputs[0].id;
         assert_eq!(app.project().tracks, before, "{way}: no track is routed");
-        let owner = Some(crate::selection::ColumnOwner::Track(output));
-        assert_eq!(app.selection.owner, owner, "{way}");
+        assert_went_to(&app, output, way);
         assert!(app.chrome.outputs_open, "{way}");
         assert_eq!(status(&app), "Added the Output Mixer (127.0.0.1:9123)");
         // Again: the one there is gone to, and nothing is added.
@@ -196,7 +202,7 @@ fn a_double_click_return_and_the_menu_add_the_output_and_go_to_it() {
         let revision = app.project_revision();
         act(&mut app, &id);
         assert_eq!(app.project_revision(), revision, "{way}");
-        assert_eq!(app.selection.owner, owner, "{way}");
+        assert_went_to(&app, output, way);
         assert_eq!(status(&app), "Mixer (127.0.0.1:9123) is there already");
         undo(&mut app);
         assert!(app.project().outputs.is_empty(), "{way}: one step");
@@ -267,10 +273,23 @@ fn a_track_that_sends_there_by_main_or_its_group_gets_no_second_output() {
     assert!(routes_to(&app, "A", output), "through its group");
 }
 
-/// Over another Output, the blank area or the foot: the drop adds the app's Output, or goes to it.
+/// What a drop of `id` on `target` would do: the place that lights and the words beside the pointer.
+fn promised(app: &App, id: &AppRef, target: DropTarget) -> (Option<DropTarget>, String) {
+    let item = Item::App(id.clone());
+    match crate::browser::landing::landing(app, &item, target) {
+        Ok(landing) => (
+            landing.mark(),
+            landing.words(app.project(), &apps::label(app, id)),
+        ),
+        Err(refused) => (None, refused),
+    }
+}
+
+/// Over another Output, the space beside them, their foot or the empty space right of the tracks: the drop adds
+/// the app's Output, or goes to it.
 #[test]
-fn a_drop_anywhere_among_the_outputs_adds_the_apps_output_and_routes_nothing() {
-    for on_an_output in [true, false] {
+fn a_drop_among_the_outputs_or_in_the_empty_space_adds_the_apps_output_and_routes_nothing() {
+    for place in ["an Output", "the Outputs", "the empty space"] {
         let mut set = project(&["A"]);
         let edit = ProjectEdit::AddOutput {
             name: "Stage".into(),
@@ -279,17 +298,18 @@ fn a_drop_anywhere_among_the_outputs_adds_the_apps_output_and_routes_nothing() {
         };
         qtable_engine::edit::apply(&mut set, edit).unwrap();
         let mut app = app_of(set);
-        let stage = app.project().outputs[0].id;
-        let target = match on_an_output {
-            true => DropTarget::Column(stage),
-            false => DropTarget::Outputs,
+        app.chrome.outputs_open = false;
+        let target = match place {
+            "an Output" => DropTarget::Column(app.project().outputs[0].id),
+            "the Outputs" => DropTarget::Outputs,
+            _ => DropTarget::Empty,
         };
         let id = announce(&mut app, "Mixer", LOCAL, 9123);
         let tracks = app.project().tracks.clone();
-        assert_eq!(apps::landing(&app, &id, target), DropTarget::Outputs);
         assert_eq!(
-            apps::drag_label(&app, &id, Some(DropTarget::Outputs)),
-            "New Output: Mixer"
+            promised(&app, &id, target),
+            (Some(DropTarget::Outputs), "New Output: Mixer".to_owned()),
+            "{place}"
         );
         drop_on(&mut app, Item::App(id.clone()), target);
         assert_eq!(
@@ -297,42 +317,134 @@ fn a_drop_anywhere_among_the_outputs_adds_the_apps_output_and_routes_nothing() {
             [
                 ("Stage".to_owned(), "127.0.0.1".to_owned(), 9200),
                 ("Mixer".to_owned(), "127.0.0.1".to_owned(), 9123)
-            ]
+            ],
+            "{place}"
         );
-        assert_eq!(app.project().tracks, tracks, "no track is routed");
+        assert_eq!(app.project().tracks, tracks, "{place}: no track is routed");
         let mixer = app.project().outputs[1].id;
         let owner = Some(crate::selection::ColumnOwner::Track(mixer));
-        assert_eq!(app.selection.owner, owner);
+        assert_eq!(app.selection.owner, owner, "{place}");
+        assert!(app.chrome.outputs_open, "{place}");
 
-        // Again, still over Stage: its own Output lights, and is gone to.
+        // Again, over the same place: its own Output lights, and is gone to.
         select(&mut app, "A");
         let revision = app.project_revision();
-        let over = apps::landing(&app, &id, target);
-        assert_eq!(over, DropTarget::Column(mixer));
         assert_eq!(
-            apps::drag_label(&app, &id, Some(over)),
-            "Go to Output: Mixer"
+            promised(&app, &id, target),
+            (
+                Some(DropTarget::Column(mixer)),
+                "Go to Output: Mixer".to_owned()
+            ),
+            "{place}"
         );
         drop_on(&mut app, Item::App(id), target);
-        assert_eq!(app.project_revision(), revision);
-        assert_eq!(app.selection.owner, owner);
+        assert_eq!(app.project_revision(), revision, "{place}");
+        assert_eq!(app.selection.owner, owner, "{place}");
+        undo(&mut app);
+        assert_eq!(app.project().outputs.len(), 1, "{place}: one step");
     }
 }
 
+/// On a track, a group, or a track's device chain: the words name both ends, the track is selected and the
+/// Outputs open on the one it now sends to, which isn't selected.
 #[test]
-fn a_drop_on_main_or_right_of_the_tracks_changes_nothing_and_says_where_to() {
+fn a_drop_on_a_track_or_a_group_routes_it_selects_it_and_shows_the_output() {
+    use crate::selection::ColumnOwner;
+    for place in ["title", "chain", "group"] {
+        let mut set = project(&["A", "B"]);
+        let (a, b) = (set.tracks[0].id, set.tracks[1].id);
+        let edit = ProjectEdit::CreateGroup { tracks: vec![b] };
+        qtable_engine::edit::apply(&mut set, edit).unwrap();
+        let group = set.tracks.iter().find(|t| t.is_group()).unwrap().id;
+        let mut app = app_of(set);
+        app.chrome.outputs_open = false;
+        let id = announce(&mut app, "Mixer", LOCAL, 9123);
+        let (target, on, owner) = match place {
+            "title" => (DropTarget::Column(a), a, ColumnOwner::Track(a)),
+            "chain" => {
+                let before = None;
+                (
+                    DropTarget::Chain { track: a, before },
+                    a,
+                    ColumnOwner::Track(a),
+                )
+            }
+            _ => (DropTarget::Column(group), group, ColumnOwner::Group(group)),
+        };
+        let name = app.project().track(on).unwrap().name.clone();
+        assert_eq!(
+            promised(&app, &id, target),
+            (
+                Some(DropTarget::Column(on)),
+                format!("Send {name} to Mixer")
+            )
+        );
+        drop_on(&mut app, Item::App(id.clone()), target);
+        let output = app.project().outputs[0].id;
+        assert!(
+            app.project().resolved_route(on).contains(&output),
+            "{place}"
+        );
+        assert_eq!(app.selection.owner, Some(owner), "{place}");
+        assert_eq!(app.selection.tracks, [on], "{place}");
+        assert!(app.chrome.outputs_open, "{place}");
+
+        // Now that it sends there, nothing lights, and a drop changes and moves nothing.
+        let elsewhere = if on == a { "B" } else { "A" };
+        select(&mut app, elsewhere);
+        app.chrome.outputs_open = false;
+        let (selected, revision) = (app.selection.owner, app.project_revision());
+        assert_eq!(
+            promised(&app, &id, target),
+            (None, format!("{name} already sends to Mixer")),
+            "{place}"
+        );
+        drop_on(&mut app, Item::App(id), target);
+        assert_eq!(app.project_revision(), revision, "{place}");
+        assert_eq!(app.selection.owner, selected, "{place}");
+        assert!(!app.chrome.outputs_open, "{place}");
+        assert_eq!(app.status.severity(), crate::status::Severity::Notice);
+    }
+}
+
+/// The status line names what else the track sends to, or whose route it left.
+#[test]
+fn the_status_line_after_a_route_names_the_whole_route() {
+    let mut app = app_with(&["A", "B"]);
+    let (a, b) = (track(&app, "A"), track(&app, "B"));
+    let edit = ProjectEdit::CreateGroup { tracks: vec![b] };
+    assert!(crate::edit_actions::run_edit(&mut app, Command::Edit(edit)));
+    let group = app.project().group_tracks().next().unwrap().name.clone();
+    let mixer = announce(&mut app, "Mixer", LOCAL, 9123);
+    let lamp = announce(&mut app, "Lamp", LOCAL, 9124);
+    drop_on(&mut app, Item::App(mixer), DropTarget::Column(a));
+    drop_on(&mut app, Item::App(lamp.clone()), DropTarget::Column(a));
+    assert_eq!(
+        status(&app),
+        "A now sends to a new Output, Lamp (127.0.0.1:9124), as well as Main and Mixer"
+    );
+    // B followed its group to Main: from now on it sends to the lamp alone.
+    drop_on(&mut app, Item::App(lamp), DropTarget::Column(b));
+    assert_eq!(
+        status(&app),
+        format!("B now sends to Lamp (127.0.0.1:9124), and no longer where {group} does")
+    );
+    let output = app.project().outputs[1].id;
+    assert_eq!(app.project().track(b).unwrap().route, Route::single(output));
+}
+
+#[test]
+fn a_drop_on_main_changes_nothing_and_says_where_to() {
     let mut app = app_with(&["A"]);
     let id = announce(&mut app, "Mixer", LOCAL, 9123);
     let revision = app.project_revision();
     let main = app.project().main.id;
-    for target in [DropTarget::Column(main), DropTarget::Empty] {
-        drop_on(&mut app, Item::App(id.clone()), target);
-        assert_eq!(app.project_revision(), revision);
-        assert_eq!(
-            status(&app),
-            "Drop on a track to route it there, or on the Outputs to add one"
-        );
-    }
+    drop_on(&mut app, Item::App(id), DropTarget::Column(main));
+    assert_eq!(app.project_revision(), revision);
+    assert_eq!(
+        status(&app),
+        "Drop on a track to route it there, or on the Outputs to add one"
+    );
 }
 
 #[test]
@@ -419,11 +531,11 @@ fn the_arrows_step_onto_an_app_row_and_left_and_right_leave_it() {
     app.focus = crate::focus::Focus::Browser;
     app.browser.selected = Some(Item::Device(qtable_engine::model::NewDevice::Surface));
     for _ in 0..60 {
-        let _ = crate::browser::keyboard(&mut app, &Key::Named(Named::ArrowDown), true);
+        let _ = crate::browser::keyboard(&mut app, &Key::Named(Named::ArrowDown), false, true);
     }
     assert_eq!(app.browser.selected, Some(Item::App(id.clone())));
     for key in [Named::ArrowRight, Named::ArrowLeft] {
-        let _ = crate::browser::keyboard(&mut app, &Key::Named(key), true);
+        let _ = crate::browser::keyboard(&mut app, &Key::Named(key), false, true);
         assert_eq!(app.browser.selected, Some(Item::App(id.clone())));
     }
 }

@@ -33,7 +33,10 @@ mod automation;
 mod jumps;
 mod values;
 mod variable_address;
-pub use automation::{AutomationState, AutomationValue, device_on_in, in_force, value_in_force};
+pub use automation::{
+    AutomationState, AutomationValue, ModulatedValues, WavePlace, device_on_in, in_force,
+    value_in_force,
+};
 mod catch_up;
 #[cfg(test)]
 mod catch_up_tests;
@@ -58,8 +61,9 @@ mod marks;
 #[path = "marks_off.rs"]
 mod marks;
 mod measurements;
+mod modulation;
 #[cfg(feature = "dev-hooks")]
-pub use measurements::{spawn_with_grid_lead, spawn_with_marks};
+pub use measurements::{Measured, spawn_measured, spawn_with_grid_lead, spawn_with_marks};
 mod following;
 mod references;
 pub use references::{ReferenceRead, Refers, SkippedSend, Worked};
@@ -68,6 +72,7 @@ mod carry;
 mod carry_cost_tests;
 #[cfg(test)]
 mod carry_sim_tests;
+mod changed;
 mod generators;
 mod on_stop;
 mod oneshots;
@@ -150,8 +155,12 @@ mod held_frame_tests;
 #[cfg(test)]
 mod horizon_tests;
 #[cfg(test)]
+mod kept_sync_tests;
+#[cfg(test)]
 mod lane_order_tests;
 mod late;
+#[cfg(test)]
+mod moved_frames_tests;
 #[cfg(test)]
 mod overdue_follow_tests;
 mod rebase;

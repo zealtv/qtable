@@ -81,6 +81,8 @@ tokens! {
         pub value_arc_inactive: Color,
         /// Slider Range Value, `live_value_bar`: a Slider's value bar.
         pub value_bar: Color,
+        /// What a modulator moves: its wave, and the band and the line on a control's bar. Nothing else takes it.
+        pub modulation: Color,
         /// ChosenDefault / ViewControlOn: an enabled toggle.
         pub chosen_default: Color,
         /// ChosenRecord; the red phase of numeric typing, not an invalid-value colour.
@@ -162,6 +164,8 @@ tokens! {
         pub alert_ink: Color,
         /// The notice yellow as text and as the load bar of an Output that is deferring sends.
         pub notice_ink: Color,
+        /// The meters' orange as text: a Monitor's line whose arguments have just changed.
+        pub activity_ink: Color,
         /// The selection where it is a word, a thin edge or a small mark on a panel, not a fill.
         pub selection_ink: Color,
         /// The dot of a value that a point gives, in its box.
@@ -364,6 +368,7 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     value_arc: rgb(3, 195, 213),
     value_arc_inactive: rgb(117, 117, 117),
     value_bar: rgb(0, 115, 131),
+    modulation: rgb(255, 171, 244),
     chosen_default: rgb(255, 173, 86),
     chosen_record: rgb(255, 85, 89),
     chosen_play: rgb(0, 211, 141),
@@ -406,6 +411,7 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     value_box: rgb(36, 36, 36),
     alert_ink: rgb(231, 105, 66),
     notice_ink: rgb(236, 202, 109),
+    activity_ink: rgb(255, 165, 25),
     selection_ink: rgb(176, 221, 235),
     value_ink: rgb(3, 195, 213),
     match_ink: rgb(0, 211, 141),
@@ -478,6 +484,7 @@ pub(crate) const LIVE_LIGHT: Theme = Theme {
     value_arc: rgb(0, 238, 255),
     value_arc_inactive: rgb(241, 241, 241),
     value_bar: rgb(0, 202, 219),
+    modulation: rgb(176, 1, 173),
     chosen_default: rgb(255, 185, 1),
     chosen_record: rgb(255, 89, 95),
     chosen_play: rgb(0, 250, 163),
@@ -514,6 +521,7 @@ pub(crate) const LIVE_LIGHT: Theme = Theme {
     value_box: rgb(207, 207, 207),
     alert_ink: rgb(156, 38, 10),
     notice_ink: rgb(98, 70, 0),
+    activity_ink: rgb(106, 37, 0),
     selection_ink: rgb(0, 92, 110),
     value_ink: rgb(0, 110, 124),
     match_ink: rgb(0, 117, 76),
@@ -731,6 +739,7 @@ mod tests {
             [0.45882353, 0.45882353, 0.45882353, 1.0],
         ),
         ("value_bar", [0.0, 0.4509804, 0.5137255, 1.0]),
+        ("modulation", [1.0, 0.67058825, 0.95686275, 1.0]),
         (
             "selection_background",
             [0.6901961, 0.8666667, 0.92156863, 1.0],
@@ -817,6 +826,7 @@ mod tests {
         ("mark_frame", [0.0, 0.0, 0.0, 0.0]),
         ("alert_ink", [0.90588236, 0.4117647, 0.25882354, 1.0]),
         ("notice_ink", [0.9254902, 0.7921569, 0.42745098, 1.0]),
+        ("activity_ink", [1.0, 0.64705884, 0.09803922, 1.0]),
         ("selection_ink", [0.6901961, 0.8666667, 0.92156863, 1.0]),
         ("value_ink", [0.011764706, 0.7647059, 0.8352941, 1.0]),
         ("match_ink", [0.0, 0.827451, 0.5529412, 1.0]),

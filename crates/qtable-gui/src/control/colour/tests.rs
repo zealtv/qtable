@@ -1,11 +1,12 @@
 use super::*;
+use crate::control::hand_events::{
+    BLUR, EVENT, LIFT, NONE, NOWHERE, PRESS, SHIFT, key, key_up, modifiers, moved,
+};
 use crate::control::{LIVE_DARK, LIVE_LIGHT};
 use crate::control_focus::test_registry::{TestHelp, TestKey};
-use crate::control_focus::{ControlOwner, View};
+use crate::control_focus::{ControlId, ControlOwner, View};
+use crate::gesture_clock::test::Clock;
 use qtable_engine::model::TrackId;
-
-const NONE: keyboard::Modifiers = keyboard::Modifiers::NONE;
-const SHIFT: keyboard::Modifiers = keyboard::Modifiers::SHIFT;
 
 fn id() -> ControlId<TestKey> {
     let owner = ControlOwner::Track(TrackId(1));
@@ -24,42 +25,15 @@ fn at(x: f32, y: f32) -> mouse::Cursor {
     mouse::Cursor::Available(Point::new(10.0 + x, 20.0 + y))
 }
 
-fn mouse_event(event: mouse::Event) -> canvas::Event {
-    canvas::Event::Mouse(event)
-}
-
-const PRESS: mouse::Event = mouse::Event::ButtonPressed(mouse::Button::Left);
-const LIFT: mouse::Event = mouse::Event::ButtonReleased(mouse::Button::Left);
-
-fn key(key: Named, modifiers: keyboard::Modifiers, repeat: bool) -> canvas::Event {
-    let native = keyboard::key::NativeCode::Unidentified;
-    canvas::Event::Keyboard(keyboard::Event::KeyPressed {
-        key: KeyName::Named(key),
-        modified_key: KeyName::Named(key),
-        physical_key: keyboard::key::Physical::Unidentified(native),
-        location: keyboard::Location::Standard,
-        modifiers,
-        text: None,
-        repeat,
-    })
-}
-
-fn key_up(key: Named) -> canvas::Event {
-    let native = keyboard::key::NativeCode::Unidentified;
-    canvas::Event::Keyboard(keyboard::Event::KeyReleased {
-        key: KeyName::Named(key),
-        modified_key: KeyName::Named(key),
-        physical_key: keyboard::key::Physical::Unidentified(native),
-        location: keyboard::Location::Standard,
-        modifiers: NONE,
-    })
-}
-
-const BLUR: canvas::Event = canvas::Event::Window(iced::window::Event::Unfocused);
+type Host = PickerHost<fn(Picked) -> Picked, TestKey>;
 
 struct Player {
-    host: PickerHost<fn(Picked) -> Picked, TestKey>,
-    state: Hand<TestKey>,
+    host: Host,
+    state: <Host as Program<Picked>>::State,
+    /// Whether the app draws the part anew after each thing it is told.
+    drawn: bool,
+    /// Its presses are as far apart as the test makes them, however slow the machine.
+    clock: Clock,
 }
 
 impl Player {
@@ -79,31 +53,34 @@ impl Player {
             live: true,
             on_pick: (|picked| picked) as fn(Picked) -> Picked,
         };
-        let state = Hand::default();
-        Self { host, state }
+        Self {
+            host,
+            state: Default::default(),
+            drawn: true,
+            clock: Clock::new(),
+        }
     }
 
     fn send(&mut self, event: &canvas::Event, cursor: mouse::Cursor) -> Option<Picked> {
+        self.clock.advance(EVENT);
         let action = self.host.update(&mut self.state, event, BOUNDS, cursor);
         let said = action.and_then(|action| action.into_inner().0);
         // The app shows what it was told, as the face does.
-        if let Some(Picked::Change(colour) | Picked::Release(colour)) = said {
+        if self.drawn
+            && let Some(Picked::Change(colour) | Picked::Release(colour)) = said
+        {
             self.host.control.kind.colour = colour;
         }
         said
     }
 
     fn drag(&mut self, x: f32, y: f32) -> Option<Picked> {
-        let position = at(x, y).position().unwrap();
-        self.send(
-            &mouse_event(mouse::Event::CursorMoved { position }),
-            at(x, y),
-        )
+        self.send(&moved(at(x, y)), at(x, y))
     }
 
     fn key(&mut self, name: Named, modifiers: keyboard::Modifiers) -> PickedColour {
-        self.send(&key(name, modifiers, false), mouse::Cursor::Unavailable);
-        self.send(&key_up(name), mouse::Cursor::Unavailable);
+        self.send(&key(name, modifiers, false), NOWHERE);
+        self.send(&key_up(name), NOWHERE);
         self.host.control.kind.colour
     }
 }
@@ -125,7 +102,7 @@ fn near(colour: PickedColour, expected: PickedColour) {
 #[test]
 fn a_press_puts_the_handle_under_the_pointer_and_a_drag_goes_on_from_there() {
     let mut field = Player::new(Part::Field, colour(180.0, 0.5, 0.7));
-    let pressed = field.send(&mouse_event(PRESS), at(10.0, 10.0));
+    let pressed = field.send(&PRESS, at(10.0, 10.0));
     let Some(Picked::Change(pressed)) = pressed else {
         panic!("a change, not {pressed:?}")
     };
@@ -135,12 +112,12 @@ fn a_press_puts_the_handle_under_the_pointer_and_a_drag_goes_on_from_there() {
     };
     near(dragged, colour(72.0, 0.7, 0.7));
     assert_eq!(
-        field.send(&mouse_event(LIFT), at(20.0, 30.0)),
+        field.send(&LIFT, at(20.0, 30.0)),
         Some(Picked::Release(dragged))
     );
     // A press alone is a change that ends.
-    field.send(&mouse_event(PRESS), at(75.0, 50.0));
-    let left = field.send(&mouse_event(LIFT), at(75.0, 50.0));
+    field.send(&PRESS, at(75.0, 50.0));
+    let left = field.send(&LIFT, at(75.0, 50.0));
     assert_eq!(left, Some(Picked::Release(colour(270.0, 0.5, 0.7))));
 }
 
@@ -168,7 +145,7 @@ fn a_press_on_a_strip_sets_its_own_part_alone() {
     ] {
         let mut strip = Player::new(part, before);
         // As far up the strip as anywhere.
-        strip.send(&mouse_event(PRESS), at(90.0, 80.0));
+        strip.send(&PRESS, at(90.0, 80.0));
         assert_eq!(strip.host.control.kind.colour, after);
     }
 }
@@ -190,12 +167,12 @@ fn a_press_on_the_handle_doesnt_move_it() {
     ] {
         let mut player = Player::new(part, held);
         let [x, y] = press;
-        assert_eq!(player.send(&mouse_event(PRESS), at(x, y)), None, "{part:?}");
-        assert_eq!(player.send(&mouse_event(LIFT), at(x, y)), None, "{part:?}");
+        assert_eq!(player.send(&PRESS, at(x, y)), None, "{part:?}");
+        assert_eq!(player.send(&LIFT, at(x, y)), None, "{part:?}");
         assert_eq!(player.host.control.kind.colour, held);
     }
     let mut field = Player::new(Part::Field, colour(180.0, 0.5, 0.7));
-    field.send(&mouse_event(PRESS), at(53.0, 48.0));
+    field.send(&PRESS, at(53.0, 48.0));
     field.drag(63.0, 68.0);
     near(field.host.control.kind.colour, colour(216.0, 0.3, 0.7));
 }
@@ -204,13 +181,13 @@ fn a_press_on_the_handle_doesnt_move_it() {
 fn shift_jumps_too_and_then_moves_a_quarter_as_far_and_an_edge_waits_for_the_pointer() {
     let mut strip = Player::new(Part::Brightness, colour(32.0, 1.0, 0.1));
     strip.host.shift = true;
-    strip.send(&mouse_event(PRESS), at(50.0, 5.0));
+    strip.send(&PRESS, at(50.0, 5.0));
     near(strip.host.control.kind.colour, colour(32.0, 1.0, 0.5));
     strip.drag(90.0, 5.0);
     near(strip.host.control.kind.colour, colour(32.0, 1.0, 0.6));
-    strip.send(&mouse_event(LIFT), at(90.0, 5.0));
+    strip.send(&LIFT, at(90.0, 5.0));
     strip.host.shift = false;
-    strip.send(&mouse_event(PRESS), at(80.0, 5.0));
+    strip.send(&PRESS, at(80.0, 5.0));
     strip.drag(120.0, 5.0);
     near(strip.host.control.kind.colour, colour(32.0, 1.0, 1.0));
     // Up and down is nothing to a strip, and the handle is under the pointer again.
@@ -223,9 +200,9 @@ fn shift_jumps_too_and_then_moves_a_quarter_as_far_and_an_edge_waits_for_the_poi
 fn a_double_click_asks_for_the_default() {
     for part in [Part::Field, Part::Brightness, Part::Alpha] {
         let mut player = Player::new(part, colour(32.0, 1.0, 0.2));
-        player.send(&mouse_event(PRESS), at(50.0, 5.0));
-        player.send(&mouse_event(LIFT), at(50.0, 5.0));
-        let second = player.send(&mouse_event(PRESS), at(50.0, 5.0));
+        player.send(&PRESS, at(50.0, 5.0));
+        player.send(&LIFT, at(50.0, 5.0));
+        let second = player.send(&PRESS, at(50.0, 5.0));
         assert_eq!(second, Some(Picked::Home), "{part:?}");
         assert_eq!(player.drag(80.0, 5.0), None);
     }
@@ -260,21 +237,20 @@ fn a_strip_steps_by_up_and_down_alone() {
 #[test]
 fn a_held_arrow_is_one_gesture_ended_as_it_comes_up() {
     let mut field = Player::new(Part::Field, colour(36.0, 0.5, 1.0));
-    let nowhere = mouse::Cursor::Unavailable;
     let right = Named::ArrowRight;
     // A repeat of a key that went down elsewhere starts nothing.
-    assert_eq!(field.send(&key(right, NONE, true), nowhere), None);
+    assert_eq!(field.send(&key(right, NONE, true), NOWHERE), None);
     for repeat in [false, true, true] {
-        let said = field.send(&key(right, NONE, repeat), nowhere);
+        let said = field.send(&key(right, NONE, repeat), NOWHERE);
         assert!(matches!(said, Some(Picked::Change(_))), "{said:?}");
     }
-    let Some(Picked::Release(ended)) = field.send(&key_up(right), nowhere) else {
+    let Some(Picked::Release(ended)) = field.send(&key_up(right), NOWHERE) else {
         panic!("a release")
     };
     near(ended, colour(46.8, 0.5, 1.0));
     // The window losing the keyboard ends one too.
-    field.send(&key(right, NONE, false), nowhere);
-    let ended = field.send(&BLUR, nowhere);
+    field.send(&key(right, NONE, false), NOWHERE);
+    let ended = field.send(&BLUR, NOWHERE);
     assert!(matches!(ended, Some(Picked::Release(_))), "{ended:?}");
 }
 
@@ -282,10 +258,94 @@ fn a_held_arrow_is_one_gesture_ended_as_it_comes_up() {
 fn map_mode_takes_every_part_from_the_hand() {
     let mut field = Player::new(Part::Field, colour(36.0, 0.5, 1.0));
     field.host.live = false;
-    field.send(&mouse_event(PRESS), at(10.0, 10.0));
+    field.send(&PRESS, at(10.0, 10.0));
     assert_eq!(field.drag(60.0, 60.0), None);
     let right = key(Named::ArrowRight, NONE, false);
-    assert_eq!(field.send(&right, mouse::Cursor::Unavailable), None);
+    assert_eq!(field.send(&right, NOWHERE), None);
+}
+
+#[track_caller]
+fn says(said: Option<Picked>, expected: Picked) {
+    match (said, expected) {
+        (Some(Picked::Change(said)), Picked::Change(expected))
+        | (Some(Picked::Release(said)), Picked::Release(expected)) => near(said, expected),
+        _ => panic!("{said:?}, not {expected:?}"),
+    }
+}
+
+/// Moves that come faster than the part is drawn each go on from the one before, not from what it shows.
+#[test]
+fn several_moves_between_draws_add_up() {
+    use Picked::{Change, Release};
+    let mut field = Player::new(Part::Field, colour(180.0, 0.5, 0.7));
+    field.drawn = false;
+    // From the handle, a little off its middle.
+    assert_eq!(field.send(&PRESS, at(52.0, 49.0)), None);
+    says(field.drag(62.0, 49.0), Change(colour(216.0, 0.5, 0.7)));
+    says(field.drag(62.0, 29.0), Change(colour(216.0, 0.7, 0.7)));
+    // Out past the top the handle waits, though it wasn't put under the pointer.
+    says(field.drag(62.0, -21.0), Change(colour(216.0, 1.0, 0.7)));
+    assert_eq!(field.drag(62.0, -5.0), None);
+    field.send(&modifiers(SHIFT), NOWHERE);
+    let off = mouse::Cursor::Levitating(Point::new(10.0 + 82.0, 20.0 - 5.0));
+    let on = colour(234.0, 1.0, 0.7);
+    says(field.send(&moved(off), off), Change(on));
+    says(field.send(&LIFT, at(82.0, -5.0)), Release(on));
+    // Each key says the whole colour, with what the other has done.
+    let mut field = Player::new(Part::Field, colour(180.0, 0.5, 0.7));
+    field.drawn = false;
+    let (right, up) = (Named::ArrowRight, Named::ArrowUp);
+    field.send(&key(right, NONE, false), NOWHERE);
+    let both = colour(183.6, 0.51, 0.7);
+    says(field.send(&key(up, NONE, false), NOWHERE), Change(both));
+    says(field.send(&key_up(right), NOWHERE), Release(both));
+}
+
+#[test]
+fn the_window_losing_focus_and_map_mode_coming_on_end_a_drag_and_a_held_arrow_where_they_are() {
+    let right = key(Named::ArrowRight, NONE, false);
+    let ends: [fn(&mut Player) -> Option<Picked>; 2] = [
+        |field| field.send(&BLUR, NOWHERE),
+        // Whatever the part hears next, which here is the pointer.
+        |field| {
+            field.host.live = false;
+            let said = field.drag(90.0, 90.0);
+            field.host.live = true;
+            said
+        },
+    ];
+    for end in ends {
+        let mut field = Player::new(Part::Field, colour(180.0, 0.5, 0.7));
+        field.send(&PRESS, at(10.0, 10.0));
+        field.drag(20.0, 30.0);
+        says(end(&mut field), Picked::Release(colour(72.0, 0.7, 0.7)));
+        assert_eq!(field.drag(60.0, 60.0), None, "nothing is held any more");
+        field.send(&right, NOWHERE);
+        says(end(&mut field), Picked::Release(colour(75.6, 0.7, 0.7)));
+        assert_eq!(field.send(&key_up(Named::ArrowRight), NOWHERE), None);
+        // A press on the handle that moved nothing ends with nothing said.
+        let mut field = Player::new(Part::Field, colour(180.0, 0.5, 0.7));
+        field.send(&PRESS, at(50.0, 50.0));
+        assert_eq!(end(&mut field), None);
+        assert_eq!(field.drag(60.0, 60.0), None);
+    }
+}
+
+#[test]
+fn a_part_that_is_not_selected_takes_no_arrow_and_a_drag_takes_none_either() {
+    let right = |repeat| key(Named::ArrowRight, NONE, repeat);
+    let mut field = Player::new(Part::Field, colour(180.0, 0.5, 0.7));
+    field.host.focused = false;
+    assert_eq!(field.send(&right(false), NOWHERE), None);
+    field.host.focused = true;
+    field.send(&right(false), NOWHERE);
+    field.host.focused = false;
+    let ended = Picked::Release(colour(183.6, 0.5, 0.7));
+    says(field.send(&right(true), NOWHERE), ended);
+    field.host.focused = true;
+    field.send(&PRESS, at(10.0, 10.0));
+    assert_eq!(field.send(&right(false), NOWHERE), None);
+    assert_eq!(field.send(&key_up(Named::ArrowRight), NOWHERE), None);
 }
 
 struct Palette {
@@ -330,7 +390,7 @@ impl Palette {
     fn press(&mut self, place: usize, button: mouse::Button) -> Option<Chipped> {
         let middle = chips(Rectangle::with_size(BOUNDS.size()))[place].center();
         let press = mouse::Event::ButtonPressed(button);
-        self.send(&mouse_event(press), at(middle.x, middle.y))
+        self.send(&canvas::Event::Mouse(press), at(middle.x, middle.y))
     }
 }
 
@@ -349,32 +409,31 @@ fn a_chip_is_taken_filled_or_asked_for_its_menu_by_a_press() {
 #[test]
 fn left_and_right_take_each_chip_passed_but_the_empty_ones() {
     let mut palette = Palette::new();
-    let nowhere = mouse::Cursor::Unavailable;
     let mut said = vec![];
     for repeat in [false, true, true, true] {
-        said.push(palette.send(&key(Named::ArrowRight, NONE, repeat), nowhere));
+        said.push(palette.send(&key(Named::ArrowRight, NONE, repeat), NOWHERE));
     }
     let take = |place| Some(Chipped::Take(place, false));
     assert_eq!(said, [take(1), take(4), take(7), None]);
-    let end = palette.send(&key_up(Named::ArrowRight), nowhere);
+    let end = palette.send(&key_up(Named::ArrowRight), NOWHERE);
     assert_eq!(end, Some(Chipped::Take(7, true)));
-    let left = palette.send(&key(Named::ArrowLeft, NONE, false), nowhere);
+    let left = palette.send(&key(Named::ArrowLeft, NONE, false), NOWHERE);
     assert_eq!(left, take(4));
     assert_eq!(
-        palette.send(&BLUR, nowhere),
+        palette.send(&BLUR, NOWHERE),
         Some(Chipped::Take(4, true)),
         "the window going ends it"
     );
     // At the end there is nothing to take, and so nothing to end.
     palette.host.control.kind.chosen = 7;
     assert_eq!(
-        palette.send(&key(Named::ArrowRight, NONE, false), nowhere),
+        palette.send(&key(Named::ArrowRight, NONE, false), NOWHERE),
         None
     );
-    assert_eq!(palette.send(&key_up(Named::ArrowRight), nowhere), None);
+    assert_eq!(palette.send(&key_up(Named::ArrowRight), NOWHERE), None);
     // Up and down are not the chips'.
     assert_eq!(
-        palette.send(&key(Named::ArrowUp, NONE, false), nowhere),
+        palette.send(&key(Named::ArrowUp, NONE, false), NOWHERE),
         None
     );
 }
@@ -427,12 +486,7 @@ fn drawn<M: 'static>(
     let style = iced::advanced::renderer::Style {
         text_color: Color::WHITE,
     };
-    ui.draw(
-        &mut renderer,
-        &iced::Theme::Dark,
-        &style,
-        mouse::Cursor::Unavailable,
-    );
+    ui.draw(&mut renderer, &iced::Theme::Dark, &style, NOWHERE);
     let pixels = renderer.screenshot(Size::new(width, height), 1.0, Color::BLACK);
     move |x, y| {
         let at = (y as u32 * width + x as u32) as usize * 4;
@@ -549,4 +603,31 @@ fn a_bar_shows_the_clips_colour_at_its_foot_and_the_board_through_a_clear_one() 
     assert_eq!(clear(5.0, 5.0), green);
     let checks = [clear(57.0, 2.0), clear(62.0, 2.0)];
     assert_eq!(checks, [[0x5a; 3], [0x9a; 3]]);
+}
+
+#[test]
+fn a_move_up_or_down_from_a_strips_handle_says_nothing() {
+    let held = colour(180.0, 0.5, 0.7);
+    for (part, x) in [(Part::Brightness, 70.0), (Part::Alpha, 98.0)] {
+        let mut strip = Player::new(part, held);
+        assert_eq!(strip.send(&PRESS, at(x, 50.0)), None);
+        for y in [49.0, 20.0, 80.0] {
+            assert_eq!(strip.drag(x, y), None, "{part:?}");
+        }
+        assert_eq!(strip.send(&LIFT, at(x, 80.0)), None, "{part:?}");
+        strip.send(&PRESS, at(x, 5.0));
+        assert!(strip.drag(x - 10.0, 0.0).is_some(), "across still counts");
+    }
+}
+
+#[test]
+fn the_window_losing_focus_ends_a_drag_and_the_arrow_held_through_it() {
+    let mut field = Player::new(Part::Field, colour(180.0, 0.5, 0.7));
+    field.send(&key(Named::ArrowRight, NONE, false), NOWHERE);
+    field.send(&PRESS, at(10.0, 10.0));
+    field.drag(20.0, 30.0);
+    let left = Picked::Release(colour(72.0, 0.7, 0.7));
+    says(field.send(&BLUR, NOWHERE), left);
+    assert_eq!(field.drag(60.0, 60.0), None, "nothing is held any more");
+    assert_eq!(field.send(&key_up(Named::ArrowRight), NOWHERE), None);
 }

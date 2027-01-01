@@ -3,6 +3,7 @@
 use super::readout::{self, Foot};
 use super::{Action, box_name, msg, reference, remap_of, shown as in_force, unset};
 use crate::app::App;
+use crate::control::corner::Place;
 use crate::control::help::Help as _;
 use crate::control::measure::{self, fit_ellipsis_kept};
 use crate::control::pick_field::{self, On, PickField};
@@ -16,6 +17,7 @@ use crate::drafts::{Control, ControlId, DraftKey, RemapBox, RemapField};
 use crate::info::{EntryRef, Id, Subject};
 use crate::inspector::message_line;
 use crate::messages::{EditMessage, Message};
+use crate::modulation_marks;
 use crate::parameter_gesture;
 use crate::style::detail;
 use iced::alignment::{Horizontal, Vertical};
@@ -524,11 +526,20 @@ impl<'a> Shown<'a> {
         let open = field != RemapBox::Argument && super::is_open(app.project(), device, row);
         let mut face = Number::new("");
         face.dim = open && typed.is_none();
+        if let RemapBox::Moved(moving) = field {
+            let hand = in_force(app, self.track, device, row, moving);
+            let target = reference(self.track, device, row, moving);
+            face.moved = modulation_marks::moves(app, Some(&target), &row.spec(moving), hand);
+        }
         let number = Control::new(id, help, face)
             .nudge(nudge)
             .role(SizeRole::Fill)
             .inactive(!self.on)
             .invalid(app.drafts.errors.contains_key(&key));
+        let place = Place {
+            typing: typed.is_some(),
+            ..Default::default()
+        };
         let value = typed.unwrap_or(value);
         let type_in = move |text| msg(Action::Draft(key, text));
         let land = msg(Action::Submit(key));
@@ -545,6 +556,6 @@ impl<'a> Shown<'a> {
             app.controls()
                 .about(&subject)
                 .number(number, &value, type_in, land, Some(reset));
-        parameter_gesture::menu(app, number, &subject)
+        parameter_gesture::menu_at(app, place, number, &subject)
     }
 }

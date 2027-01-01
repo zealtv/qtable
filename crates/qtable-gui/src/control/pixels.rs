@@ -78,6 +78,11 @@ impl Pixels {
         self.places.map_or(at, |s| (at * s + BIAS).round() / s)
     }
 
+    /// How many pixels go to the point; 1 where that isn't known.
+    pub(crate) fn scale(self) -> f32 {
+        self.places.unwrap_or(1.0)
+    }
+
     /// The thickness of a line `points` thick.
     pub(crate) fn line(self, points: f32) -> f32 {
         self.lines
@@ -250,7 +255,14 @@ pub(crate) struct Frame {
 
 impl Frame {
     pub(crate) fn new(renderer: &Renderer, pixels: Pixels, size: Size) -> Self {
-        let room = Rectangle::with_size(pixels.drawing(size));
+        Self::reaching(renderer, pixels, size, 0.0)
+    }
+
+    /// The frame of a canvas `size` large that may draw `past` its bounds on every side, where whatever is
+    /// under it shows.
+    pub(crate) fn reaching(renderer: &Renderer, pixels: Pixels, size: Size, past: f32) -> Self {
+        let past = pixels.drawing(Size::new(past, past)).width;
+        let room = Rectangle::with_size(pixels.drawing(size)).expand(past);
         let mut frame = Self {
             raw: geometry::Renderer::new_frame(renderer, room),
             room,

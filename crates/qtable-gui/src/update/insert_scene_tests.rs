@@ -1,5 +1,5 @@
 //! Insert Scene follows Live 12.1 (observed 2026-12-11): below the selected scene or clip slot,
-//! the new scene selected, and one undo step.
+//! the new scene selected, and one undo step. With neither selected it goes last.
 use super::update;
 use crate::{
     app::App,
@@ -89,12 +89,13 @@ fn several_selected_scenes_get_the_new_scene_below_the_lowest_and_collapse_to_it
 }
 
 #[test]
-fn only_a_track_header_selected_inserts_nothing() {
+fn with_only_a_track_header_selected_the_scene_goes_last_and_is_selected() {
     let mut app = app();
     send(&mut app, grid::Action::SelectTrack(TrackId(2), false));
     insert(&mut app);
-    assert_eq!(ids(&app), [1, 2, 3, 4]);
-    assert!(!app.engine.can_undo());
+    assert_eq!(ids(&app), [1, 2, 3, 4, 5]);
+    assert_eq!(app.selection.scene, Some(SceneId(5)));
+    assert!(app.selection.tracks.is_empty());
 }
 
 #[test]

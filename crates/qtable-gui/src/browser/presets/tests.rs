@@ -3,8 +3,9 @@ use super::capture::preset;
 use super::*;
 use crate::browser::receivers::tests::{app_with, drive, track};
 use crate::browser::tests::rendered_texts;
-use crate::browser::{Action as BrowserAction, State as BrowserState};
+use crate::browser::{Action as BrowserAction, DropTarget, State as BrowserState};
 use iced::keyboard::{Key, Modifiers, key::Named};
+use qtable_engine::model::TrackId;
 use std::fs;
 use std::time::Duration;
 
@@ -603,6 +604,43 @@ fn a_load_lands_once_where_it_was_dropped_or_nowhere() {
     drive(&mut app, task, true);
     assert_eq!(app.project_revision(), revision);
     assert!(devices(&app, "Bass").is_empty());
+}
+
+/// In the empty space a preset gets a track of its own, called what its file is, whatever kind it holds
+/// and whatever is chosen when it has been read; one undo takes back the track and the Output.
+#[test]
+fn a_preset_dropped_in_the_empty_space_gets_a_track_with_its_name() {
+    let shelf = Shelf::new("empty-space");
+    shelf.put(NewDevice::Surface, "Resolume/Clip");
+    shelf.put(NewDevice::Remap, "Smooth");
+    let clip = surface("Resolume/Clip");
+    let smooth = Item::Preset(place(NewDevice::Remap, "Smooth"));
+    let clock = crate::gesture_clock::test::Clock::new();
+    for (item, name, said) in [
+        (clip, "Clip", "Loaded Resolume › Clip on Clip: 2 entries"),
+        (smooth, "Smooth", "Loaded Smooth on Smooth"),
+    ] {
+        clock.advance(Duration::from_secs(1));
+        let mut app = open(&shelf, &["A"]);
+        let before = app.project().clone();
+        let task = drop_held(&mut app, item, DropTarget::Empty);
+        assert_eq!(*app.project(), before, "its file isn't read yet");
+        select_track(&mut app, "A");
+        drive(&mut app, task, true);
+        let [_, added] = &app.project().tracks[..] else {
+            panic!("one track more");
+        };
+        assert_eq!(added.name, name);
+        assert_eq!(devices(&app, name), [name]);
+        assert_eq!(app.selection.tracks, [added.id]);
+        assert_eq!(app.selection.devices, [added.devices[0].id]);
+        let message = app.status.message().unwrap();
+        assert!(message.starts_with(said), "{message}");
+        assert_eq!(app.engine.undo_label(), Some("Load Preset"));
+        let _ = crate::undo::update(&mut app, crate::undo::Step::Undo);
+        assert_eq!(app.project().tracks, before.tracks);
+        assert_eq!(app.project().outputs, before.outputs);
+    }
 }
 
 /// The one item of a row's menu: whether it is on, and what the file manager then shows.

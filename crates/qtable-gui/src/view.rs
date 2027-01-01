@@ -28,6 +28,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
                 std::time::Instant::now(),
             ),
             blink_on: grid::blink_phase(app.tick_count),
+            moved: crate::modulation_marks::tracks(app),
             revision: app.project_revision(),
         },
         &app.grid_layout,
@@ -56,7 +57,16 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
         app.theme,
         crate::map_mode::ink(app),
         crate::map_mode::marks(app),
-        |control| Message::Map(crate::map_mode::Action::Pick(control)),
+        crate::sidebar::modulation::framed(app),
+        crate::sidebar::modulation::adds(app),
+        |hit, modifiers| {
+            if !app.map_mode.on {
+                return crate::sidebar::modulation::picked(app, hit, modifiers);
+            }
+            let pick = crate::map_mode::Action::Pick(hit.control()?.clone());
+            Some(Message::Map(pick))
+        },
+        crate::sidebar::modulation::pressed,
     );
     keyed(
         app,

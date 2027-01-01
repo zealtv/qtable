@@ -179,12 +179,23 @@ impl OutputStages {
         marks::mark("sync.begin");
         let previous = Arc::clone(&self.values);
         let values = Arc::make_mut(&mut self.values);
-        values.sync(planner, clock, now);
+        let kept = values.sync(planner, clock, now) && manual.is_empty() && reenable.is_none();
         marks::mark("sync.automation");
         values.control(now, manual, reenable);
         for stage in &mut self.stages {
             stage.values = Arc::clone(&self.values);
+            // With no value changed, a sample stands if it is as new as the last send, as an older one
+            // could miss what moved in between, and if no earlier change has come to this output since:
+            // a late one may have an edit's still ahead of it.
+            let from = stage.sampled_to().filter(|_| kept);
             for (target, slot) in &mut stage.slots {
+                let delay_ms = slot.settings.delay_ms;
+                if let (Some(from), Some(at)) = (from, slot.sampled_at())
+                    && at >= from
+                    && self.values.same_state(at, now, delay_ms)
+                {
+                    continue;
+                }
                 slot.forget_sample();
                 if let Some(value) = self.values.sample(target, now, slot.settings.delay_ms) {
                     slot.sample(value, now);
@@ -196,10 +207,10 @@ impl OutputStages {
         previous
     }
 
-    /// Install an offset contributor (tests only, until modulators ship); the next sync indexes
-    /// and samples its parameters.
-    #[cfg(test)]
-    pub fn set_offsets(&mut self, offsets: Arc<dyn super::values::Offset>) {
+    /// What moves the set's parameters beside its own modulators, for tests and measurements; the next sync
+    /// indexes and samples them.
+    #[cfg(any(test, feature = "dev-hooks"))]
+    pub fn set_offsets(&mut self, offsets: impl Into<Arc<[Arc<dyn super::values::Offset>]>>) {
         Arc::make_mut(&mut self.values).set_offsets(offsets);
     }
 
@@ -220,6 +231,14 @@ impl OutputStages {
 
     pub fn automation_values(&self, now: Instant) -> Vec<super::AutomationValue> {
         self.values.values(now)
+    }
+
+    pub fn modulated_values(&self, now: Instant) -> super::ModulatedValues {
+        self.values.modulated(now)
+    }
+
+    pub fn wave_places(&self, now: Instant) -> Vec<super::WavePlace> {
+        self.values.wave_places(now)
     }
 
     /// Accept an edited project: a changed value is stamped now; a new or re-addressed slot,

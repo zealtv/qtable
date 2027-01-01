@@ -174,7 +174,8 @@ impl DeviceKind {
             | Self::Particles(_)
             | Self::Triggers(_)
             | Self::Delivery(_)
-            | Self::Remap(_) => None,
+            | Self::Remap(_)
+            | Self::Lfo(_) => None,
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => None,
         }
@@ -187,7 +188,8 @@ impl DeviceKind {
             | Self::Particles(_)
             | Self::Triggers(_)
             | Self::Delivery(_)
-            | Self::Remap(_) => None,
+            | Self::Remap(_)
+            | Self::Lfo(_) => None,
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => None,
         }

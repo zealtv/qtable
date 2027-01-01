@@ -18,6 +18,9 @@ pub use pulse::{PULSE_BEAT_OUTPUT, PULSE_LEVEL, PULSE_LEVEL_OUTPUT, PulseDevice}
 mod delivery;
 pub use delivery::{DeliveryDevice, DeliveryHits, DeliveryParameter, DeliverySettings};
 
+mod lfo;
+pub use lfo::{LfoDevice, LfoParameter, LfoRate, LfoSync, LfoWave};
+
 mod monitor;
 pub use monitor::{MonitorDevice, MonitorView};
 
@@ -107,6 +110,8 @@ pub enum DeviceKind {
     /// A Processor that moves numbers from one range to another (`model/device/remap.rs`;
     /// format 32).
     Remap(RemapDevice),
+    /// A Modulator that moves numbers around what sets them (`model/device/lfo.rs`; format 34).
+    Lfo(LfoDevice),
     /// A test-only kind that proves the parameter seam (`model/device/probe.rs`).
     #[cfg(feature = "test-kinds")]
     Probe(ProbeDevice),
@@ -116,25 +121,27 @@ pub enum DeviceKind {
 }
 
 /// What a device does to its track's stream, read left to right: a source adds messages of its
-/// own, a processor looks at (and later changes) what reaches it. A role only describes: it gives
+/// own, a processor looks at and changes what reaches it, and a modulator moves controls, wherever they
+/// are, and touches no message. A role only describes: it gives
 /// the Browser its headings and an unplaced add its landing place (`Track::default_index`), and
-/// sets no order, since any device may sit in any gap (decided 2026-12-21). A third role arrives
-/// with the first device that drives parameters.
+/// sets no order, since any device may sit in any gap (decided 2026-12-21).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DeviceRole {
     Source,
     Processor,
+    Modulator,
 }
 
 impl DeviceRole {
     /// Every role, in the order a list of devices shows their headings.
-    pub const ALL: &'static [DeviceRole] = &[Self::Source, Self::Processor];
+    pub const ALL: &'static [DeviceRole] = &[Self::Source, Self::Processor, Self::Modulator];
 
     /// The heading a list of devices shows over this role's members.
     pub fn name(self) -> &'static str {
         match self {
             Self::Source => "Sources",
             Self::Processor => "Processors",
+            Self::Modulator => "Modulators",
         }
     }
 }
@@ -251,6 +258,7 @@ impl DeviceKind {
             Self::Triggers(triggers) => KindParameters::Own(triggers),
             Self::Delivery(delivery) => KindParameters::Own(delivery),
             Self::Remap(remap) => KindParameters::Own(remap),
+            Self::Lfo(lfo) => KindParameters::Own(lfo),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => KindParameters::Own(probe),
             #[cfg(feature = "test-kinds")]
@@ -266,6 +274,7 @@ impl DeviceKind {
             Self::Triggers(triggers) => KindParametersMut::Own(triggers),
             Self::Delivery(delivery) => KindParametersMut::Own(delivery),
             Self::Remap(remap) => KindParametersMut::Own(remap),
+            Self::Lfo(lfo) => KindParametersMut::Own(lfo),
             #[cfg(feature = "test-kinds")]
             Self::Probe(probe) => KindParametersMut::Own(probe),
             #[cfg(feature = "test-kinds")]
@@ -295,7 +304,8 @@ impl DeviceKind {
             | Self::Monitor(_)
             | Self::Triggers(_)
             | Self::Delivery(_)
-            | Self::Remap(_) => None,
+            | Self::Remap(_)
+            | Self::Lfo(_) => None,
             Self::Particles(particles) => Some(particles.stream()),
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => None,
@@ -315,6 +325,8 @@ impl DeviceKind {
             Self::Triggers(_) => (DeviceRole::Source, true, false, true),
             // They act on what reaches them, whatever sent it, so any chain takes them.
             Self::Delivery(_) | Self::Remap(_) => (DeviceRole::Processor, false, true, false),
+            // It reaches any control from any chain, clips or none.
+            Self::Lfo(_) => (DeviceRole::Modulator, false, true, false),
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => (DeviceRole::Processor, false, true, false),
             #[cfg(feature = "test-kinds")]
@@ -330,11 +342,12 @@ impl DeviceKind {
     }
 
     /// Whether a device of this kind can be saved as a preset (decided 2026-12-21). A Monitor
-    /// holds only a view and a filter, nothing worth a name of its own.
+    /// holds only a view and a filter, nothing worth a name of its own, and what an LFO holds beside its
+    /// rate is which of this set's controls it moves.
     pub fn has_presets(&self) -> bool {
         match self {
             Self::Surface(_) | Self::Particles(_) | Self::Triggers(_) | Self::Remap(_) => true,
-            Self::Monitor(_) | Self::Delivery(_) => false,
+            Self::Monitor(_) | Self::Delivery(_) | Self::Lfo(_) => false,
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) | Self::Pulse(_) => false,
         }
@@ -348,6 +361,7 @@ impl DeviceKind {
             Self::Triggers(_) => "Triggers",
             Self::Delivery(_) => "Delivery",
             Self::Remap(_) => "Remap",
+            Self::Lfo(_) => "LFO",
             #[cfg(feature = "test-kinds")]
             Self::Probe(_) => "Probe",
             #[cfg(feature = "test-kinds")]
@@ -404,6 +418,7 @@ pub enum NewDevice {
     Particles,
     Delivery,
     Remap,
+    Lfo,
 }
 impl NewDevice {
     /// Every kind a Browser can add, in the order the Browser lists them within a role. A new
@@ -416,6 +431,7 @@ impl NewDevice {
         Self::Remap,
         Self::Delivery,
         Self::Monitor,
+        Self::Lfo,
     ];
 
     pub fn role(self) -> DeviceRole {
@@ -436,6 +452,7 @@ impl NewDevice {
             Self::Monitor => DeviceKind::Monitor(MonitorDevice::default()),
             Self::Particles => DeviceKind::Particles(Box::default()),
             Self::Remap => DeviceKind::Remap(RemapDevice::default()),
+            Self::Lfo => DeviceKind::Lfo(LfoDevice::default()),
         }
     }
 
@@ -598,7 +615,7 @@ impl Track {
                 .iter()
                 .rposition(|d| d.kind.capabilities().role == DeviceRole::Source)
                 .map_or(0, |last| last + 1),
-            DeviceRole::Processor => self.devices.len(),
+            DeviceRole::Processor | DeviceRole::Modulator => self.devices.len(),
         }
     }
 
@@ -650,6 +667,7 @@ impl Track {
                 }
                 DeviceKind::Delivery(delivery) => delivery.validate()?,
                 DeviceKind::Remap(remap) => remap.validate()?,
+                DeviceKind::Lfo(lfo) => lfo.validate()?,
                 _ => {}
             }
         }

@@ -4,6 +4,7 @@ mod drag;
 mod segments;
 use super::Look;
 use super::kinds::NumberSurface;
+use super::moved::Moves;
 use super::text_field::TextField;
 use super::widgets::Looks;
 use crate::style::VALUE_FONT;
@@ -23,6 +24,8 @@ const CARET_HALF_PERIOD: Duration = Duration::from_millis(500);
 const CARET_FRAME_INTERVAL: Duration = Duration::from_millis(16);
 /// Keep scrolling aligned with the editing backend's caret/IME margin.
 const CARET_MARGIN: f32 = 5.0;
+/// How high the line of a moved number stands on the box's foot, under the figures.
+const TICK: f32 = 6.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Mode {
@@ -116,6 +119,7 @@ pub(super) struct NumberInput<'a, M> {
     time_field: Option<super::TimeField>,
     time_identity: Option<iced::widget::Id>,
     around: [&'static str; 2],
+    moved: Option<Moves>,
 }
 impl<'a, M: Clone + 'a> NumberInput<'a, M> {
     pub(super) fn new(
@@ -143,7 +147,12 @@ impl<'a, M: Clone + 'a> NumberInput<'a, M> {
             time_field: None,
             time_identity: None,
             around: [""; 2],
+            moved: None,
         }
+    }
+    pub(super) fn moved(mut self, moved: Option<Moves>) -> Self {
+        self.moved = moved;
+        self
     }
     pub(super) fn around(mut self, around: [&'static str; 2]) -> Self {
         self.around = around;
@@ -630,6 +639,15 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for NumberInput<'a, M> {
             },
             look.fill,
         );
+        if let Some(moved) = &self.moved {
+            for mark in moved.along(layout.bounds().shrink(1.0), TICK) {
+                let quad = renderer::Quad {
+                    bounds: self.looks.theme.pixels.area(mark),
+                    ..Default::default()
+                };
+                renderer.fill_quad(quad, moved.ink);
+            }
+        }
         let text_bounds = layout.children().next().unwrap().bounds();
         let Some(clip) = text_bounds.intersection(viewport) else {
             return;

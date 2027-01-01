@@ -293,6 +293,7 @@ pub(crate) fn view<'a>(
                 &app.info,
                 app.project(),
                 &app.snapshot.automation,
+                &info::moved_lines(app),
                 &app.receivers,
                 &app.presets,
             )
@@ -350,6 +351,7 @@ pub(crate) fn view<'a>(
                     &app.info,
                     app.project(),
                     &app.snapshot.automation,
+                    &info::moved_lines(app),
                     &app.receivers,
                     &app.presets,
                 ))

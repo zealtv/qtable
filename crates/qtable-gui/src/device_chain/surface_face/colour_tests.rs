@@ -1360,3 +1360,36 @@ fn colour_pictures() {
         }
     }
 }
+
+/// A press on a strip's handle that wobbles up and down leaves the colour to the clip that plays it.
+#[test]
+fn a_wobble_on_a_strips_handle_takes_nothing_from_the_clip() {
+    let strip = ON_FACE.parts[1];
+    for (across, takes) in [(0.0, false), (8.0, true)] {
+        let mut glow = picker();
+        // What made the control counts as sent until then.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // The engine's own report, which knows no clip, comes with every event.
+        let clip = |glow: &mut Glow| {
+            let state = |value| (value, AutomationState::Following, None);
+            glow.automation(&[state(0.6), state(0.3), state(0.3)]);
+            assert_eq!(glow.hsb(), [0.0, 0.5, 0.6], "the clip's colour");
+        };
+        let sent = |glow: &Glow| {
+            let gesture = &glow.window.app.parameter_gesture;
+            let now = std::time::Instant::now();
+            [0, 1, 2].map(|at| gesture.just_submitted(&glow.reference(at), now))
+        };
+        clip(&mut glow);
+        let from = glow.grip(strip);
+        glow.to(from);
+        clip(&mut glow);
+        glow.hand(mouse::Event::ButtonPressed(mouse::Button::Left));
+        assert_eq!(sent(&glow), [false; 3], "a press on the handle");
+        clip(&mut glow);
+        glow.to(Point::new(from.x + across, from.y - 3.0));
+        assert_eq!(sent(&glow), [takes; 3], "{across} across");
+        glow.let_go();
+        assert_eq!(glow.values() != [0.0; 3], takes, "{across} across");
+    }
+}

@@ -121,6 +121,7 @@ fn main_canvas_routes_scene_launch_labels_and_stop_all() {
         scene_follow: None,
         follow_enabled: true,
         blink_on: false,
+        moved: Default::default(),
         revision: 0,
         focused: None,
     };
@@ -216,7 +217,10 @@ fn map_mode_picks_the_whole_slot_including_group_names_without_operating_it() {
             crate::control::LIVE_DARK,
             crate::control::LIVE_DARK.learn_midi,
             HashMap::new(),
-            Message::Pick,
+            Vec::new(),
+            None,
+            |hit, _| Some(Message::Pick(hit.control()?.clone())),
+            |_| None,
         );
         let renderer = crate::grid::test_renderer();
         let mut tree = Tree::new(&element);

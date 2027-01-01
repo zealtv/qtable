@@ -46,6 +46,7 @@ pub fn device_arguments(project: &Project, track: TrackId, device: DeviceId) -> 
             parameter: field.parameter.key,
             field: field.field,
         })
+        .filter(|argument| found.takes_lane(argument))
         .collect()
 }
 

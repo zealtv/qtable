@@ -82,6 +82,7 @@ fn overlay_reuses_idle_geometry_but_changes_for_blinks_progress_and_selection() 
         pending_stop: vec![None],
         blink_on: true,
         selected_tracks: &[],
+        moved: Default::default(),
         revision: 0,
         layout: cache.get(&project, 0),
         shift_down: false,
@@ -238,6 +239,7 @@ fn scene_follow_pulse_changes_icon_and_cache_only_while_queued() {
         scene_follow: None,
         follow_enabled: true,
         blink_on: false,
+        moved: Default::default(),
         revision: 0,
         focused: None,
     };
@@ -265,6 +267,27 @@ fn scene_follow_pulse_changes_icon_and_cache_only_while_queued() {
     master.queued_follow_scene = None;
     assert_eq!(draw::scene_icon(&master, destination), idle_ink);
     assert_eq!(idle, MasterKey::new(&master));
+}
+
+/// The Mod tab turns to another modulator, or an LFO's switch follows its lane, with no edit to the set.
+#[test]
+fn a_sine_that_comes_or_goes_redraws_the_headers() {
+    use crate::control::corner::Sine;
+    let mut project = Project::default();
+    project.tracks.push(Track::new(TrackId(1), "Track", 1));
+    let state = super::GridState::default();
+    let mut grid = crate::grid::test_support::grid(&project);
+    let mut master = crate::grid::test_support::master(&project.main, &project.scenes);
+    assert!(state.invalidate_base(&grid));
+    assert!(!state.invalidate_base(&grid));
+    for sine in [Sine::Moving, Sine::Off] {
+        let still = super::MasterKey::new(&master);
+        grid.moved = [(TrackId(1), sine)].into();
+        master.moved = grid.moved.clone();
+        assert!(state.invalidate_base(&grid));
+        assert!(!state.invalidate_base(&grid));
+        assert_ne!(super::MasterKey::new(&master), still);
+    }
 }
 
 #[test]

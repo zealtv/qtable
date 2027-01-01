@@ -609,6 +609,8 @@ fn spawn_running(
         clip_positions: Vec::new(),
         lane_positions: Vec::new(),
         automation: Vec::new(),
+        modulated: Default::default(),
+        waves: Default::default(),
         automation_at: None,
         generators: Vec::new(),
         failure: None,

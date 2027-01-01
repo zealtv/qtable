@@ -22,7 +22,6 @@ use crate::messages::Message;
 use crate::overlay::Overlay;
 use crate::parameter_gesture;
 use crate::style::detail;
-use iced::alignment::Horizontal;
 use iced::widget::{Space, column, container};
 use iced::{Element, Rectangle, Size, Task};
 use qtable_engine::edit::{DefinitionEdit, ProjectEdit};
@@ -511,14 +510,17 @@ pub(super) fn view<'a>(
         }
     };
     let states = found.references.iter();
-    let states: Vec<_> = states
-        .map(|argument| parameter_gesture::automation_state(app, argument))
-        .collect();
-    let marked = states
-        .iter()
-        .any(|state| parameter_gesture::mark(*state).is_some());
-    let widget = ringed(widget.into(), marked);
-    parameter_gesture::menu_over(app, Horizontal::Left, widget, &states, &parts.subject)
+    let mut states = states.map(|argument| parameter_gesture::automation_state(app, argument));
+    let led = states.any(|state| parameter_gesture::mark(state).is_some());
+    let sine = crate::modulation_marks::sine(app, &found.references).is_some();
+    let widget = ringed(widget.into(), area.height, led, sine);
+    parameter_gesture::menu_over(
+        app,
+        Default::default(),
+        widget,
+        &found.references,
+        &parts.subject,
+    )
 }
 
 /// The picker over a swatch: whose it is, and the bar it opened from, with its place once that is known.

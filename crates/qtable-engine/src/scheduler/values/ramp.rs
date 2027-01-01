@@ -1,8 +1,9 @@
 //! A test-only offset contributor: a straight ramp on each chosen argument, holding its start
 //! value before and its end value after. A ramp from a value to itself is a constant offset.
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::Offset;
+use super::{Motion, Offset, When};
 use crate::model::FieldRef;
 
 #[derive(Clone, Copy, Debug)]
@@ -63,22 +64,39 @@ impl Ramp {
         Self { fields, segments }
     }
 
+    /// The one contributor of a set in which nothing else moves anything.
+    pub fn alone(self) -> Arc<[Arc<dyn Offset>]> {
+        Arc::new([Arc::new(self)])
+    }
+
+    /// The ramp on `field`, for a test to say what it should add.
     pub fn segment(&self, field: &FieldRef) -> Option<&Segment> {
         let index = self.fields.iter().position(|f| f == field)?;
         Some(&self.segments[index])
     }
 }
 
+/// A ramp on each argument, all of one contributor.
+pub(in crate::scheduler) fn ramps(
+    entries: impl IntoIterator<Item = (FieldRef, Segment)>,
+) -> Arc<[Arc<dyn Offset>]> {
+    Ramp::new(entries).alone()
+}
+
 impl Offset for Ramp {
-    fn fields(&self) -> &[FieldRef] {
+    fn rows(&self) -> &[FieldRef] {
         &self.fields
     }
 
-    fn at(&self, field: &FieldRef, at: Instant) -> f64 {
-        self.segment(field).map_or(0.0, |segment| segment.at(at))
+    fn at(&self, row: usize, when: &When) -> f64 {
+        self.segments[row].at(when.at)
     }
 
-    fn next_change(&self, field: &FieldRef, from: Instant) -> Option<Instant> {
-        self.segment(field)?.next_change(from)
+    fn motion(&self, row: usize, from: &When) -> Motion {
+        let segment = &self.segments[row];
+        Motion {
+            moving: segment.moving(from.at),
+            until: segment.next_change(from.at).filter(|at| *at > from.at),
+        }
     }
 }

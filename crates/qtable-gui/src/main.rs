@@ -58,6 +58,8 @@ mod meter_score;
 mod meter_setting;
 mod meter_state;
 mod mixer_band;
+mod modulation_marks;
+mod modulation_names;
 #[cfg(test)]
 mod name_field_tests;
 #[cfg(test)]

@@ -9,7 +9,7 @@ mod stub;
 
 use std::time::Duration;
 
-use qtable_engine::edit::{self, ProjectEdit};
+use qtable_engine::edit::{self, NewTrackLoad, ProjectEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::file;
 use qtable_engine::model::*;
@@ -266,4 +266,108 @@ fn an_import_sends_nothing_of_a_surface_already_on_the_track_to_a_new_or_an_exis
         .collect();
     again.sort();
     assert_eq!(again, ["/gain", "/point"], "undoing a route's removal");
+}
+
+/// An import onto a track of its own is one step with the import's name, and as quiet: its undo and redo
+/// send nothing either.
+#[test]
+fn an_import_onto_a_new_track_is_one_step_and_sends_nothing() {
+    let (receiver, main) = (TestReceiver::bind().unwrap(), TestReceiver::bind().unwrap());
+    let (_stub, fetched) = serve(&receiver);
+    let mut project = Project::default();
+    let lead = ProjectEdit::AddTrack {
+        name: "Lead".into(),
+    };
+    edit::apply(&mut project, lead).unwrap();
+    main_to(&mut project, &main);
+    let lead = project.tracks[0].id;
+    let mut engine = Engine::new(project.clone()).unwrap();
+    let request = ImportRequest {
+        tracks: vec![ImportTrack::new(lead)],
+        output: OutputChoice::New,
+        ..ImportRequest::default()
+    };
+    let plan = oscquery::plan(engine.project(), &fetched, &request).unwrap();
+    let ProjectEdit::ImportReceiver(import) = plan.edit else {
+        panic!("an import's edit");
+    };
+    let load = ProjectEdit::LoadOnNewTrack {
+        name: "Synth".into(),
+        load: NewTrackLoad::Import(import),
+    };
+    engine.execute(Command::Edit(load)).unwrap();
+    let set = engine.project();
+    let [first, added] = &set.tracks[..] else {
+        panic!("one track more");
+    };
+    assert!(first.devices.is_empty(), "the track the plan named");
+    assert_eq!((added.name.as_str(), added.devices.len()), ("Synth", 1));
+    assert_eq!(
+        added.route,
+        Route::Outputs(vec![set.main.id, set.outputs[0].id])
+    );
+    assert_eq!(engine.undo_label(), Some("Import Receiver"));
+    let heard = [&receiver, &main];
+    silent(&heard, "the import onto a new track");
+    undo_and_redo(&mut engine, &heard, "the import onto a new track");
+    engine.execute(Command::Undo).unwrap();
+    assert_eq!(engine.project().tracks, project.tracks);
+    assert!(engine.project().outputs.is_empty(), "one step took it all");
+    assert!(!engine.can_undo());
+}
+
+/// Routing a track to a receiver by its address makes the Output and the route in one step, and what the
+/// track's controls hold goes to it at once, as when an Output is ticked by hand.
+#[test]
+fn a_track_routed_to_an_address_sends_its_values_there_at_once() {
+    let (receiver, main) = (TestReceiver::bind().unwrap(), TestReceiver::bind().unwrap());
+    let (_stub, fetched) = serve(&receiver);
+    let mut project = Project::default();
+    let lead = ProjectEdit::AddTrack {
+        name: "Lead".into(),
+    };
+    edit::apply(&mut project, lead).unwrap();
+    main_to(&mut project, &main);
+    let mut engine = Engine::new(project).unwrap();
+    let lead = engine.project().tracks[0].id;
+    import(&mut engine, &fetched, lead, OutputChoice::None);
+    let before = engine.project().clone();
+    let route = |name: &str| {
+        Command::Edit(ProjectEdit::RouteTrackTo {
+            track: lead,
+            name: name.into(),
+            destination: Destination {
+                host: "127.0.0.1".into(),
+                port: receiver.addr().port(),
+                mode: UdpMode::Unicast,
+            },
+        })
+    };
+    engine.execute(route("Mixer")).unwrap();
+    let set = engine.project();
+    assert_eq!(set.outputs.len(), 1);
+    assert_eq!(set.outputs[0].name, "Mixer");
+    assert_eq!(
+        set.resolved_route(lead),
+        [set.main.id, set.outputs[0].id],
+        "added to the route"
+    );
+    let mut sent: Vec<String> = receiver
+        .wait_for_messages(2, Duration::from_secs(2))
+        .unwrap()
+        .into_iter()
+        .map(|(_, message)| message.addr)
+        .collect();
+    sent.sort();
+    // Not `/level`, whose value the receiver never gave.
+    assert_eq!(sent, ["/gain", "/voices"]);
+    silent(&[&receiver, &main], "what the route had sent already");
+
+    // Again it changes nothing: the Output is found by its address, whatever it is called.
+    let revision = engine.project().clone();
+    engine.execute(route("Another")).unwrap();
+    assert_eq!(*engine.project(), revision);
+    assert_eq!(engine.undo_label(), Some("Route Track"));
+    engine.execute(Command::Undo).unwrap();
+    assert_eq!(*engine.project(), before, "the Output and the route");
 }

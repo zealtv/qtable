@@ -97,7 +97,7 @@ pub trait TempoClock: Clone {
 /// are not retained. Scheduled scene changes are the later segments kept: each
 /// starts at its beat's deadline under the tempo before it, as a tempo change made
 /// then would. No method reads the system clock or sleeps.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct InternalClock {
     tempo: Tempo,
     meter: Meter,
@@ -165,6 +165,12 @@ impl InternalClock {
     fn segment_at(&self, at: Instant) -> Option<Self> {
         let taken = self.begun_by(at);
         (taken > 0).then(|| self.after_changes(taken))
+    }
+
+    /// The instant of the first change to come after `at`.
+    pub(crate) fn next_change_after(&self, at: Instant) -> Option<Instant> {
+        let mut dues = self.pending.iter().map(|(_, due)| *due);
+        dues.find(|due| *due > at)
     }
 
     /// How many of the changes to come have begun by `at`.

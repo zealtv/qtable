@@ -1,24 +1,27 @@
 //! Built-in devices with their presets, the Receivers section, and one window-level drag from the
-//! Browser to a track: a device kind adds that device, a preset loads a copy of its own, a
-//! receiver's node imports it as a Surface, and an app that only takes OSC becomes the track's
-//! Output.
+//! Browser to the grid or a device chain: a device kind adds that device, a preset loads a copy of its own,
+//! a receiver's node imports it as a Surface, and an app that only takes OSC gets an Output. What each place
+//! means for each is `landing`'s to say.
 use crate::control::device_layout::section_heading;
 use crate::sidebar::{self, ColumnView};
 use crate::style::detail;
 use crate::{app::App, focus::Focus, inspector_panel::Tab, messages::Message};
 use iced::widget::{Space, column, container, scrollable, stack, text};
 use iced::{Element, Length, Padding, Point, Rectangle, Size};
-use qtable_engine::edit::ProjectEdit;
+use qtable_engine::edit::{NewTrackLoad, ProjectEdit};
 use qtable_engine::engine::Command;
-use qtable_engine::model::{ChainGap, DeviceId, DeviceKind, DeviceRole, NewDevice, Track, TrackId};
+use qtable_engine::model::{DeviceId, DeviceKind, DeviceRole, NewDevice, Track, TrackId};
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
+pub(crate) mod landing;
 pub(crate) mod presets;
 pub(crate) mod receivers;
 mod region;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tree_row;
+
+use landing::{Landing, Onto};
 
 pub(crate) type Geometry = Rc<RefCell<DropZones>>;
 
@@ -104,6 +107,8 @@ pub(crate) struct State {
     pub geometry: Geometry,
     /// The device the Track tab scrolls to.
     reveal: Option<(DeviceId, Reveal)>,
+    /// The column the grid scrolls to.
+    reveal_column: Option<TrackId>,
 }
 
 impl Default for State {
@@ -113,6 +118,7 @@ impl Default for State {
             last_press: None,
             geometry: Default::default(),
             reveal: None,
+            reveal_column: None,
         }
     }
 }
@@ -122,6 +128,9 @@ pub(crate) struct Drag {
     origin: Point,
     pub cursor: Point,
     pub moved: bool,
+    /// What letting go here would do; None where nothing lands.
+    landing: Option<Landing>,
+    /// The place `landing` lights.
     pub over: Option<DropTarget>,
     /// Why the drop under the pointer would be refused, in the words the drag shows.
     pub refused: Option<String>,
@@ -143,6 +152,7 @@ impl Drag {
             origin: at,
             cursor: at,
             moved: false,
+            landing: None,
             over: None,
             refused: None,
             outside: false,
@@ -157,11 +167,9 @@ pub(crate) enum DropTarget {
         track: TrackId,
         before: Option<DeviceId>,
     },
-    /// The blank area right of a region's last track: a drop zone only so the drag can say why
-    /// nothing lands there.
+    /// The empty space right of the last track.
     Empty,
-    /// The Outputs' part of the grid, apart from the Outputs in it: an app dropped there gets an
-    /// Output of its own. Nothing else lands there.
+    /// The Outputs' part of the grid, apart from the Outputs in it.
     Outputs,
 }
 
@@ -254,7 +262,10 @@ pub(crate) fn content(app: &App) -> Element<'_, Message> {
         container(column(sections)).padding([0, 4]),
         |shown| {
             scrollable(shown)
-                .id(iced::widget::Id::new(LIST))
+                .id(list_id())
+                .on_scroll(|viewport| {
+                    Message::Sidebar(sidebar::Action::Scrolled(viewport.absolute_offset().y))
+                })
                 .direction(iced::widget::scrollable::Direction::Vertical(
                     detail::scrollbar(),
                 ))
@@ -264,7 +275,9 @@ pub(crate) fn content(app: &App) -> Element<'_, Message> {
 }
 
 /// The scrolling list's id.
-const LIST: &str = "browser-list";
+pub(crate) fn list_id() -> iced::widget::Id {
+    iced::widget::Id::new("browser-list")
+}
 
 /// Scroll the list just far enough to show `item`, a row of its first section.
 fn reveal_row(app: &App, item: &Item) -> iced::Task<Message> {
@@ -272,7 +285,7 @@ fn reveal_row(app: &App, item: &Item) -> iced::Task<Message> {
         return iced::Task::none();
     };
     iced::advanced::widget::operate(crate::control::viewport::reveal_vertical(
-        iced::widget::Id::new(LIST),
+        list_id(),
         detail::DEVICE_HEADING + index as f32 * tree_row::HEIGHT,
         tree_row::HEIGHT,
     ))
@@ -323,9 +336,9 @@ pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
             {
                 app.browser.last_press = None;
                 match hit(&app.browser.geometry, app.cursor) {
-                    Some(target) => match refusal(app, &drag.item, target) {
-                        None => return load(app, &drag.item, target),
-                        Some(refused) => app.status.show_error(refused),
+                    Some(target) => match landing::landing(app, &drag.item, target) {
+                        Ok(landing) => return land(app, &drag.item, landing),
+                        Err(refused) => app.status.show_error(refused),
                     },
                     None if !over_browser(app) => app.status.show_error(NOWHERE),
                     None => {}
@@ -354,6 +367,13 @@ fn load_selected(app: &mut App) -> iced::Task<Message> {
         presets::expand(app, &item, None);
         return iced::Task::none();
     }
+    // Return on a receiver's own row does what a double-click there does.
+    if let Item::Node(node) = &item
+        && receivers::is_server(app, &item)
+        && let Some(task) = receivers::double_click(app, node)
+    {
+        return task;
+    }
     load_chosen(app, &item)
 }
 
@@ -363,9 +383,26 @@ pub(crate) fn load_chosen(app: &mut App, item: &Item) -> iced::Task<Message> {
         return receivers::apps::add_output(app, id);
     }
     match selected_track(app) {
-        Some(track) => load(app, item, DropTarget::Column(track)),
+        Some(track) => {
+            let target = beside_selected(app, item, track).unwrap_or(DropTarget::Column(track));
+            load(app, item, target)
+        }
         None => iced::Task::none(),
     }
+}
+
+/// Where a modulator loaded onto `track` goes: straight after the device selected there, which it may be meant
+/// for. None for any other item, and with no device selected.
+fn beside_selected(app: &App, item: &Item, track: TrackId) -> Option<DropTarget> {
+    let Item::Device(kind) = item else {
+        return None;
+    };
+    let chain = &app.project().track(track)?.devices;
+    let selected =
+        |device: &qtable_engine::model::Device| app.selection.devices.contains(&device.id);
+    let last = chain.iter().rposition(selected)?;
+    let before = chain.get(last + 1).map(|device| device.id);
+    (kind.role() == DeviceRole::Modulator).then_some(DropTarget::Chain { track, before })
 }
 
 /// Choose a receiver's row alone, as a click does.
@@ -408,64 +445,68 @@ fn import(
     target: DropTarget,
     kind: receivers::ImportKind,
 ) -> iced::Task<Message> {
-    if let Some(refused) = refusal(app, &Item::Node(node.clone()), target) {
-        app.status.show_error(refused);
-        return iced::Task::none();
+    match landing::landing(app, &Item::Node(node.clone()), target) {
+        Ok(Landing::Load(onto)) => return receivers::import(app, node, onto, kind),
+        Ok(_) => {}
+        Err(refused) => app.status.show_error(refused),
     }
-    receivers::import(app, node, target, kind)
+    iced::Task::none()
 }
 
-/// Load `item` at `target`: a device at once; a preset once its file has been read, which is its
-/// task; a receiver's node by `receivers::import`, whose task asks the receiver again when its tree
-/// is old; an app by `receivers::apps::route`, or `add_output` among the Outputs.
+/// Load `item` at `target`, or say why it can't land there.
 fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
-    let kind = match item {
-        Item::Device(kind) => *kind,
-        Item::Folder(_) => return iced::Task::none(),
-        Item::Preset(place) => {
-            return presets::load(app, place, target);
-        }
-        Item::Node(node) => {
-            return import(app, node, target, receivers::ImportKind::Absolute);
-        }
-        Item::App(id) => {
-            if let Some(refused) = refusal(app, item, target) {
-                app.status.show_error(refused);
-            } else if receivers::apps::in_outputs(app, target) {
-                return receivers::apps::add_output(app, id);
-            } else if let Some(track) = target.track() {
-                receivers::apps::route(app, id, track);
-            }
-            return iced::Task::none();
-        }
+    let landing = match item {
+        // Its file is read again, whatever was wrong with it the last time.
+        Item::Preset(_) => landing::table(app, item, target),
+        _ => landing::landing(app, item, target),
     };
-    let (track, at) = match target {
-        DropTarget::Column(track) => (track, None),
-        DropTarget::Chain { track, before } => (track, Some(ChainGap::before(before))),
-        DropTarget::Empty | DropTarget::Outputs => return iced::Task::none(),
-    };
-    let Some(model) = app.project().track(track) else {
-        return iced::Task::none();
-    };
-    if !model.capabilities().device_chain {
-        return iced::Task::none();
+    match landing {
+        Ok(landing) => land(app, item, landing),
+        Err(refused) => {
+            app.status.show_error(refused);
+            iced::Task::none()
+        }
     }
-    let old: Vec<_> = model.devices.iter().map(|d| d.id).collect();
-    if !crate::edit_actions::run_edit(
-        app,
-        Command::Edit(ProjectEdit::AddDevice { track, kind, at }),
-    ) {
-        return iced::Task::none();
+}
+
+/// Do what `landing` says with `item`: a device goes in at once; a preset once its file has been read, which
+/// is its task; a receiver's node by `receivers::import`, whose task asks the receiver again when its
+/// tree is old; an app's Output is routed to or gone to, and so is a receiver's, which is asked first
+/// when it isn't fetched.
+fn land(app: &mut App, item: &Item, landing: Landing) -> iced::Task<Message> {
+    match (item, landing) {
+        (Item::Device(kind), Landing::Load(onto)) => load_device(app, *kind, onto),
+        (Item::Preset(place), Landing::Load(onto)) => return presets::load(app, place, onto),
+        (Item::Node(node), Landing::Load(onto)) => {
+            return receivers::import(app, node, onto, receivers::ImportKind::Absolute);
+        }
+        (Item::App(id), Landing::Route(track) | Landing::Sends(track)) => {
+            return receivers::apps::route(app, id, track);
+        }
+        (Item::App(id), Landing::Output(_)) => return receivers::apps::add_output(app, id),
+        (Item::Node(node), Landing::Output(_) | Landing::AskOutput) => {
+            return receivers::add_output(app, node.server);
+        }
+        // A folder holds nothing to drop, and no other item lands these ways.
+        _ => {}
     }
-    let model = app.project().track(track).unwrap();
-    let device = model
-        .devices
-        .iter()
-        .find(|d| !old.contains(&d.id))
-        .unwrap()
-        .id;
-    select_device(app, track, device);
     iced::Task::none()
+}
+
+fn load_device(app: &mut App, kind: NewDevice, onto: Onto) {
+    let edit = match onto {
+        Onto::Track { track, at } => ProjectEdit::AddDevice { track, kind, at },
+        Onto::NewTrack => ProjectEdit::LoadOnNewTrack {
+            name: landing::new_track_name(app, kind, kind.name()),
+            load: NewTrackLoad::Device(kind),
+        },
+    };
+    let before = landing::devices_on(app.project(), onto);
+    if crate::edit_actions::run_edit(app, Command::Edit(edit))
+        && let Some(placed) = landing::placed(app.project(), onto, &before)
+    {
+        landing::show(app, onto, placed);
+    }
 }
 
 /// Show `device` on `track`: select its track, open the Detail View there and scroll the chain to
@@ -505,6 +546,7 @@ pub(crate) fn select_device(app: &mut App, track: TrackId, device: DeviceId) {
 pub(crate) fn keyboard(
     app: &mut App,
     key: &iced::keyboard::Key,
+    repeat: bool,
     ignored: bool,
 ) -> Option<iced::Task<Message>> {
     use iced::keyboard::{Key, key::Named};
@@ -515,6 +557,14 @@ pub(crate) fn keyboard(
     match key {
         Key::Named(Named::ArrowUp | Named::ArrowDown) => {
             step(app, matches!(key, Key::Named(Named::ArrowDown)));
+            Some(iced::Task::none())
+        }
+        // Held down on a receiver's row, it would open and close it, asking again each time.
+        Key::Named(Named::Enter)
+            if repeat
+                && let Some(item) = &app.browser.selected
+                && receivers::is_server(app, item) =>
+        {
             Some(iced::Task::none())
         }
         Key::Named(Named::Enter) => Some(update(app, Action::Load)),
@@ -558,8 +608,6 @@ fn step(app: &mut App, down: bool) {
     app.browser.selected = list.get(to).cloned();
 }
 
-/// What a drop on the blank area right of the last track says.
-const NO_TRACK: &str = "No track here: drop on a track";
 /// What a drop outside every drop zone says (the Browser itself excepted: dropping back there
 /// just lets go).
 const NOWHERE: &str = "Drop on a track or its device chain";
@@ -570,31 +618,6 @@ fn over_browser(app: &App) -> bool {
     sidebar::open_on(app, ColumnView::Browser) && app.cursor.x < app.dividers.browser_width()
 }
 
-/// Why `item` can't land on `target`, in the words the drag shows; None when it can.
-fn refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
-    track_refusal(app, item, target).or_else(|| match item {
-        Item::Node(node) => receivers::nothing_to_import(app, node),
-        Item::Preset(place) => presets::refusal(app, place),
-        Item::App(id) => receivers::apps::refusal(app, id),
-        Item::Device(_) | Item::Folder(_) => None,
-    })
-}
-
-/// Why `target` takes nothing of `item`'s kind; None when it does.
-fn track_refusal(app: &App, item: &Item, target: DropTarget) -> Option<String> {
-    let Some(kind) = item.kind() else {
-        return receivers::apps::track_refusal(app, target);
-    };
-    let Some(track) = target.track() else {
-        return Some(NO_TRACK.to_owned());
-    };
-    let accepted = app
-        .project()
-        .track(track)
-        .is_some_and(|track| track.capabilities().accepts_device(&kind));
-    (!accepted).then(|| qtable_engine::model::device_refusal(&kind))
-}
-
 /// Look again at what a held drag is over: the columns scroll under a still pointer.
 pub(crate) fn follow(app: &mut App) {
     if app.device_drag.as_ref().is_some_and(|drag| drag.moved) {
@@ -603,22 +626,23 @@ pub(crate) fn follow(app: &mut App) {
 }
 
 pub(crate) fn cursor(app: &mut App, cursor: Point) {
-    let mut target = hit(&app.browser.geometry, cursor);
-    if let Some(Item::App(id)) = app.device_drag.as_ref().map(|drag| &drag.item) {
-        target = target.map(|target| receivers::apps::landing(app, id, target));
-    }
+    let target = hit(&app.browser.geometry, cursor);
     let outside = target.is_none() && !over_browser(app);
-    let refused = match target {
-        Some(target) => app
-            .device_drag
-            .as_ref()
-            .and_then(|drag| refusal(app, &drag.item, target)),
-        None => outside.then(|| NOWHERE.to_owned()),
+    let landing = app
+        .device_drag
+        .as_ref()
+        .zip(target)
+        .map(|(drag, target)| landing::landing(app, &drag.item, target));
+    let (landing, refused) = match landing {
+        Some(Ok(landing)) => (Some(landing), None),
+        Some(Err(refused)) => (None, Some(refused)),
+        None => (None, outside.then(|| NOWHERE.to_owned())),
     };
     if let Some(drag) = &mut app.device_drag {
         drag.cursor = cursor;
         drag.moved |= cursor.distance(drag.origin) >= 4.0;
-        drag.over = target.filter(|_| refused.is_none());
+        drag.landing = landing;
+        drag.over = landing.and_then(Landing::mark);
         // Nowhere to drop is said only once the pointer has really left the press.
         drag.refused = refused.filter(|_| drag.moved || target.is_some());
         drag.outside = target.is_none();
@@ -672,6 +696,7 @@ pub(crate) fn columns<'a, M: 'a>(
         })
         .collect();
     let outputs = matches!(key, "outputs" | "outputs-header");
+    let tracks = matches!(key, "tracks" | "tracks-header");
     region::region(
         content,
         key,
@@ -687,30 +712,24 @@ pub(crate) fn columns<'a, M: 'a>(
                     )
                 })
                 .collect();
-            // Right of the last track: no drop lands, but the drag says why. Right of the last
-            // Output an app gets a new one, and a bar shows where, at the edge if the columns fill it.
+            // Right of the last track a device gets a track of its own, and right of the last Output an app
+            // gets one of those. A bar shows where, at the edge if the columns fill it.
             let end = columns.last().map_or(0.0, |&(x, width, ..)| x + width);
-            if outputs {
-                let half = crate::style::detail::INSERT_MARKER_HALF;
-                let bar = end.min(size.width - 2.0 * half).max(0.0);
-                zones.push((
-                    Rectangle::new(
-                        Point::new(end, 0.0),
-                        Size::new((size.width - end).max(0.0), size.height),
-                    ),
-                    DropTarget::Outputs,
-                    Rectangle::new(Point::new(bar, 0.0), Size::new(2.0 * half, size.height)),
-                ));
-            } else if end < size.width {
-                zones.push((
-                    Rectangle::new(
-                        Point::new(end, 0.0),
-                        Size::new(size.width - end, size.height),
-                    ),
-                    DropTarget::Empty,
-                    Rectangle::new(Point::new(end, 0.0), Size::ZERO),
-                ));
-            }
+            let space = match (outputs, tracks) {
+                (true, _) => DropTarget::Outputs,
+                (_, true) => DropTarget::Empty,
+                _ => return zones,
+            };
+            let half = crate::style::detail::INSERT_MARKER_HALF;
+            let bar = end.min(size.width - 2.0 * half).max(0.0);
+            zones.push((
+                Rectangle::new(
+                    Point::new(end, 0.0),
+                    Size::new((size.width - end).max(0.0), size.height),
+                ),
+                space,
+                Rectangle::new(Point::new(bar, 0.0), Size::new(2.0 * half, size.height)),
+            ));
             zones
         },
         drag,
@@ -794,30 +813,58 @@ pub(crate) fn ghost<'a>(app: &'a App, content: Element<'a, Message>) -> Element<
         return stack![content].into();
     };
     let theme = app.theme;
-    let refused = drag.refused.is_some();
-    let words = match (&drag.refused, &drag.item) {
-        (Some(why), _) => why.clone(),
-        (None, Item::Device(kind)) => name(*kind).to_owned(),
-        (None, Item::Folder(place) | Item::Preset(place)) => place.label(),
-        (None, Item::Node(node)) => receivers::label(app, node),
-        (None, Item::App(id)) => receivers::apps::drag_label(app, id, drag.over),
+    let name = || match &drag.item {
+        Item::Device(kind) => name(*kind).to_owned(),
+        Item::Folder(place) | Item::Preset(place) => place.label(),
+        Item::Node(node) => receivers::label(app, node),
+        Item::App(id) => receivers::apps::label(app, id),
     };
-    let label = container(text(words).size(detail::TEXT_SIZE).color(if refused {
-        app.theme.text_disabled
-    } else {
-        app.theme.control_foreground
-    }))
-    .padding([2, 6])
+    let (words, dim) = match (&drag.refused, drag.landing) {
+        (Some(why), _) => (why.clone(), true),
+        (None, Some(landing)) => (landing.words(app.project(), &name()), landing.is_idle()),
+        (None, None) => (name(), false),
+    };
+    let left = ghost_left(&words, drag.cursor.x, app.dividers.window().width);
+    let label = container(
+        text(words)
+            .size(detail::TEXT_SIZE)
+            .wrapping(text::Wrapping::None)
+            .color(if dim {
+                app.theme.text_disabled
+            } else {
+                app.theme.control_foreground
+            }),
+    )
+    .padding([2.0, GHOST_PADDING])
     .style(move |_| crate::style::tooltip(&theme));
     stack![
         content,
         container(label).padding(Padding {
-            left: (drag.cursor.x + 12.0).max(0.0),
-            top: (drag.cursor.y + 12.0).max(0.0),
+            left,
+            top: (drag.cursor.y + GHOST_GAP).max(0.0),
             ..Padding::ZERO
         })
     ]
     .into()
+}
+
+/// How far from the pointer a drag's words stand.
+const GHOST_GAP: f32 = 12.0;
+/// The room either side of them in their frame.
+const GHOST_PADDING: f32 = 6.0;
+
+/// Where a drag's words start: right of the pointer at `x`, or left of it where they would pass the
+/// window's right edge.
+fn ghost_left(words: &str, x: f32, window: f32) -> f32 {
+    let face = crate::control::measure::Face::canvas(detail::TEXT_SIZE as f32);
+    // Whole points, so that rounding never cuts the last letter.
+    let width = crate::control::measure::width(words, face).ceil() + 2.0 * GHOST_PADDING;
+    let right = x + GHOST_GAP;
+    if right + width <= window {
+        right.max(0.0)
+    } else {
+        (x - GHOST_GAP - width).max(0.0)
+    }
 }
 
 /// Start a capture's ordinary press again after native activation has cancelled its drag;
@@ -865,7 +912,7 @@ pub(crate) fn hold_capture(app: &mut App) {
         _ => return,
     };
     // QTABLE_CAPTURE_DROP_OVER names where the drag is held: `second` (the default: the second
-    // column), `last` (the last column), `title` (the last column's title, in the header), `blank` (the blank area right of the last track, in the grid)
+    // column), `last` (the last column), `title` (the last column's title, in the header), `blank` (the empty space right of the last track, in the grid)
     // or `<x>,<y>` (a point in window coordinates, over the transport bar, say, where nothing takes a drop). QTABLE_CAPTURE_DROP_RELEASE=1 lets go
     // there once (a few ticks in, at 250 ms each when idle, so the status line is up for the 8 s it
     // lives when the capture is taken), so the status bar shows what the drop said.
@@ -934,7 +981,7 @@ pub(crate) fn hold_capture(app: &mut App) {
 }
 
 /// How the chain scrolls to a device after the update.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Reveal {
     /// Its left edge to the chain's.
     Align,
@@ -943,6 +990,8 @@ pub(crate) enum Reveal {
     /// Its editor was opened or closed: its left edge to the chain's, unless it shows whole (opened) or
     /// at all (closed).
     Editor(crate::control::viewport::Unless),
+    /// No further than it takes to show the last `f32` points of it.
+    End(f32),
 }
 
 pub(crate) fn request_reveal(app: &mut App, device: DeviceId) {
@@ -953,6 +1002,15 @@ pub(crate) fn request_reveal_if_hidden(app: &mut App, device: DeviceId) {
     app.browser.reveal = Some((device, Reveal::LeastMovement));
 }
 
+/// Bring the last `width` points of a device into view, where a face stands after its open editor. Only on the
+/// chain in view, whose scrolling this is.
+pub(crate) fn request_end_reveal(app: &mut App, device: DeviceId, width: f32) {
+    let track = app.project().device(device).map(|(track, _)| track.id);
+    if track.is_some() && track == crate::device_chain::chain_track(app) {
+        app.browser.reveal = Some((device, Reveal::End(width)));
+    }
+}
+
 /// After a Surface's editor opened or closed (decided 2026-12-23).
 pub(crate) fn request_editor_reveal(app: &mut App, device: DeviceId, opened: bool) {
     use crate::control::viewport::Unless;
@@ -960,7 +1018,19 @@ pub(crate) fn request_editor_reveal(app: &mut App, device: DeviceId, opened: boo
     app.browser.reveal = Some((device, Reveal::Editor(unless)));
 }
 
+/// Bring `track`'s column into view with the next frame.
+pub(crate) fn request_column(app: &mut App, track: TrackId) {
+    app.browser.reveal_column = Some(track);
+}
+
+/// Scroll to what was asked for since the last message: a column, a device or both.
 pub(crate) fn reveal(app: &mut App) -> iced::Task<Message> {
+    let column = app.browser.reveal_column.take();
+    let column = column.map(|track| crate::grid::reveal_column(app.project(), track));
+    iced::Task::batch(column.into_iter().chain([reveal_device(app)]))
+}
+
+fn reveal_device(app: &mut App) -> iced::Task<Message> {
     let Some((reveal, how)) = app.browser.reveal.take() else {
         return iced::Task::none();
     };
@@ -988,5 +1058,6 @@ pub(crate) fn reveal(app: &mut App) -> iced::Task<Message> {
         ),
         Reveal::LeastMovement => operate(viewport::reveal_horizontal(id, x, width)),
         Reveal::Editor(unless) => operate(viewport::align_horizontal(id, x, width, unless)),
+        Reveal::End(end) => operate(viewport::reveal_end_horizontal(id, x + width - end, end)),
     }
 }

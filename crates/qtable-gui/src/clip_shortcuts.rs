@@ -1,4 +1,5 @@
-//! The grid shortcuts (2026-10-11): clipboard, rename and structure keys belong to the grid.
+//! The grid shortcuts (2026-10-11): clipboard, rename and structure keys belong to the grid, but for ⌘T and
+//! ⌘I, which add a track and a scene wherever the keys go.
 //! ⌘R renames whatever is selected there, not only a clip. ⌘T, ⌘I, ⇧⌘M, ⌘G, ⇧⌘G and ⌘E
 //! follow Live's Create menu and replace the Detail View's old button row. `/` on a selected
 //! empty slot opens the cell's field to type a message (design of 2026-12-13). `0` turns the
@@ -37,7 +38,14 @@ pub(crate) fn key(
     repeat: bool,
     ignored: bool,
 ) -> Option<Shortcut> {
-    if repeat || !ignored {
+    if repeat {
+        return None;
+    }
+    // A field types nothing for these, so they are the window's even while one is typed in.
+    if let Some(shortcut) = adds(key, modifiers) {
+        return Some(shortcut);
+    }
+    if !ignored {
         return None;
     }
     match (key.as_ref(), modifiers) {
@@ -46,8 +54,6 @@ pub(crate) fn key(
         (Key::Character("v" | "V"), Modifiers::COMMAND) => Some(Shortcut::Paste),
         (Key::Character("d" | "D"), Modifiers::COMMAND) => Some(Shortcut::Duplicate),
         (Key::Character("r" | "R"), Modifiers::COMMAND) => Some(Shortcut::Rename),
-        (Key::Character("t" | "T"), Modifiers::COMMAND) => Some(Shortcut::NewTrack),
-        (Key::Character("i" | "I"), Modifiers::COMMAND) => Some(Shortcut::InsertScene),
         (Key::Character("m" | "M"), m) if m == Modifiers::COMMAND | Modifiers::SHIFT => {
             Some(Shortcut::InsertClip)
         }
@@ -61,6 +67,27 @@ pub(crate) fn key(
         (Key::Character("0"), Modifiers::NONE) => Some(Shortcut::ToggleActive),
         _ => None,
     }
+}
+
+/// ⌘T and ⌘I, which add to the set from anywhere.
+fn adds(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
+    match (key.as_ref(), modifiers) {
+        (Key::Character("t" | "T"), Modifiers::COMMAND) => Some(Shortcut::NewTrack),
+        (Key::Character("i" | "I"), Modifiers::COMMAND) => Some(Shortcut::InsertScene),
+        _ => None,
+    }
+}
+
+/// Adds what `edit` does wherever the keys go, the grid, the Detail View, the Browser or a field: what is typed is
+/// entered first, as by a click elsewhere. If that is refused the status bar says why, and nothing is added.
+fn add(app: &mut App, edit: EditMessage) -> Task<Message> {
+    if !crate::typing::commit_all(app).all_committed() {
+        return Task::none();
+    }
+    app.close_overlay();
+    let added = crate::update::update(app, Message::Edit(edit));
+    crate::inspector::event_editor::reconcile(app);
+    Task::batch([crate::shortcuts::release_field(), added])
 }
 
 /// `/` as typed, whatever key makes it on the layout (Shift-7 on a German one), so it is read
@@ -80,6 +107,11 @@ pub(crate) fn typed(
 }
 
 pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
+    match shortcut {
+        Shortcut::NewTrack => return add(app, EditMessage::AddTrack),
+        Shortcut::InsertScene => return add(app, EditMessage::AddScene),
+        _ => {}
+    }
     if app.pending_field.is_some()
         || app.clip_actions.renaming.is_some()
         || app.header_actions.renaming.is_some()
@@ -112,12 +144,8 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
                 crate::header_actions::delete_selected(app);
             }
         }
-        Shortcut::NewTrack => {
-            return crate::update::update(app, Message::Edit(EditMessage::AddTrack));
-        }
-        Shortcut::InsertScene => {
-            return crate::update::update(app, Message::Edit(EditMessage::AddScene));
-        }
+        // Theirs is the whole window, above.
+        Shortcut::NewTrack | Shortcut::InsertScene => {}
         Shortcut::InsertClip => {
             return crate::update::update(app, Message::Edit(EditMessage::CreateSelectedClip));
         }

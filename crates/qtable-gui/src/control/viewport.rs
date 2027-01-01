@@ -266,12 +266,33 @@ pub(crate) fn reveal_horizontal<T>(
     left: f32,
     width: f32,
 ) -> impl widget::Operation<T> {
-    struct Reveal {
+    scroll_horizontal(target, move |offset, room| {
+        reveal(left, width, offset, room)
+    })
+}
+
+/// As `reveal_horizontal`, but an oversized span shows its end.
+pub(crate) fn reveal_end_horizontal<T>(
+    target: widget::Id,
+    left: f32,
+    width: f32,
+) -> impl widget::Operation<T> {
+    scroll_horizontal(target, move |offset, room| {
+        let shown = width.min(room);
+        reveal(left + width - shown, shown, offset, room)
+    })
+}
+
+/// Scrolls `target` across to where `to` says, given its offset and its room, both read after layout.
+fn scroll_horizontal<T>(
+    target: widget::Id,
+    to: impl Fn(f32, f32) -> Option<f32> + Send,
+) -> impl widget::Operation<T> {
+    struct Scroll<F> {
         target: widget::Id,
-        left: f32,
-        width: f32,
+        to: F,
     }
-    impl<T> widget::Operation<T> for Reveal {
+    impl<T, F: Fn(f32, f32) -> Option<f32> + Send> widget::Operation<T> for Scroll<F> {
         fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn widget::Operation<T>)) {
             children(self);
         }
@@ -284,7 +305,7 @@ pub(crate) fn reveal_horizontal<T>(
             state: &mut dyn widget::operation::Scrollable,
         ) {
             if id == Some(&self.target)
-                && let Some(x) = reveal(self.left, self.width, translation.x, bounds.width)
+                && let Some(x) = (self.to)(translation.x, bounds.width)
             {
                 state.scroll_to(iced::widget::scrollable::AbsoluteOffset {
                     x: Some(x),
@@ -293,11 +314,7 @@ pub(crate) fn reveal_horizontal<T>(
             }
         }
     }
-    Reveal {
-        target,
-        left,
-        width,
-    }
+    Scroll { target, to }
 }
 
 /// When `align_horizontal` moves the content.
@@ -327,47 +344,9 @@ pub(crate) fn align_horizontal<T>(
     width: f32,
     unless: Unless,
 ) -> impl widget::Operation<T> {
-    struct Align {
-        target: widget::Id,
-        left: f32,
-        width: f32,
-        unless: Unless,
-    }
-    impl<T> widget::Operation<T> for Align {
-        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn widget::Operation<T>)) {
-            children(self);
-        }
-        fn scrollable(
-            &mut self,
-            id: Option<&widget::Id>,
-            bounds: Rectangle,
-            _: Rectangle,
-            translation: Vector,
-            state: &mut dyn widget::operation::Scrollable,
-        ) {
-            let to = align(
-                self.left,
-                self.width,
-                translation.x,
-                bounds.width,
-                self.unless,
-            );
-            if id == Some(&self.target)
-                && let Some(x) = to
-            {
-                state.scroll_to(iced::widget::scrollable::AbsoluteOffset {
-                    x: Some(x),
-                    y: None,
-                });
-            }
-        }
-    }
-    Align {
-        target,
-        left,
-        width,
-        unless,
-    }
+    scroll_horizontal(target, move |offset, room| {
+        align(left, width, offset, room, unless)
+    })
 }
 
 /// Reveal a vertical content span with the least movement, as `reveal_horizontal` does across:

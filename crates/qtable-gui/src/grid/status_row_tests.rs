@@ -54,6 +54,7 @@ fn status_controls_are_pinned_while_scene_rows_scroll_above_them() {
                     shift_down: false,
                     scene_stop: Vec::new(),
                     blink_on: false,
+                    moved: Default::default(),
                     revision: 0,
                 },
                 &cache,

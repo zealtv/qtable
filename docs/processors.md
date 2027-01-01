@@ -8,7 +8,7 @@ A processor makes no messages of its own. It sits in a chain and works on those 
 
 [examples/processors.qtable](../examples/processors.qtable) shows both at work, one idea to a scene.
 
-Drag one from **Processors** in the Browser (⌥⌘B) into any chain: a track's, a group's, an output's or Main's.
+Drag one from **Processors** in the Browser (⌥⌘B) into any chain: a track's, a group's, an output's or Main's. Dropped in the empty space right of the last track, it gets a new track of its own.
 
 ## Which messages reach it
 
@@ -50,6 +50,7 @@ remembers each output apart.
 | Every control's value said again on a clock | The output's **Refresh** |
 | A change said again straight away, in case it got lost | **Resend**, on a Delivery |
 | Everything said once more, now | **Send All**, on a Delivery |
+| A control that moves by itself, round the value you give it | An **LFO**, which isn't a processor: it moves the control before anything is sent, and goes on any track ([modulators.md](modulators.md)) |
 | A limit on traffic | The output's **Frame Rate** and **Budget** |
 | One track that plays several receivers in turn | A variable in the Surface's Target Path. **Send As**, on a Remap, where the messages come from other devices, or from several |
 

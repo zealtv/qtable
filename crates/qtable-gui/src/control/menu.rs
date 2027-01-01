@@ -619,8 +619,17 @@ pub(crate) fn layer<'a, M: Clone + 'a>(
     close: M,
     build: impl Fn() -> (Element<'a, M>, Size) + 'a,
 ) -> Element<'a, M> {
+    layer_in(anchor, close, move |_| build())
+}
+
+/// `layer`, for a list that `build` fits to the window's size.
+pub(crate) fn layer_in<'a, M: Clone + 'a>(
+    anchor: Anchor,
+    close: M,
+    build: impl Fn(Size) -> (Element<'a, M>, Size) + 'a,
+) -> Element<'a, M> {
     responsive(move |window| {
-        let (panel, size) = build();
+        let (panel, size) = build(window);
         let at = anchor.place(size, window);
         let catcher = mouse_area(Space::new().width(Length::Fill).height(Length::Fill))
             .on_press(close.clone())

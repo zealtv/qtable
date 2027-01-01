@@ -151,6 +151,41 @@ fn a_lane_moves_a_bound_by_the_beat_of_the_message() {
     assert_eq!(firsts(&run(p, 460)), [100, 75, 50, 25].map(OscType::Int));
 }
 
+/// An open row passes its numbers as they come until something moves them: a modulator does, as a lane does,
+/// and only while it is there.
+#[test]
+fn a_modulator_on_an_open_row_sets_it() {
+    use crate::scheduler::values::ramp::{Segment, ramps};
+    let mut p = eighths();
+    let DeviceKind::Remap(settings) = &mut p.tracks[0].device_mut(REMAP).unwrap().kind else {
+        unreachable!("made above")
+    };
+    settings.rows = vec![RemapRow {
+        open: true,
+        ..RemapRow::new(1)
+    }];
+    let bound = ArgumentRef {
+        device: DeviceRef::Chain(REMAP),
+        parameter: RemapRow::new(1).parameter_key(),
+        field: FieldKey(RemapNumber::OutEnd.key().into()),
+    };
+    let bound = bound.on(p.tracks[0].id);
+    let stored = p.field(&bound).unwrap().value;
+    let left = |offset: Option<f64>| {
+        let mut sim = Sim::new(p.clone(), MS(20), Duration::ZERO).on_the_wire();
+        if let Some(offset) = offset {
+            let steady = Segment::constant(offset, sim.start - MS(1000));
+            sim.stages.set_offsets(ramps([(bound.clone(), steady)]));
+        }
+        let mut sim = sim.launched();
+        sim.run_until(sim.start + MS(100));
+        firsts(&sim)
+    };
+    assert_eq!(left(None), [OscType::Float(1.0)]);
+    let to = (stored - 0.75) as f32;
+    assert_eq!(left(Some(-0.75)), [OscType::Float(to)]);
+}
+
 #[test]
 fn a_bound_moved_by_hand_goes_with_the_beats_after_it() {
     let p = eighths();

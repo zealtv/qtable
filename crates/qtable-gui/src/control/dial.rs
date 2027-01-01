@@ -1,6 +1,7 @@
 //! A knob with its value: under it where there is height for a large one, else beside it. Vertical
 //! dragging changes the held value without jumping.
 use super::measure::{Face, fit_ellipsis_kept};
+use super::moved::{self, Moves};
 use super::{Control, ControlKind, Interaction, Look, SizeRole, State, Theme};
 use crate::control::pixels::Frame;
 use crate::control_focus::{ControlId, ControlKey};
@@ -29,6 +30,8 @@ pub(crate) struct Dial {
     pub form: Form,
     /// The arc is dashed: the value is read only when something starts.
     pub dashed: bool,
+    /// How modulators move it.
+    pub moved: Option<Moves>,
 }
 
 /// How a dial stands in its bounds.
@@ -43,7 +46,36 @@ pub(crate) enum Form {
     Beside,
 }
 
+/// How far from the left the sine of a dial `size` large stands where the band about its arc would run through it at the
+/// corner: right of the arc. None where there is room at the corner.
+pub(crate) fn sine_x(size: Size, form: Form) -> Option<f32> {
+    use super::corner::SINE;
+    let (knob, _) = parts(Rectangle::with_size(size), form);
+    let center = knob.center();
+    let up = center.y - SINE.y - SINE.height;
+    let half = |reach: f32| (reach * reach - up * up).max(0.0).sqrt();
+    let [band, dot] = moved::round(edge(knob));
+    if SINE.x + SINE.width <= center.x - half(band) {
+        None
+    } else {
+        // The narrowest has no room there, and it stands out past its edge.
+        Some((center.x + half(dot) + 1.0).ceil())
+    }
+}
+
+/// The outer edge of the arc of `knob`, from its middle.
+fn edge(knob: Rectangle) -> f32 {
+    knob.width / 2.0 - 2.0 + if knob.width >= LARGE { 1.5 } else { 1.0 }
+}
+
 impl Dial {
+    /// A frame for the dial that fills `bounds`. What moves it shows round its arc, and a small knob is as
+    /// large as its bounds.
+    fn frame(&self, renderer: &Renderer, theme: &Theme, bounds: Rectangle) -> Frame {
+        let past = self.moved.map_or(0.0, |_| moved::PAST);
+        Frame::reaching(renderer, theme.pixels, bounds.size(), past)
+    }
+
     /// The value as it stands in `room`: where a dial's neighbours are close, cut short with a sign that
     /// it is, since part of a number reads as another.
     fn shown(&self, room: f32) -> String {
@@ -153,7 +185,8 @@ impl ControlKind for Dial {
         let center = knob.center();
         let start = 135.0_f32.to_radians();
         let sweep = 270.0_f32.to_radians();
-        let angle = start + sweep * self.fraction.clamp(0.0, 1.0) as f32;
+        let place = |fraction: f64| start + sweep * fraction.clamp(0.0, 1.0) as f32;
+        let angle = place(self.fraction);
         let arc = |end| {
             Path::new(|p| {
                 p.arc(canvas::path::Arc {
@@ -174,6 +207,9 @@ impl ControlKind for Dial {
                 };
             }
             frame.stroke(&arc(angle), accent);
+        }
+        if let Some(moved) = &self.moved {
+            moved.paint_round(frame, center, edge(knob), place);
         }
         let reach = |share: f32| {
             let along = radius * share;
@@ -285,6 +321,14 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
             state.keyboard = Default::default();
             return None;
         }
+        if matches!(event, canvas::Event::Window(iced::window::Event::Unfocused)) {
+            state.modifiers = keyboard::Modifiers::NONE;
+            if let Some(drag) = state.drag.take() {
+                // It ends also where it hasn't moved, on what a held arrow did.
+                state.keyboard.give_way();
+                return Some(canvas::Action::publish((self.on_release)(drag.fraction)));
+            }
+        }
         if let Some((adjustment, capture)) = state.keyboard.update(
             event,
             self.focused,
@@ -307,6 +351,7 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
                     && state.click.register(position)
                 {
                     state.drag = None;
+                    state.keyboard.give_way();
                     return Some(canvas::Action::publish((self.on_release)(default)).and_capture());
                 }
                 state.modifiers = if self.shift {
@@ -328,16 +373,12 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
                 if !drag.move_to(position.y, state.modifiers.shift()) {
                     return Some(canvas::Action::capture());
                 }
+                state.keyboard.give_way();
                 Some(canvas::Action::publish((self.on_change)(drag.fraction)).and_capture())
             }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 let drag = state.drag.take()?;
                 Some(canvas::Action::publish((self.on_release)(drag.fraction)).and_capture())
-            }
-            canvas::Event::Window(iced::window::Event::Unfocused) => {
-                state.modifiers = keyboard::Modifiers::NONE;
-                let drag = state.drag.take()?;
-                Some(canvas::Action::publish((self.on_release)(drag.fraction)))
             }
             _ => None,
         }
@@ -351,7 +392,7 @@ impl<M, F: Fn(f64) -> M, G: Fn(f64) -> M, Key: ControlKey> Program<M> for Hosted
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Vec<canvas::Geometry> {
-        let mut frame = Frame::new(renderer, self.theme.pixels, bounds.size());
+        let mut frame = self.control.kind.frame(renderer, &self.theme, bounds);
         let look = self.control.kind.look(
             &self.theme,
             self.control.state,

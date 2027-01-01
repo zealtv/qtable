@@ -35,6 +35,7 @@ pub(super) fn grid(project: &Project) -> Grid<'_> {
         pending_stop: vec![None; project.tracks.len()],
         blink_on: false,
         selected_tracks: &[],
+        moved: Default::default(),
         revision: 0,
         layout: LayoutCache::default().get(project, 0),
         shift_down: false,
@@ -67,6 +68,7 @@ pub(super) fn master<'a>(main: &'a Track, scenes: &'a [Scene]) -> Master<'a> {
         scene_follow: None,
         follow_enabled: true,
         blink_on: false,
+        moved: Default::default(),
         revision: 0,
         focused: None,
     }

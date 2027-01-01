@@ -6,7 +6,7 @@
 //! socket of the test's own on 127.0.0.1, so nothing reaches a real receiver.
 use std::time::Duration;
 
-use qtable_engine::edit::{self, Preset, ProjectEdit, SurfaceEdit};
+use qtable_engine::edit::{self, NewTrackLoad, Preset, ProjectEdit, SurfaceEdit};
 use qtable_engine::engine::{Command, Engine};
 use qtable_engine::model::*;
 use qtable_test_support::TestReceiver;
@@ -303,9 +303,9 @@ fn a_load_onto_a_track_of_its_own_is_as_silent() {
             } = case;
             let preset = rig(&desk);
             let found = preset.outputs_in(engine.project(), None);
-            let edit = ProjectEdit::LoadPresetOnNewTrack {
+            let edit = ProjectEdit::LoadOnNewTrack {
                 name: "Rig".into(),
-                preset: Box::new(preset),
+                load: NewTrackLoad::Preset(Box::new(preset)),
             };
             steps_in_silence(&mut engine, edit, &[&desk, &main], &name);
             let set = engine.project();

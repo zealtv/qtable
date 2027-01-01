@@ -3,7 +3,7 @@
 //! manual change has overridden it (the parameter curves design, section 3, "Look").
 use super::Theme;
 use iced::widget::{Space, container, stack};
-use iced::{Border, Color, Element, Length, alignment};
+use iced::{Border, Color, Element, Size};
 
 /// Diameter of the dot, in px (qtable choice; Live's exact size is not captured).
 pub(crate) const MARK_SIZE: f32 = 4.0;
@@ -50,46 +50,53 @@ pub(crate) fn dot<'a, M: 'a>(mark: Option<Mark>, theme: &Theme) -> Element<'a, M
 /// `element` with the LED over its top left corner; nothing is drawn for `None`. The tree has
 /// the same shape either way, so a canvas drag or text input survives the state changing
 /// under it. The LED takes no clicks.
-pub(crate) fn automation_mark<'a, M: 'a>(
+pub(crate) fn automation_mark<'a, M: Clone + 'a>(
     element: impl Into<Element<'a, M>>,
     mark: Option<Mark>,
     theme: &Theme,
 ) -> Element<'a, M> {
-    automation_mark_at(alignment::Horizontal::Left, element, mark, theme)
+    let marks = super::corner::Marks {
+        led: mark,
+        sine: None,
+    };
+    super::corner::marked(Default::default(), element, marks, None, None, theme)
 }
 
-/// `automation_mark` at the top corner on `side`: the right one where a name starts at the left.
-pub(crate) fn automation_mark_at<'a, M: 'a>(
-    side: alignment::Horizontal,
-    element: impl Into<Element<'a, M>>,
-    mark: Option<Mark>,
-    theme: &Theme,
+/// `element`, a picked colour `height` high, with a dark ground round its marks at the top left, the LED's and the sine's: on a
+/// bright colour they alone are lost. Each is drawn only where its mark is, in the same tree either way.
+pub(crate) fn ringed<'a, M: 'a>(
+    element: Element<'a, M>,
+    height: f32,
+    led: bool,
+    sine: bool,
 ) -> Element<'a, M> {
+    use super::corner::{SINE, at_corner};
+    let ground = |size: Size, corner: f32, shows: bool| {
+        container(Space::new().width(size.width).height(size.height)).style(move |_| {
+            container::Style {
+                background: shows.then(|| super::theme::OVER_COLOUR[1].into()),
+                border: Border {
+                    radius: corner.into(),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }
+        })
+    };
+    let side = MARK_SIZE + 2.0 * MARK_INSET;
+    let around = Size::new(
+        SINE.width + 2.0 * MARK_INSET,
+        SINE.height + 2.0 * MARK_INSET,
+    );
+    let at = iced::Padding::ZERO
+        .left(at_corner(height, led) - MARK_INSET)
+        .top(SINE.y - MARK_INSET);
     stack![
-        element.into(),
-        container(dot(mark, theme))
-            .padding(MARK_INSET)
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .align_x(side)
-            .align_y(alignment::Vertical::Top),
+        element,
+        ground(Size::new(side, side), side / 2.0, led),
+        container(ground(around, 1.0, sine)).padding(at),
     ]
     .into()
-}
-
-/// `element`, a picked colour, with the dark ring its LED at the top left stands in: on a bright colour the
-/// LED alone is lost. Drawn only where `marked`, in the same tree either way.
-pub(crate) fn ringed<'a, M: 'a>(element: Element<'a, M>, marked: bool) -> Element<'a, M> {
-    let side = MARK_SIZE + 2.0 * MARK_INSET;
-    let ring = container(Space::new().width(side).height(side)).style(move |_| container::Style {
-        background: marked.then(|| super::theme::OVER_COLOUR[1].into()),
-        border: Border {
-            radius: (side / 2.0).into(),
-            ..Default::default()
-        },
-        ..Default::default()
-    });
-    stack![element, ring].into()
 }
 
 #[cfg(test)]

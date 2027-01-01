@@ -14,7 +14,7 @@ use crate::messages::Message;
 use iced::keyboard::{Key, Modifiers, key::Named};
 use qtable_engine::edit::ProjectEdit;
 use qtable_engine::engine::{Command, Engine};
-use qtable_engine::model::{BeatTime, ClipId, LIVE_CLIP_PALETTE, Project, Region, Scene};
+use qtable_engine::model::{BeatTime, ClipId, LIVE_CLIP_PALETTE, Project, Scene};
 
 const OUTSIDE: TrackId = TrackId(1);
 const FIRST: TrackId = TrackId(2);
@@ -484,7 +484,9 @@ fn after_a_row_of_the_grids_other_menus_the_keys_are_still_the_grids() {
             (Action::HeaderMenu(OUTSIDE), "Group Tracks"),
             (Action::HeaderMenu(GROUP), "Ungroup Tracks"),
             (Action::SceneMenu(SceneId(1)), "Insert Scene"),
-            (Action::RegionMenu(Region::Outputs), "Insert Output"),
+            (Action::GroundMenu, "Insert Track"),
+            (Action::GroundMenu, "Insert Output"),
+            (Action::GroundMenu, "Insert Scene"),
         ] {
             let mut window = Window::new(app(false));
             let revision = window.app.project_revision();

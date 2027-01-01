@@ -6,7 +6,7 @@
 //! depth. Ids, clip ids, device ids and group links are made new here, level by level; the
 //! group join and leave route rules, applied to each subtree root only, come from
 //! `membership::enter`.
-use super::{ProjectEdit, apply_inner, membership};
+use super::{ProjectEdit, apply_inner, membership, modulation};
 use crate::model::{
     Capabilities, Definitions, Device, DeviceId, EventRef, ModelError, Project, Region, Route,
     Slot, Topology, Track, TrackId,
@@ -71,17 +71,19 @@ fn paste_outputs(
         None => project.outputs.len(),
     };
     let mut next_device = project.next_device_id().0;
+    let mut renewed = Vec::new();
     let copies: Vec<Track> = outputs
         .into_iter()
         .zip(project.next_strip_id()..)
         .map(|(mut output, id)| {
             output.id = TrackId(id);
             output.name.push_str(COPY_SUFFIX);
-            renew_devices(&mut output, &mut next_device);
+            renew_devices(&mut output, &mut next_device, &mut renewed);
             output
         })
         .collect();
     project.outputs.splice(to..to, copies);
+    modulation::renew(project, &renewed);
     Ok(())
 }
 
@@ -123,11 +125,15 @@ fn paste_clip_tracks(
         next: &mut next,
         next_clip: &mut next_clip,
         next_device: &mut next_device,
+        renewed: Vec::new(),
     };
     for subtree in &mut subtrees {
         renew_subtree(subtree, &mut ids, &destinations);
     }
-    membership::enter(project, subtrees, before, group)
+    let renewed = ids.renewed;
+    membership::enter(project, subtrees, before, group)?;
+    modulation::renew(project, &renewed);
+    Ok(())
 }
 
 /// Split the clipboard into whole subtrees, each a root followed by exactly its descendants
@@ -184,6 +190,8 @@ struct Ids<'a> {
     next: &'a mut u64,
     next_clip: &'a mut u64,
     next_device: &'a mut u64,
+    /// Every device copied so far.
+    renewed: Vec<modulation::Copy>,
 }
 
 /// Fresh ids for the track, its clips and its devices, with every lane and hit following its
@@ -197,20 +205,22 @@ fn renew(track: &mut Track, ids: &mut Ids, destinations: &[TrackId], suffix: boo
     if let Route::Outputs(ids) = &mut track.route {
         ids.retain(|id| destinations.contains(id));
     }
-    renew_devices(track, ids.next_device);
+    renew_devices(track, ids.next_device, &mut ids.renewed);
     for clip in track.slots.iter_mut().filter_map(|s| s.clip.as_mut()) {
         clip.id = crate::model::ClipId(*ids.next_clip);
         *ids.next_clip += 1;
     }
 }
 
-fn renew_devices(track: &mut Track, next_device: &mut u64) {
+fn renew_devices(track: &mut Track, next_device: &mut u64, renewed: &mut Vec<modulation::Copy>) {
     let mut devices = Vec::new();
     for device in &mut track.devices {
         devices.push((device.id, DeviceId(*next_device)));
         device.id = DeviceId(*next_device);
         *next_device += 1;
     }
+    let on = track.id;
+    renewed.extend(devices.iter().map(|&(old, new)| (old, (on, new))));
     let renew_ref = |reference: &mut EventRef| {
         if let Some((_, new)) = devices.iter().find(|(old, _)| *old == reference.device) {
             reference.device = *new;

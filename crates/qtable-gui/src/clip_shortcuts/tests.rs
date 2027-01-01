@@ -292,9 +292,11 @@ fn group_and_ungroup_shortcuts_act_on_the_selected_tracks() {
 fn structure_shortcuts_wait_while_a_field_has_focus() {
     let mut app = app();
     app.focus = Focus::Detail;
-    let tracks = app.project().tracks.len();
-    command(&mut app, "t");
-    assert_eq!(app.project().tracks.len(), tracks);
+    let tracks = app.project().tracks.clone();
+    for key in ["g", "e", "d", "x"] {
+        command(&mut app, key);
+        assert_eq!(app.project().tracks, tracks, "{key}");
+    }
 }
 
 #[test]

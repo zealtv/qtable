@@ -264,6 +264,7 @@ fn figures(span: &Pad) -> [Rectangle; 2] {
         figures: std::array::from_fn(|at| collapsed::display(&fields[at], value[at])),
         drawn: [true; 2],
         room: control::figure_room(&fields[0]),
+        moved: [None; 2],
     };
     let places = shown.figure_places(Rectangle::with_size(b.size()));
     places.map(|figure| figure.area + iced::Vector::new(b.x, b.y))
@@ -587,5 +588,67 @@ fn span_pictures() {
                 draw(&mut span, &format!("editor-{}-{at}", names.len() - 2));
             }
         }
+    }
+}
+
+#[test]
+fn a_click_with_a_tremor_selects_the_figure_and_moves_nothing() {
+    for at in [0, 1] {
+        let mut span = span([0.2, 0.6]);
+        let figure = figures(&span)[at].center();
+        span.window.rest();
+        to(&mut span, figure);
+        span.hand(mouse::Event::ButtonPressed(mouse::Button::Left));
+        to(&mut span, figure + iced::Vector::new(1.0, -1.0));
+        span.let_go();
+        assert_eq!(span.place(), [0.2, 0.6]);
+        let id = ControlId::field(View::Track, span.draft(at));
+        assert!(span.window.app.control_focus.has(id), "{at}");
+    }
+}
+
+#[test]
+fn the_window_losing_focus_sends_both_ends_that_a_key_and_a_drag_have() {
+    let mut span = span([0.2, 0.6]);
+    let (key, _) = span.fields();
+    let mode = SendMode::OnRelease;
+    span.define(DefinitionEdit::SetParameterSendMode { key, mode });
+    press(&mut span, 0.2);
+    span.let_go();
+    span.window.hold(Key::Named(Named::ArrowUp));
+    press(&mut span, 0.6);
+    let position = at(&span, 0.8);
+    to(&mut span, position);
+    assert_eq!(span.place(), [0.2, 0.6], "not yet");
+    let blur = iced::Event::Window(iced::window::Event::Unfocused);
+    span.window.event(blur);
+    to(&mut span, position);
+    span.close_to([0.21, 0.8]);
+    assert!(span.window.app.parameter_gesture.is_empty());
+}
+
+/// Up is held on the bar and low is dragged: both ends are sent, low stays where the pointer left it, and the
+/// whole is one step to undo.
+#[test]
+fn an_end_dragged_while_an_arrow_holds_the_bar_stays_and_both_ends_are_sent() {
+    for mode in [SendMode::Continuous, SendMode::OnRelease] {
+        let mut span = span([0.2, 0.6]);
+        let (key, _) = span.fields();
+        span.define(DefinitionEdit::SetParameterSendMode { key, mode });
+        press(&mut span, 0.4);
+        span.let_go();
+        let up = || Key::Named(Named::ArrowUp);
+        span.window.hold(up());
+        press(&mut span, 0.21);
+        for x in [0.25, 0.31] {
+            let position = at(&span, x);
+            to(&mut span, position);
+        }
+        span.let_go();
+        span.close_to([0.31, 0.61]);
+        span.window.release(up());
+        span.close_to([0.31, 0.61]);
+        assert!(span.window.app.parameter_gesture.is_empty());
+        assert_eq!(span.undos_to([0.2, 0.6]), 1, "{mode:?}");
     }
 }

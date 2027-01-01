@@ -145,8 +145,9 @@ pub(super) fn apply(
     Ok(report)
 }
 
-/// The lanes and mappings of the parameter `from` of `device`, on `to` from now on.
+/// The lanes, mappings and modulators' rows of the parameter `from` of `device`, on `to` from now on.
 fn follow(project: &mut Project, device: DeviceId, from: &ParameterKey, to: &ParameterKey) {
+    super::modulation::follow(project, device, from, to);
     let device = DeviceRef::Chain(device);
     // Read before writing: only a track with such a lane changes.
     let holds = |lane: &Lane| {

@@ -8,8 +8,8 @@
 mod area;
 
 pub(crate) use area::{
-    region, region_about, region_declaring, widget, widget_about, widget_declaring,
-    widget_declaring_parts, widget_with,
+    region, region_about, region_declaring, standing_for, widget, widget_about, widget_declaring,
+    widget_declaring_numbers, widget_declaring_parts, widget_with,
 };
 use iced::Element;
 use qtable_engine::model::ControlRef;
@@ -45,6 +45,46 @@ pub(crate) struct Declared(pub ControlRef);
 /// and what it drives. A canvas cell has no `Control` of its own, so the canvas lists them from
 /// the geometry its hit test already uses.
 pub(crate) struct DeclaredRegions(pub Vec<(iced::Rectangle, ControlRef)>);
+
+/// What a control that plays two numbers by one body, each with its number box on it, declares beside its
+/// `DeclaredRegions`: the boxes. A press that is for one number and not for a controller is judged by them, as no one
+/// sees where the regions part.
+#[derive(Clone)]
+pub(crate) struct DeclaredNumbers {
+    /// What the boxes are called, from the left.
+    pub names: [&'static str; 2],
+    /// Where each stands that drives something, relative to the control, and what it drives.
+    pub boxes: Vec<(iced::Rectangle, ControlRef)>,
+}
+
+impl DeclaredNumbers {
+    pub(crate) fn new(
+        names: [&'static str; 2],
+        places: [iced::Rectangle; 2],
+        drives: [Option<ControlRef>; 2],
+    ) -> Self {
+        let boxes = places.into_iter().zip(drives);
+        let boxes = boxes.filter_map(|(place, drives)| Some((place, drives?)));
+        Self {
+            names,
+            boxes: boxes.collect(),
+        }
+    }
+
+    fn at(&self, origin: iced::Point) -> Self {
+        let by = iced::Vector::new(origin.x, origin.y);
+        let boxes = self.boxes.iter();
+        Self {
+            names: self.names,
+            boxes: boxes
+                .map(|(at, drives)| (*at + by, drives.clone()))
+                .collect(),
+        }
+    }
+}
+
+/// What a control declares that holds no number, such as a text: what it is, for a press that asks for one.
+pub(crate) struct DeclaredOther(pub &'static str);
 
 /// Each wrapper has its own source, even when several controls use the same help entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -39,6 +39,8 @@ mod grid_key_tests;
 #[cfg(test)]
 mod header_action_tests;
 #[cfg(test)]
+mod insert_scene_anywhere_tests;
+#[cfg(test)]
 mod insert_scene_tests;
 #[cfg(test)]
 mod legato_tests;
@@ -173,9 +175,14 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                 )
                 | Message::Tick
                 | Message::Info(_)
-                | Message::Sidebar(crate::sidebar::Action::Monitor(
-                    crate::sidebar::monitor::Action::Scrolled(_)
-                ))
+                | Message::Sidebar(
+                    crate::sidebar::Action::Scrolled(_)
+                        | crate::sidebar::Action::Monitor(crate::sidebar::monitor::Action::Scrolled(_))
+                        | crate::sidebar::Action::Modulation(
+                            crate::sidebar::modulation::Action::Scrolled(_)
+                                | crate::sidebar::modulation::Action::Pressed(_)
+                        )
+                )
                 | Message::ControlFocused(_)
                 | Message::ControlLeft(_)
                 | Message::NumberTyped(..)
@@ -270,7 +277,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     crate::meter_popup::sync_focus(app);
     crate::detail_switch::reconcile(app);
     crate::device_chain::reconcile(app);
-    let followed = crate::sidebar::monitor::follow(app);
+    let followed = crate::sidebar::follow(app);
     crate::inspector::event_editor::reconcile(app);
     if let Some(key) = submitted {
         if let Some(error) = crate::field_focus::error(app, key) {
@@ -457,6 +464,12 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             if let Some(crate::drafts::DraftKey::Remap(device, _)) = id.field_key() {
                 crate::device_chain::remap_face::choose(app, device);
             }
+            // The Mod tab changes a row without selecting its LFO, which would change what the tab shows.
+            if let Some(crate::drafts::DraftKey::Lfo(device, _)) = id.field_key()
+                && id.view() != crate::control_focus::View::Modulation
+            {
+                crate::device_chain::lfo_face::choose(app, device);
+            }
             app.control_focus.claim(id)
         }
         Message::ControlLeft(id) => {
@@ -588,7 +601,12 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
                 return Task::none();
             }
             if key_modifiers_none(modifiers)
-                && let Some(task) = crate::browser::keyboard(app, &key, ignored)
+                && let Some(task) = crate::sidebar::modulation::keyboard(app, &key, repeat, ignored)
+            {
+                return task;
+            }
+            if key_modifiers_none(modifiers)
+                && let Some(task) = crate::browser::keyboard(app, &key, repeat, ignored)
             {
                 return task;
             }

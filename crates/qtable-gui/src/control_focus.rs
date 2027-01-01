@@ -26,6 +26,8 @@ pub(crate) enum View {
     Scene,
     /// The mapping list of Map Mode.
     Mappings,
+    /// The left column's Mod tab.
+    Modulation,
     /// The Settings pane.
     Settings,
     /// The Browser (the Receivers section's address field).
@@ -297,18 +299,41 @@ pub(crate) fn corner_brackets(pixels: Pixels, bounds: Rectangle, arm: f32) -> [R
 
 /// The outline round a control at `bounds` that the keys go to: twice as thick as the edge of a field at rest,
 /// the second half outside it, so the control's own room stays as it is. Measured in Live 12 in its light theme
-/// on 2026-12-30; one thickness in every theme.
+/// on 2026-12-30; one thickness in every theme. It is twice the edge as drawn, not two points fitted by themselves:
+/// between whole scales that came out a pixel less, and the field's own edge showed inside it.
 fn focus_outline(theme: &crate::control::Theme, bounds: Rectangle, corner: f32) -> renderer::Quad {
     let edge = theme.pixels.line(1.0);
+    // On the pixels that the control's own edge takes.
+    let pixels = theme.pixels;
+    let (x, y) = (pixels.place(bounds.x), pixels.place(bounds.y));
+    let size = Size::new(
+        pixels.place(bounds.x + bounds.width) - x,
+        pixels.place(bounds.y + bounds.height) - y,
+    );
     renderer::Quad {
-        bounds: bounds.expand(edge),
+        bounds: Rectangle::new(iced::Point::new(x, y), size).expand(edge),
         border: iced::Border {
             color: theme.focus_stroke,
-            width: theme.pixels.line(2.0),
+            width: theme.pixels.line(2.0 * edge),
             radius: (corner + edge).into(),
         },
         ..Default::default()
     }
+}
+
+/// Where `outline`, round a control at `bounds`, may draw, `viewport` being where the control may. One flush with the
+/// end of a list still has the half outside it; one that the list cuts has no line along the cut.
+fn outline_room(outline: Rectangle, bounds: Rectangle, viewport: Rectangle) -> Rectangle {
+    let far = |area: Rectangle| (area.x + area.width, area.y + area.height);
+    let ((right, bottom), (shown_right, shown_bottom)) = (far(bounds), far(viewport));
+    let (out_right, out_bottom) = far(outline);
+    let start = |whole: bool, shown: f32, out: f32| if whole { shown.min(out) } else { shown };
+    let end = |whole: bool, shown: f32, out: f32| if whole { shown.max(out) } else { shown };
+    let x = start(bounds.x >= viewport.x, viewport.x, outline.x);
+    let y = start(bounds.y >= viewport.y, viewport.y, outline.y);
+    let right = end(right <= shown_right, shown_right, out_right);
+    let bottom = end(bottom <= shown_bottom, shown_bottom, out_bottom);
+    Rectangle::new(iced::Point::new(x, y), Size::new(right - x, bottom - y))
 }
 
 /// The brackets of a focused control, over one that something else holds: a handle elsewhere that sets its
@@ -652,21 +677,20 @@ impl<M, Key: ControlKey> Widget<M, Theme, Renderer> for Focusable<'_, M, Key> {
             cursor,
             viewport,
         );
-        if self.outlined && self.enabled {
+        let bounds = layout.bounds();
+        if self.outlined && self.enabled && bounds.intersects(viewport) {
             let theme = self.theme;
-            let bounds = layout.bounds();
+            let corner = match self.shape {
+                Outline::Round => bounds.width.min(bounds.height) / 2.0,
+                _ => crate::style::detail::CORNER_CONTROL,
+            };
+            let outline = focus_outline(&theme, bounds, corner);
+            let room = outline_room(outline.bounds, bounds, *viewport);
             // Render after the child's canvas geometry. Renderers batch quads before canvas
             // primitives within a layer, even when fill_quad is called after the child draws.
-            renderer.with_layer(*viewport, |renderer| match self.shape {
+            renderer.with_layer(room, |renderer| match self.shape {
                 Outline::None => {}
-                Outline::Box => {
-                    let corner = crate::style::detail::CORNER_CONTROL;
-                    renderer.fill_quad(focus_outline(&theme, bounds, corner), Color::TRANSPARENT);
-                }
-                Outline::Round => {
-                    let corner = bounds.width.min(bounds.height) / 2.0;
-                    renderer.fill_quad(focus_outline(&theme, bounds, corner), Color::TRANSPARENT);
-                }
+                Outline::Box | Outline::Round => renderer.fill_quad(outline, Color::TRANSPARENT),
                 Outline::Corners => {
                     for bracket in corner_brackets(
                         theme.pixels,

@@ -58,6 +58,8 @@ pub(crate) struct App {
     pub(crate) clip_actions: crate::clip_actions::ClipActions,
     /// Which view the left column shows; GUI session state, kept when another set is opened.
     pub(crate) sidebar: crate::sidebar::State,
+    /// Which modulators move each control; worked out from the set and the snapshot.
+    pub(crate) modulation_marks: crate::modulation_marks::Index,
     pub(crate) browser: crate::browser::State,
     /// MIDI Map Mode: the switch, the control waiting to learn and the selected list row.
     pub(crate) map_mode: crate::map_mode::State,
@@ -168,6 +170,7 @@ impl App {
             selection: selection::SelectionState::default(),
             clip_actions: Default::default(),
             sidebar: Default::default(),
+            modulation_marks: Default::default(),
             browser: Default::default(),
             map_mode: Default::default(),
             device_drag: None,
@@ -262,7 +265,7 @@ impl App {
         self.header_gestures = Default::default();
         self.device_chain = Default::default();
         self.monitors = Default::default();
-        self.sidebar.monitor.reset_for_project();
+        self.sidebar.reset_for_project();
         // The pictures belong to the old set; the watch stays, so the engine keeps feeding.
         self.points.forget_pictures();
         self.device_drag = None;
@@ -300,11 +303,13 @@ impl App {
         self.clip_view.editor.command_down = command_down;
         self.clip_view.editor.draw = draw;
         self.clip_view.editor.epoch = editor_epoch;
-        if matches!(
-            self.clip_actions.clipboard,
-            Some(crate::clip_actions::GridClipboard::Tracks { .. })
-        ) {
-            self.clip_actions.clipboard = None;
+        use crate::clip_actions::GridClipboard;
+        match &mut self.clip_actions.clipboard {
+            Some(GridClipboard::Tracks { .. }) => self.clip_actions.clipboard = None,
+            Some(GridClipboard::Devices { devices, .. }) => {
+                qtable_engine::model::keep_rows_among(devices);
+            }
+            _ => {}
         }
         crate::clip_actions::cancel_rename(self);
         let shift_down = self.selection.shift_down;

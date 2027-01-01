@@ -6,20 +6,22 @@
 //! end meets the range's. Up and Down move what the last press took (decided 2026-12-28).
 //!
 //! The two figures are drawn here and take no press from the bar: a drag that starts on one plays what
-//! is under it, and only a click that moves nothing asks for the figure (`on_figure`). Each stands outside
+//! is under it, and only a click that stays where it is asks for the figure (`on_figure`). Each stands outside
 //! its end, and where the well or the other figure leaves no room there, it stops and the bar passes under
 //! it. So both always show, and neither jumps as the bar moves (decided 2026-12-29).
-use super::adjustment::{FINE_FACTOR, arrow};
+use super::adjustment::{arrow, axis_arrow};
+use super::hand::{self, Hand, Joint, Place, Press, Shared, Standing};
 use super::measure::{ELLIPSIS, Face, width_kept};
+use super::moved::Moves;
 use super::steady::{Room, across};
 use super::theme::blend;
 use super::widgets::FIGURE_PADDING;
 use super::{Control, ControlKind, Interaction, Look, Nudge, SizeRole, State, Theme};
 use crate::control::pixels::Frame;
-use crate::control_focus::{ControlId, ControlKey};
+use crate::control_focus::ControlKey;
 use crate::style::detail;
 use iced::alignment::Horizontal;
-use iced::keyboard::{self, Key as KeyName, key::Named};
+use iced::keyboard::{Key as KeyName, Modifiers, key::Named};
 use iced::widget::canvas::{self, Program, Text};
 use iced::{Color, Point, Rectangle, Renderer, Size, mouse};
 use qtable_engine::model::FieldDef;
@@ -36,8 +38,6 @@ const BESIDE: f32 = 1.0;
 const FOOT: f32 = 3.0;
 /// The height of a figure.
 pub(crate) const FIGURES: f32 = 16.0;
-/// Fractions are reported in steps of this part of the range, as a slider's are.
-const STEPS: f64 = 1000.0;
 
 /// What a press takes hold of.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +74,8 @@ pub(crate) struct Span {
     pub drawn: [bool; 2],
     /// The room a figure keeps clear of the other one, whatever it reads: `figure_room`.
     pub room: f32,
+    /// How modulators move its ends, low first.
+    pub moved: [Option<Moves>; 2],
 }
 
 impl ControlKind for Span {
@@ -265,6 +267,9 @@ pub(crate) fn picture(frame: &mut Frame, bounds: Rectangle, theme: &Theme, ends:
     );
 }
 
+/// What its two number boxes are called.
+pub(super) const NAMES: [&str; 2] = ["Low", "High"];
+
 /// The thirds Map Mode maps, relative to a control of `size`: low, the slide and high. A line parts them.
 pub(crate) fn thirds(size: Size) -> [Rectangle; 3] {
     let width = ((size.width - 2.0) / 3.0).floor();
@@ -306,6 +311,9 @@ impl Span {
                 Size::new((to - from).max(EDGE), FOOT),
                 theme.path_parent,
             );
+        }
+        for moved in self.moved.iter().flatten() {
+            moved.paint_along(frame, bounds.shrink(EDGE));
         }
         frame.outline_inner_half(bounds, corner, look.frame, 1.0);
         let [low, high] = across_well(bounds, self.ends);
@@ -376,14 +384,6 @@ enum Held {
     By(Grip),
 }
 
-fn set(grip: Grip, at: f64, width: f64) -> Set {
-    match grip {
-        Grip::Low => Set::Low(at),
-        Grip::High => Set::High(at),
-        Grip::Slide => Set::Slide { low: at, width },
-    }
-}
-
 pub(super) struct Hosted<F, G, H, N, Key: ControlKey> {
     pub control: Control<Span, Key>,
     pub theme: Theme,
@@ -399,139 +399,101 @@ pub(super) struct Hosted<F, G, H, N, Key: ControlKey> {
     pub on_figure: N,
 }
 
-pub(super) struct Hand<Key> {
-    id: Option<ControlId<Key>>,
-    /// What the last press took, which the arrow keys move.
-    grip: Grip,
-    dragging: Option<Movement>,
-    click: super::double_click::Presses,
-    modifiers: keyboard::Modifiers,
-    key: Option<HeldKey>,
-}
+/// A place is where what is taken stands, and the width there was then, which no hand moves.
+impl<M, F, G, H, N, Key: ControlKey> Joint<M> for Hosted<F, G, H, N, Key>
+where
+    F: Fn(Set) -> M,
+    G: Fn(Set) -> M,
+    H: Fn(Grip) -> M,
+    N: Fn(usize) -> M,
+{
+    type Key = Key;
+    type Grip = Grip;
 
-impl<Key> Default for Hand<Key> {
-    fn default() -> Self {
-        Self {
-            id: None,
-            grip: Grip::default(),
-            dragging: None,
-            click: Default::default(),
-            modifiers: keyboard::Modifiers::NONE,
-            key: None,
+    fn standing(&self) -> Standing<Key> {
+        Standing {
+            id: self.control.id,
+            live: self.live && self.control.state.enabled,
+            focused: self.focused,
+            shift: self.shift,
         }
     }
-}
 
-/// An arrow key held down, and where it has taken what it moves.
-#[derive(Clone, Copy)]
-struct HeldKey {
-    key: Named,
-    at: f64,
-    width: f64,
-}
+    /// Up and down there is no end to it, so that a move there is none.
+    fn room(&self, bounds: Rectangle) -> Size {
+        Size::new(room(bounds), f32::INFINITY)
+    }
 
-struct Movement {
-    x: f32,
-    room: f32,
-    initial: f64,
-    exact: f64,
-    at: f64,
-    width: f64,
-    changed: bool,
-    /// The figure under the press.
-    figure: Option<usize>,
-}
-
-impl Movement {
-    /// Follows the pointer to `x` between `limits`, and says whether the value moved. Past a limit the
-    /// pointer turns it round at once, as a slider's does.
-    fn move_to(&mut self, x: f32, limits: [f64; 2], fine: bool) -> bool {
-        if self.room <= 0.0 {
-            return false;
+    fn press(&self, bounds: Rectangle, position: Point) -> Press<Grip> {
+        Press {
+            grip: grip(bounds, self.control.kind.ends, position.x),
+            jump: None,
+            waits: false,
         }
-        let pace = if fine { FINE_FACTOR } else { 1.0 };
-        let [least, most] = limits;
-        self.exact += f64::from((x - self.x) / self.room) * pace;
-        self.exact = self.exact.max(least).min(most);
-        self.x = x;
-        let at = if self.exact <= least || self.exact >= most {
-            self.exact
-        } else {
-            let steps = ((self.exact - self.initial) * STEPS).round() / STEPS;
-            (self.initial + steps).max(least).min(most)
+    }
+
+    fn at(&self, grip: Grip) -> Place {
+        let [low, high] = self.control.kind.ends;
+        [self.control.kind.track(grip).0, high - low]
+    }
+
+    fn limits(&self, grip: Grip) -> [[f64; 2]; 2] {
+        let any = [f64::NEG_INFINITY, f64::INFINITY];
+        [self.control.kind.track(grip).1, any]
+    }
+
+    fn arrow(&self, key: &KeyName, modifiers: Modifiers) -> Option<(usize, bool, Named)> {
+        arrow(key, modifiers)?;
+        axis_arrow(key, modifiers).map(|(_, up, name)| (0, up, name))
+    }
+
+    fn step(&self, grip: Grip, _: usize, now: f64, up: bool, fine: bool) -> f64 {
+        let (_, [least, most]) = self.control.kind.track(grip);
+        let next = self.control.kind.nudge.next(now, up, fine);
+        next.max(least).min(most)
+    }
+
+    /// The width as it was.
+    fn beside(&self, _: Option<f64>, began: f64) -> Option<f64> {
+        Some(began)
+    }
+
+    fn shared(&self, drag: Grip, keys: Grip) -> Shared {
+        match (drag, keys) {
+            (Grip::Low, Grip::High) | (Grip::High, Grip::Low) => Shared::Nothing,
+            (Grip::Low | Grip::High, Grip::Slide) => Shared::Part,
+            _ => Shared::All,
+        }
+    }
+
+    fn set(&self, grip: Grip, set: hand::Set, done: bool) -> M {
+        let [at, width] = hand::over(set, self.at(grip));
+        let set = match grip {
+            Grip::Low => Set::Low(at),
+            Grip::High => Set::High(at),
+            Grip::Slide => Set::Slide { low: at, width },
         };
-        let moved = at != self.at;
-        self.at = at;
-        self.changed |= moved;
-        moved
-    }
-}
-
-impl<F, G, H, N, Key: ControlKey> Hosted<F, G, H, N, Key> {
-    /// Ends what the hand was doing where it stands, as letting go does: the window lost the keyboard, or
-    /// Map Mode came on.
-    fn cut_short<M>(&self, state: &mut Hand<Key>) -> Option<canvas::Action<M>>
-    where
-        G: Fn(Set) -> M,
-    {
-        let held = state.key.take().map(|key| (key.at, key.width));
-        let drag = state.dragging.take().filter(|drag| drag.changed);
-        let (at, width) = drag.map(|drag| (drag.at, drag.width)).or(held)?;
-        let set = set(state.grip, at, width);
-        Some(canvas::Action::publish((self.on_release)(set)))
+        if done {
+            (self.on_release)(set)
+        } else {
+            (self.on_change)(set)
+        }
     }
 
-    /// Up and Down on a selected span: a held key is one gesture.
-    fn keys<M>(&self, state: &mut Hand<Key>, event: &canvas::Event) -> Option<canvas::Action<M>>
-    where
-        F: Fn(Set) -> M,
-        G: Fn(Set) -> M,
-    {
-        let left = |grip: Grip, key: HeldKey| (self.on_release)(set(grip, key.at, key.width));
-        let blurred = matches!(event, canvas::Event::Window(iced::window::Event::Unfocused));
-        if !self.focused || blurred {
-            let key = state.key.take()?;
-            return Some(canvas::Action::publish(left(state.grip, key)));
-        }
-        match event {
-            canvas::Event::Keyboard(keyboard::Event::KeyPressed {
-                key,
-                modifiers,
-                repeat,
-                ..
-            }) => {
-                let up = arrow(key, *modifiers)?;
-                // A repeat of a key that went down elsewhere starts nothing.
-                if state.dragging.is_some() || (*repeat && state.key.is_none()) {
-                    return Some(canvas::Action::capture());
-                }
-                let span = &self.control.kind;
-                let (now, [least, most]) = span.track(state.grip);
-                let now = state.key.map_or(now, |key| key.at);
-                let width = span.ends[1] - span.ends[0];
-                let width = state.key.map_or(width, |key| key.width);
-                let next = span.nudge.next(now, up, modifiers.shift());
-                let next = next.max(least).min(most);
-                state.key = Some(HeldKey {
-                    key: if up { Named::ArrowUp } else { Named::ArrowDown },
-                    at: next,
-                    width,
-                });
-                if next == now {
-                    return Some(canvas::Action::capture());
-                }
-                let set = set(state.grip, next, width);
-                Some(canvas::Action::publish((self.on_change)(set)).and_capture())
-            }
-            canvas::Event::Keyboard(keyboard::Event::KeyReleased {
-                key: KeyName::Named(key),
-                ..
-            }) if state.key.is_some_and(|held| held.key == *key) => {
-                let key = state.key.take()?;
-                Some(canvas::Action::publish(left(state.grip, key)).and_capture())
-            }
-            _ => None,
-        }
+    fn home(&self) -> Option<M> {
+        Some((self.on_release)(Set::Home))
+    }
+
+    fn taken(&self, grip: Grip) -> Option<M> {
+        Some((self.on_grip)(grip))
+    }
+
+    fn figure_at(&self, bounds: Rectangle, position: Point) -> Option<usize> {
+        self.control.kind.figure_at(bounds, position)
+    }
+
+    fn on_figure(&self, figure: usize) -> Option<M> {
+        Some((self.on_figure)(figure))
     }
 }
 
@@ -542,96 +504,21 @@ where
     H: Fn(Grip) -> M,
     N: Fn(usize) -> M,
 {
-    type State = Hand<Key>;
+    type State = Hand<Key, Grip>;
 
     fn update(
         &self,
-        state: &mut Hand<Key>,
+        hand: &mut Self::State,
         event: &canvas::Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<M>> {
-        if state.id != Some(self.control.id) {
-            *state = Hand::default();
-            state.id = Some(self.control.id);
-        }
-        if !self.control.state.enabled || !self.live {
-            return self.cut_short(state);
-        }
-        if let Some(action) = self.keys(state, event) {
-            return Some(action);
-        }
-        let span = &self.control.kind;
-        let taken = |grip: Grip, drag: &Movement| set(grip, drag.at, drag.width);
-        match event {
-            canvas::Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) => {
-                state.modifiers = *modifiers;
-                None
-            }
-            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if cursor.is_over(bounds) =>
-            {
-                let position = cursor.position()?;
-                if state.click.register(position) {
-                    state.dragging = None;
-                    return Some(
-                        canvas::Action::publish((self.on_release)(Set::Home)).and_capture(),
-                    );
-                }
-                state.modifiers = if self.shift {
-                    keyboard::Modifiers::SHIFT
-                } else {
-                    keyboard::Modifiers::NONE
-                };
-                state.grip = grip(bounds, span.ends, position.x);
-                let (from, _) = span.track(state.grip);
-                state.dragging = Some(Movement {
-                    x: position.x,
-                    room: room(bounds),
-                    initial: from,
-                    exact: from,
-                    at: from,
-                    width: span.ends[1] - span.ends[0],
-                    changed: false,
-                    figure: span.figure_at(bounds, position),
-                });
-                Some(canvas::Action::publish((self.on_grip)(state.grip)).and_capture())
-            }
-            canvas::Event::Mouse(mouse::Event::CursorMoved { .. }) if state.dragging.is_some() => {
-                // The coordinates of the press, also outside the well and inside a scrolled chain.
-                let position = cursor.land().position()?;
-                let (_, limits) = span.track(state.grip);
-                let drag = state.dragging.as_mut()?;
-                if !drag.move_to(position.x, limits, state.modifiers.shift()) {
-                    return Some(canvas::Action::capture());
-                }
-                let set = taken(state.grip, drag);
-                Some(canvas::Action::publish((self.on_change)(set)).and_capture())
-            }
-            canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                if state.dragging.is_some() =>
-            {
-                let drag = state.dragging.take()?;
-                Some(match drag.figure {
-                    _ if drag.changed => {
-                        let set = taken(state.grip, &drag);
-                        canvas::Action::publish((self.on_release)(set)).and_capture()
-                    }
-                    Some(at) => canvas::Action::publish((self.on_figure)(at)).and_capture(),
-                    None => canvas::Action::request_redraw().and_capture(),
-                })
-            }
-            canvas::Event::Window(iced::window::Event::Unfocused) => {
-                state.modifiers = keyboard::Modifiers::NONE;
-                self.cut_short(state)
-            }
-            _ => None,
-        }
+        hand.update(self, event, bounds, cursor)
     }
 
     fn draw(
         &self,
-        state: &Hand<Key>,
+        hand: &Self::State,
         renderer: &Renderer,
         _: &iced::Theme,
         bounds: Rectangle,
@@ -641,10 +528,8 @@ where
         let own = self.control.state;
         let held = if own.inactive || !own.enabled {
             Held::Off
-        } else if state.dragging.is_some() || state.key.is_some() {
-            Held::By(state.grip)
         } else {
-            Held::No
+            hand.held().map_or(Held::No, Held::By)
         };
         let span = &self.control.kind;
         let look = span.look(&self.theme, own, Interaction::Idle);

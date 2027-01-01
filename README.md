@@ -113,7 +113,7 @@ A new set starts empty. In the order that gets a first message out:
 1. **Add an output**: Insert Output (⌥⌘T), then type the receiver's host and port in its Output
    field. Its Path field takes an optional prefix for every address sent there.
 2. **Add a track and a scene**: Insert Track (⌘T) and Insert Scene (⌘I). The same commands appear
-   in the right-click menus.
+   in the right-click menu of the grid's empty ground, under the clips or right of the tracks.
 3. **Say what the track sends**: open the Browser (⌥⌘B) and drag a Control Surface onto the track.
    Under its controls, press **+ Event** and type the event's path. **+ Arg** adds a value to send with it.
 4. **Make a clip**: double-click an empty slot. In the clip's Events tab, double-click a row to
@@ -277,6 +277,11 @@ what passes, and go on any chain:
   say everything once more for a receiver that has restarted.
 - **Monitor** shows what reaches it.
 
+**Modulators** send nothing and change no message: they move controls. The **LFO** takes any slider, dial or number box
+in the set up and down round the value you gave it. Right-click a control and choose **New LFO** to try it.
+[docs/modulators.md](docs/modulators.md) tells the rest, and [examples/modulators.qtable](examples/modulators.qtable)
+shows it, one idea to a track.
+
 A message passes its own track's processors, then those of its groups, the inner group first, then Main's, then those
 of the output it leaves by. [docs/processors.md](docs/processors.md) says which one to use for what, and where to put it.
 [examples/processors.qtable](examples/processors.qtable) shows Remap and Delivery at work, one idea to a scene, with a Monitor after each.
@@ -414,11 +419,13 @@ If the receiver publishes an OSCQuery namespace, qtable can build its Control Su
 1. Open the Browser (⌥⌘B). Under **Receivers**, a receiver that advertises itself on the network
    (OSCQuery's `_oscjson._tcp`) lists itself: click its row. Otherwise type its address
    (`host:port`) in the field just under the Receivers heading and press Return. Its namespace
-   opens in place; ▶ or a double-click opens a container.
+   opens in place; ▶ or a double-click opens a container. On the receiver's own row, ▶, a double-click or
+   Return opens it and closes it again.
 2. Rows that would make nothing read dim: point at one and Info View says why. Point at the
    receiver's own row for the notices about guesses qtable made.
-3. Drag a row onto a track (or select the track and press Return on the row, or double-click a
-   method's row) to import that part of the namespace as a Surface. The track routes to an Output
+3. Drag a row onto a track (or select the track and press Return on a row inside the receiver, or
+   double-click a method's row) to import that part of the namespace as a Surface. The receiver's own row,
+   dragged onto a track, imports all of it. The track routes to an Output
    that already sends to the receiver, or to a new one made from it, and one undo takes it all
    back.
 4. Right-click a row to choose how it imports onto the selected track. **Import** does what a drag does: every
@@ -426,12 +433,18 @@ If the receiver publishes an OSCQuery namespace, qtable can build its Control Su
    address, `/seat/3` say: type `/seat/7` there and it drives seat 7. **Import Relative with
    Variable** makes the Target Path `/seat/{seat}`, with a [variable](#variables) that reaches
    every sibling shaped like the row. Info View says what each would do, or why it can't.
+5. To send to the receiver without importing anything, drag its own row among the Outputs or to the empty
+   space right of the last track, or right-click it and choose **Add as Output**. That makes an Output at
+   its address and goes to it, or goes to the one the set has; no track is routed yet. A receiver you
+   haven't opened is asked for its address first. An import later uses that same Output.
 
 An app that takes OSC but publishes no namespace, such as Resolume, lists itself there too if it
 announces its port on the network (`_osc._udp`). Its row has no ▶, since there is nothing to open.
-Double-click the row, press Return on it, right-click it and choose **Add as Output** or drag it anywhere
-among the Outputs to make an Output at its address and go to it; no track is routed yet. If the set has that Output already, you go to that one.
-Or drag the row onto a track: the track routes to that Output, new or already there, and one undo takes it back. The track's Surfaces send their values to it
+Double-click the row, press Return on it, right-click it and choose **Add as Output**, or drag it anywhere
+among the Outputs or to the empty space right of the last track, to make an Output at its address and go to it; no track is routed yet.
+If the set has that Output already, you go to that one.
+Or drag the row onto a track or a group: it sends to that Output, new or already there, as well as where it sent before, and one undo takes it back.
+The words beside the pointer say which it will be. The track's Surfaces send their values to it
 at once, as when you tick an Output in its route. A track that sent where its group does sends only to the
 app from then on. The row goes when the app quits.
 Controllers that announce a port show there as well.
@@ -583,6 +596,7 @@ described above). Every command, and how to script it, is in [docs/cli.md](docs/
   [examples/small-show.qtable](examples/small-show.qtable) with its first scene playing.
 - [docs/triggers.md](docs/triggers.md): the Triggers device.
 - [docs/processors.md](docs/processors.md): Delivery and Remap, the devices that work on what passes.
+- [docs/modulators.md](docs/modulators.md): the LFO, which moves controls.
 - [docs/presets.md](docs/presets.md): device presets and your library.
 - [docs/cli.md](docs/cli.md): the command line.
 - [docs/oscquery.md](docs/oscquery.md): writing a receiver whose OSCQuery namespace imports well.

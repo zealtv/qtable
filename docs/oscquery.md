@@ -33,7 +33,7 @@ the receiver afterwards: no WebSocket, `LISTEN` or `PATH_*` messages. To pick up
 | --- | --- |
 | `NAME` | Names the Surface's definition and the new Output (first non-blank line, 64 characters). Without it, `host:port`. |
 | `OSC_IP`, `OSC_PORT` | Where the Output sends. A name or IPv4 address, and a port from 1 to 65535. **Always give `OSC_PORT`:** without it qtable uses the *HTTP* port, which is rarely the OSC one. **Give `OSC_IP` only when OSC goes to a different host than HTTP:** without it qtable uses the host it fetched from, which is right whichever interface the client reached you on. A receiver that answers on several interfaces can't know which address a client used, so a fixed `OSC_IP` breaks any client that came in another way (`127.0.0.1` fails for remote clients; a network address fails for a client on the same machine). |
-| `OSC_TRANSPORT` | `UDP`, or absent. `TCP`, or anything else, gives no Output (the import still makes the Surface, and says why). qtable sends UDP over IPv4 only, so an IPv6 address or `0.0.0.0` gives no Output either. |
+| `OSC_TRANSPORT` | `UDP`, or absent. `TCP`, or anything else, gives no Output (the import still makes the Surface, and says why; the receiver's row can't be added as an Output either). qtable sends UDP over IPv4 only, so an IPv6 address or `0.0.0.0` gives no Output either. |
 | `EXTENSIONS` | qtable reads every attribute it finds, advertised or not, but notes any optional attribute the tree uses that `EXTENSIONS` doesn't list as `true`. List `"ARGUMENT_NAMES": true` if you serve it. |
 | the rest (`WS_IP`, `WS_PORT`, …) | Kept in the record, unused. |
 

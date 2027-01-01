@@ -1,8 +1,8 @@
 //! Atomic device-chain edits; selection and clipboards belong to clients.
 use super::{EditReport, lanes};
 use crate::model::{
-    Breakpoint, ChainGap, Definitions, Device, DeviceId, DeviceKind, DeviceRef, Lane, ModelError,
-    NewDevice, ParameterSpec, ParticlesSettings, Project, Track, TrackId,
+    Breakpoint, ChainGap, Definitions, Device, DeviceId, DeviceKind, DeviceRef, DeviceRole, Lane,
+    LfoSync, ModelError, NewDevice, ParameterSpec, ParticlesSettings, Project, Track, TrackId,
 };
 
 fn err(message: &str) -> ModelError {
@@ -48,7 +48,16 @@ pub(super) fn add(
     kind: NewDevice,
     at: Option<ChainGap>,
 ) -> Result<(), ModelError> {
-    let device = kind.build(project.next_device_id(), &mut project.definitions);
+    let mut device = kind.build(project.next_device_id(), &mut project.definitions);
+    // Clip time counts from a launch, which such a track has none of.
+    let clips = project
+        .track(track)
+        .is_none_or(|t| t.capabilities().holds_clips);
+    if let DeviceKind::Lfo(lfo) = &mut device.kind
+        && !clips
+    {
+        lfo.sync = LfoSync::Set;
+    }
     insert(project, track, vec![device], at)
 }
 
@@ -97,7 +106,8 @@ pub(super) fn rename(
 }
 
 /// Insert `devices` on `track` under fresh ids: all of them in the gap `at` names, in their order,
-/// or with no gap chosen each where `Track::default_index` places its role.
+/// or with no gap chosen each where `Track::default_index` places its role. Every new device of a chain
+/// that was there comes through here, so this is where a modulator gets its number (`numbered`).
 pub(super) fn insert(
     project: &mut Project,
     track: TrackId,
@@ -108,6 +118,10 @@ pub(super) fn insert(
         return Err(err("nothing to paste"));
     }
     let next = project.next_device_id().0;
+    let named = devices.iter().map(|device| device.id).zip(next..);
+    let renewed: Vec<_> = named
+        .map(|(old, id)| (old, (track, DeviceId(id))))
+        .collect();
     let track = project
         .track_mut(track)
         .ok_or_else(|| err("unknown track"))?;
@@ -125,13 +139,43 @@ pub(super) fn insert(
     // In a gap, each copy goes after the one before it. With none, each lands where its role
     // does, after any of its role placed before it.
     let mut following = None;
-    for device in copies {
+    for mut device in copies {
+        if let Some(name) = numbered(track, &device) {
+            device.name = name;
+        }
         let index =
             following.unwrap_or_else(|| track.insert_index(device.kind.capabilities().role, at));
         track.devices.insert(index, device);
         following = at.map(|_| index + 1);
     }
+    super::modulation::renew(project, &renewed);
     Ok(())
+}
+
+/// What a modulator new to `track` is called there: `LFO`, or `LFO 2` where that is taken, by the lowest number
+/// free (decided 2027-01-01). None for one with a name somebody typed, and for any other kind.
+fn numbered(track: &Track, device: &Device) -> Option<String> {
+    if device.kind.capabilities().role != DeviceRole::Modulator {
+        return None;
+    }
+    let base = device.kind.default_name();
+    let number = |name: &str| match name.strip_prefix(base)? {
+        "" => Some(1),
+        rest => {
+            let digits = rest.strip_prefix(' ')?;
+            let plain = digits.bytes().all(|byte| byte.is_ascii_digit());
+            plain.then(|| digits.parse::<usize>().ok()).flatten()
+        }
+    };
+    number(&device.name)?;
+    let taken: Vec<_> = (track.devices.iter())
+        .filter_map(|held| number(&held.name))
+        .collect();
+    let free = (1..).find(|number| !taken.contains(number))?;
+    Some(match free {
+        1 => base.to_owned(),
+        free => format!("{base} {free}"),
+    })
 }
 
 /// Copies of `devices` directly after the last of them. Each copied Surface gets its own copy of

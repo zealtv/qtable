@@ -8,6 +8,8 @@ use crate::model::FieldType;
 pub struct EditReport {
     /// Mapping rows deleted explicitly or with their controls.
     pub removed_mappings: usize,
+    /// Rows a modulator that stays lost with the controls they moved. One removed by itself isn't counted.
+    pub removed_modulations: usize,
     /// Lanes, declared or derived, removed explicitly, with definitions or by paste resolution.
     pub removed_lanes: usize,
     pub removed_hits: usize,
@@ -118,6 +120,7 @@ impl EditReport {
             }
         }
         self.removed_mappings += other.removed_mappings;
+        self.removed_modulations += other.removed_modulations;
         self.removed_lanes += other.removed_lanes;
         self.removed_hits += other.removed_hits;
         self.removed_points += other.removed_points;

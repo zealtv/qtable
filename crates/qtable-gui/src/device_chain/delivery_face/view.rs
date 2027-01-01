@@ -13,6 +13,7 @@ use crate::device_chain::placed::Placed;
 use crate::drafts::{Control, ControlId, DeliveryField, DraftKey};
 use crate::info::{EntryRef, Id, Subject};
 use crate::messages::{EditMessage, Message};
+use crate::modulation_marks;
 use crate::parameter_gesture;
 use crate::style::detail;
 use iced::alignment::Vertical;
@@ -388,6 +389,9 @@ impl<'a> Shown<'a> {
                 P::Gap => ["", " ms"],
                 _ => ["", " s"],
             };
+            let target = reference(self.track, self.device.id, parameter);
+            let hand = self.value(parameter);
+            number.moved = modulation_marks::moves(app, Some(&target), &parameter.spec(), hand);
         }
         let number = Control::new(ControlId::field(self.location, key), help, number)
             .drives_when(drives)

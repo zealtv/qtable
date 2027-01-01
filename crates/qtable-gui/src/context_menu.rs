@@ -11,12 +11,14 @@ use crate::header_actions;
 use crate::info::{Help, Id};
 use crate::messages::{EditMessage, Message, OutputMessage};
 use crate::style::detail::MENU_SWATCH_WIDTH;
-use iced::widget::{column, container};
+use iced::widget::{column, container, scrollable};
 use iced::{Element, Length, Point, Size};
 use qtable_engine::model::TrackId;
 use qtable_engine::model::{Capabilities, Colour, Region, SceneId};
 
-const MENU_W: f32 = 262.0;
+pub(crate) const MENU_W: f32 = 262.0;
+/// A menu taller than the window scrolls in it.
+pub(crate) const SCROLL: &str = "context-menu";
 const PALETTE_PAD: f32 = 6.0;
 
 /// What a menu acts on.
@@ -52,6 +54,8 @@ pub(crate) enum MenuTarget {
     ),
     /// A row of a Remap, by the argument it takes.
     RemapRow(qtable_engine::model::DeviceId, u8),
+    /// A row of an LFO, by its id.
+    LfoRow(qtable_engine::model::DeviceId, u32),
     Device(qtable_engine::model::DeviceId),
     /// A Surface's Use Definition… list.
     UseDefinition(qtable_engine::model::DeviceId),
@@ -62,8 +66,8 @@ pub(crate) enum MenuTarget {
     ReceiverApp(crate::browser::receivers::apps::AppRef),
     /// A device's row in the Browser, or a folder or a preset under one.
     Preset(crate::browser::Item),
-    /// Empty space in a region (the outputs area): what that region inserts.
-    Region(Region),
+    /// The grid's empty ground: under the clips, right of the tracks and round the outputs.
+    Ground,
 }
 
 /// The open menu: where it appears and what it acts on. GUI session state.
@@ -408,8 +412,27 @@ pub(crate) fn header_entries(
     entries
 }
 
-/// What clicking empty space in a region inserts: Insert Track, or Insert Output.
-pub(crate) fn region_entries(region: Region) -> Vec<Entry> {
+/// What the grid's empty ground offers: all that can be added with nothing chosen to add it to, as Live's menu
+/// there does (seen 2027-01-01). A group is made of the tracks selected, so it isn't among them.
+pub(crate) fn ground_entries() -> Vec<Entry> {
+    let mut entries = region_entries(Region::Tracks);
+    entries.extend(region_entries(Region::Outputs));
+    entries.extend([Entry::Separator, insert_scene_entry()]);
+    entries
+}
+
+fn insert_scene_entry() -> Entry {
+    edit(
+        "Insert Scene",
+        "⌘I",
+        EditMessage::AddScene,
+        Id::AddScene,
+        true,
+    )
+}
+
+/// What a title's menu inserts beside it: Insert Track, or Insert Output.
+fn region_entries(region: Region) -> Vec<Entry> {
     match region {
         Region::Outputs => vec![command(
             "Insert Output",
@@ -445,13 +468,7 @@ pub(crate) fn scene_entries(scene: SceneId) -> Vec<Entry> {
             Id::SceneName,
             true,
         ),
-        edit(
-            "Insert Scene",
-            "⌘I",
-            EditMessage::AddScene,
-            Id::AddScene,
-            true,
-        ),
+        insert_scene_entry(),
     ]
 }
 
@@ -460,19 +477,45 @@ fn palette_h() -> f32 {
 }
 
 fn height(pixels: crate::control::pixels::Pixels, entries: &[Entry]) -> f32 {
-    menu::panel_height(
-        pixels,
-        entries
-            .iter()
-            .map(|entry| match entry {
-                Entry::Command { .. } | Entry::Choice { .. } | Entry::Heading(_) => {
-                    menu::content_height(1, 0)
-                }
-                Entry::Separator => menu::content_height(0, 1),
-                Entry::Palette { .. } => palette_h(),
-            })
-            .sum::<f32>(),
+    menu::panel_height(pixels, content_height(entries))
+}
+
+fn content_height(entries: &[Entry]) -> f32 {
+    let height = |entry: &Entry| match entry {
+        Entry::Command { .. } | Entry::Choice { .. } | Entry::Heading(_) => {
+            menu::content_height(1, 0)
+        }
+        Entry::Separator => menu::content_height(0, 1),
+        Entry::Palette { .. } => palette_h(),
+    };
+    entries.iter().map(height).sum()
+}
+
+/// Whether the keyboard reaches the entry.
+fn reachable(entry: &Entry) -> bool {
+    matches!(
+        entry,
+        Entry::Command { enabled: true, .. } | Entry::Choice { .. }
     )
+}
+
+/// Scrolls an open menu that is taller than the window just far enough to show the keyboard's row.
+pub(crate) fn reveal(app: &App) -> iced::Task<Message> {
+    let (Some(crate::overlay::Overlay::Context(open)), Some(row)) =
+        (&app.overlay, app.menu_highlight)
+    else {
+        return iced::Task::none();
+    };
+    let entries = current_entries(app, open.target.clone());
+    let numbered = entries.iter().enumerate();
+    let Some((place, _)) = numbered.filter(|(_, entry)| reachable(entry)).nth(row) else {
+        return iced::Task::none();
+    };
+    iced::advanced::widget::operate(crate::control::viewport::reveal_vertical(
+        iced::widget::Id::new(SCROLL),
+        content_height(&entries[..place]),
+        menu::content_height(1, 0),
+    ))
 }
 
 /// *Show Envelope* for an automatable control, after a rule decided 2026-10-21: it opens the
@@ -525,7 +568,7 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
             let mut entries = vec![command(
                 "Re-Enable Automation",
                 "",
-                Message::ReEnableAutomation(played),
+                Message::ReEnableAutomation(played.clone()),
                 Id::ReEnableAutomation,
                 enabled,
             )];
@@ -562,6 +605,9 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
             entries.extend(show_envelope_entry(app, &subject, field));
             // A Surface's control: what is done to its event or parameter, after what is done to its value.
             entries.extend(entry_menu::rows_of(app, &subject));
+            // Last: a set can hold many modulators, and nothing else in the menu moves for them.
+            let played = played.unwrap_or_default();
+            entries.extend(crate::device_chain::modulate::block(app, &played));
             entries
         }
         MenuTarget::Chip {
@@ -576,6 +622,7 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
         MenuTarget::RemapRow(id, argument) => {
             crate::device_chain::remap_face::menu_rows(app, id, argument)
         }
+        MenuTarget::LfoRow(id, row) => crate::device_chain::lfo_face::menu_rows(app, id, row),
         MenuTarget::Device(id) => crate::device_chain::menu_entries(app, id),
         MenuTarget::UseDefinition(id) => {
             crate::device_chain::surface_face::shared::choice_entries(app, id)
@@ -610,7 +657,7 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
         MenuTarget::Receiver(node) => crate::browser::receivers::menu::entries(app, &node),
         MenuTarget::ReceiverApp(id) => crate::browser::receivers::apps::menu_entries(&id),
         MenuTarget::Preset(item) => crate::browser::presets::menu_entries(app, &item),
-        MenuTarget::Region(region) => region_entries(region),
+        MenuTarget::Ground => ground_entries(),
     }
 }
 
@@ -635,31 +682,40 @@ pub(crate) fn rows(app: &App, open: &OpenMenu) -> crate::menu_keys::Rows {
     }
 }
 
-/// The menu layer over the whole window: a click anywhere outside it closes it.
 /// The menu layer over the whole window: a click anywhere outside it closes it. The menu opens
-/// on the side of the click with room (`menu::Anchor`).
+/// on the side of the click with room (`menu::Anchor`), and one taller than the window scrolls.
 pub(crate) fn view<'a>(app: &App, open: OpenMenu) -> Element<'a, Message> {
     let entries = current_entries(app, open.target);
-    let size = Size::new(MENU_W, height(app.theme.pixels, &entries));
+    let whole = height(app.theme.pixels, &entries);
     let theme = app.theme;
     let highlight = app.menu_highlight;
-    menu::layer(Anchor::point(open.at), Message::CloseOverlay, move || {
-        // The keyboard's row counts the enabled commands only, as `rows` does.
-        let mut reachable = 0;
-        let views = entries.iter().map(|entry| {
-            let highlighted = match entry {
-                Entry::Command { enabled: true, .. } | Entry::Choice { .. } => {
-                    reachable += 1;
-                    highlight == Some(reachable - 1)
-                }
-                _ => false,
+    menu::layer_in(
+        Anchor::point(open.at),
+        Message::CloseOverlay,
+        move |window| {
+            // The keyboard's row counts the enabled commands only, as `rows` does.
+            let mut before = 0;
+            let views = entries.iter().map(|entry| {
+                let reached = reachable(entry);
+                let highlighted = reached && highlight == Some(before);
+                before += usize::from(reached);
+                entry_view(&theme, entry, highlighted)
+            });
+            let size = Size::new(MENU_W, whole.min(window.height));
+            let lines = column(views);
+            let lines: Element<'a, Message> = if whole > window.height {
+                crate::control::viewport::scrolled(theme.pixels, lines, |shown| {
+                    scrollable(shown)
+                        .id(iced::widget::Id::new(SCROLL))
+                        .height(Length::Fill)
+                })
+            } else {
+                lines.into()
             };
-            entry_view(&theme, entry, highlighted)
-        });
-        let panel =
-            menu::panel(column(views), size.width, &theme).height(Length::Fixed(size.height));
-        (panel.into(), size)
-    })
+            let panel = menu::panel(lines, size.width, &theme).height(Length::Fixed(size.height));
+            (panel.into(), size)
+        },
+    )
 }
 
 fn entry_view<'a>(

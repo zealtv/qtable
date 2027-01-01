@@ -904,3 +904,52 @@ fn a_devices_menu_renames_the_one_right_clicked_and_takes_all_the_selected_ones_
     let now = ids(&app);
     assert_eq!((now.len(), &now[..3]), (5, &all[..]));
 }
+
+/// A copied device is pasted into another set too, where the ids in an LFO's rows name other controls.
+#[test]
+fn an_lfo_copied_from_another_set_takes_hold_of_nothing_there() {
+    use qtable_engine::model::{DeviceKind, ModulationRow};
+    let rows = |app: &App| -> Vec<ModulationRow> {
+        let (_, lfo) = app.project().modulators().last().unwrap();
+        lfo.kind.modulation().to_vec()
+    };
+    for with_its_surface in [false, true] {
+        let (mut app, surface, controls) = lfo_face::tests::surface_with(1);
+        let add = ProjectEdit::AddModulator {
+            target: controls[0].clone(),
+            kind: NewDevice::Lfo,
+        };
+        app.engine.execute(Command::Edit(add)).unwrap();
+        let set = app.project().clone();
+        let track = controls[0].parameter.track;
+        let lfo = app.project().modulators().next().unwrap().1.id;
+        crate::browser::select_device(&mut app, track, lfo);
+        if with_its_surface {
+            app.selection.devices = vec![surface, lfo];
+        }
+        send(&mut app, Message::ClipShortcut(Shortcut::Copy));
+        // Another set, whose first control goes by the same ids.
+        app.engine = Engine::new(set).unwrap();
+        app.reset_for_project();
+        assert!(app.project().contains_field(&controls[0]));
+        send(
+            &mut app,
+            Message::Grid(crate::grid::Action::SelectTrack(track, false)),
+        );
+        send(&mut app, Message::ClipShortcut(Shortcut::Paste));
+        assert_eq!(app.project().modulators().count(), 2);
+        let pasted = rows(&app);
+        if with_its_surface {
+            // It moves the Surface that came with it.
+            let chain = &app.project().track(track).unwrap().devices;
+            let surfaces: Vec<_> = (chain.iter())
+                .filter(|device| matches!(device.kind, DeviceKind::Surface(_)))
+                .collect();
+            assert_eq!(surfaces.len(), 2);
+            let moved = pasted[0].target.parameter.device;
+            assert_eq!(moved, DeviceRef::Chain(surfaces[1].id));
+        } else {
+            assert_eq!(pasted, []);
+        }
+    }
+}

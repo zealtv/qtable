@@ -217,6 +217,7 @@ mod tests {
                 shift_down: false,
                 scene_stop: Vec::new(),
                 blink_on: true,
+                moved: Default::default(),
                 revision: app.project_revision(),
             },
             &app.grid_layout,

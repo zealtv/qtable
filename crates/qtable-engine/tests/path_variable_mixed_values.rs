@@ -217,7 +217,7 @@ fn a_mixed_set_loads_saves_and_round_trips() {
     std::fs::remove_dir_all(&dir).unwrap();
     let flat = text.replace(['\n', ' '], "");
     for written in [
-        "version:33,",
+        "version:34,",
         "path:\"/box/{var}\"",
         "values:[Range(0,3),Name(\"all\"),Name(\"g1\"),]",
         "value:String(\"g1\")",

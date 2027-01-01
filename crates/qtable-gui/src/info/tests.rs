@@ -249,6 +249,7 @@ fn hovering_a_path_field_records_its_subject_and_the_view_builds() {
         &state,
         &project,
         &[],
+        &[],
         &Default::default(),
         &Default::default(),
     );
@@ -346,6 +347,7 @@ fn info_reads_the_descriptions_a_definition_holds_as_plain_text() {
         crate::control::LIVE_DARK,
         &state,
         &project,
+        &[],
         &[],
         &Default::default(),
         &Default::default(),

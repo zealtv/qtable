@@ -47,6 +47,31 @@ fn app_with_outputs(count: usize) -> App {
     app
 }
 
+/// Whatever selects an Output or Main by its id (the Browser, a controller) leaves what a click on its header
+/// leaves, even from a selected clip.
+#[test]
+fn an_output_or_main_selected_as_a_track_is_selected_as_its_header_is() {
+    use crate::grid::Action;
+    let chosen = |app: &App| {
+        let s = &app.selection;
+        (s.inspector_tab, s.owner, s.anchor, s.tracks.clone(), s.clip)
+    };
+    let mut app = app_with_outputs(1);
+    let _ = update(&mut app, Message::Grid(Action::AddTrack));
+    let track = app.project().tracks[0].id;
+    let (output, main) = (app.project().outputs[0].id, app.project().main.id);
+    for id in [output, main] {
+        let _ = update(&mut app, Message::Grid(Action::Select(track, 0)));
+        select(&mut app, id);
+        let by_click = chosen(&app);
+        for extend in [false, true] {
+            let _ = update(&mut app, Message::Grid(Action::Select(track, 0)));
+            let _ = update(&mut app, Message::Grid(Action::SelectTrack(id, extend)));
+            assert_eq!(chosen(&app), by_click, "{id:?}, extend {extend}");
+        }
+    }
+}
+
 #[test]
 fn inserted_outputs_take_successive_colours() {
     let app = app_with_outputs(2);
@@ -122,12 +147,7 @@ fn context_menu_opens_for_a_column_and_closes_after_an_action() {
     send_edit(&mut app, EditMessage::DeleteTrack(id));
     assert_eq!(app.menu_target(), None);
     assert!(app.project().outputs.is_empty());
-    let _ = update(
-        &mut app,
-        Message::Grid(crate::grid::Action::RegionMenu(
-            qtable_engine::model::Region::Outputs,
-        )),
-    );
+    let _ = update(&mut app, Message::Grid(crate::grid::Action::GroundMenu));
     let _ = update(&mut app, Message::CloseOverlay);
     assert_eq!(app.menu_target(), None);
 }

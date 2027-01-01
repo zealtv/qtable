@@ -1212,7 +1212,8 @@ fn slider_click_then_type_commits_with_enter_click_outside_or_window_blur() {
                         &mut app,
                         Message::Grid(crate::grid::Action::SelectTrack(main, false)),
                     );
-                    assert_eq!(app.selection.tracks, vec![main]);
+                    let owner = Some(crate::selection::ColumnOwner::Track(main));
+                    assert_eq!(app.selection.owner, owner);
                 } else if finish == "blur" {
                     interaction.step(
                         &mut app,

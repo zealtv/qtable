@@ -1,6 +1,79 @@
 # Changelog
 
-One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 read formats 24 to 32; format 33 reads formats 24 to 33. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 read formats 24 to 32; format 33 read formats 24 to 33; format 34 reads formats 24 to 34. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+
+## v4.15.0 (2027-01-01) — format 34
+
+LFOs that move any slider, dial or number, a Mod tab to set them up in, and new tracks made by dropping things beside the last one.
+
+![Controls that an LFO moves: sliders, dials, number boxes, pads and spans, each with a small sine at its corner, a band for how far it goes and a mark where it stands now](https://raw.githubusercontent.com/zealtv/qtable/v4.15.0/docs/images/modulated-controls.png)
+
+### What's new
+
+- **LFO**, a device that moves other controls up and down round the value you give them, in time with each clip, with the bars or by the second. One can move many controls, on any track.
+- **The Mod tab** lists what each LFO moves. Command-click (Ctrl-click on Linux) a control to add it, or right-click one and choose Modulate with.
+- **Drop a device, a preset or part of a receiver** right of the last track to give it a track of its own. Drop an app or a receiver there to add its Output.
+- **Command-I and Command-T** add a scene and a track from anywhere in the window, and the grid's empty ground has a right-click menu for both.
+- **A guide and an example set** for the LFO: docs/modulators.md and examples/modulators.qtable.
+
+### Fixed
+
+- A ramp that ends just before another control's step, or a clip's launch, on the same Output sends its last value.
+- Renaming a track, and other small edits, hold up playback far less in sets with many envelopes.
+- A held arrow key no longer puts a control's value back after you drag it, or changes the other end of a Span.
+- After you add an Output from the Browser, the Detail View shows its settings.
+
+### Before you upgrade
+
+- Sets saved here are format 34, which v4.14.0 and older can't open. Sets from format 24 on open here as before.
+- Return on a receiver's own row in the Browser now opens or closes it. To import the whole receiver, drag the row onto a track.
+
+### Details
+
+### Added
+
+- LFO, a new kind of device that moves other devices' controls up and down round the value you give them. Right-click a slider, a dial or a number box and choose Modulate with, then New LFO or one the set has already. One LFO can move many controls, on any track, each by its own Depth, Polarity and Curve; a pad's X and Y are chosen apart.
+- An LFO keeps time with each clip launch, with the set's bars or by the second, as a sine, triangle, saw or square. A Stop holds every control where it stands, and switching the LFO off gives each back its own value. Its Wave, Rate, Phase and Depths take envelopes and mappings, except the Rate in Hz, which takes no envelope.
+- An LFO added from the Browser lands straight after the selected device.
+- The Mod tab, beside Browser and Monitor, lists what modulators move. Click the sine on an LFO's title to list its controls and add more, track by track; select a control to see what moves it, or neither for every modulation in the set. Double-click a row with a + to join it; a device with more than four controls joins whole, in one undo step.
+- Click a modulation, or step to it with the arrow keys, to go to its control, which gets a frame. Below the list, set its Depth, Curve and Polarity, switch it off, or remove it.
+- The Mod tab stays on its LFO while you launch clips and turn controls, and the sine on that LFO is lit. Hold keeps it there whatever you select, and Filter finds a control by name anywhere in the set.
+- While the Mod tab is about an LFO, Command-click (Ctrl-click on Linux) a control to add it. A frame under the pointer says first whether it will be added, and the status bar says what was done or why not. On a pad or a span, click the number you want.
+- A second LFO on a track is named LFO 2 when it's made, and each keeps its name as others come and go. Two that still have one name, as in an older set, say what each moves first, as in LFO (Dimmer).
+- Select a control that has one modulation and the Mod tab selects that row, with its Depth ready to set.
+- Deleting a control, a device or a track that an LFO elsewhere moves says in the status line how many modulations went with it. One undo brings them back.
+- A control's right-click menu ends with what modulates it: Show in Mod, Go to and Remove from for each LFO that moves it, and Modulate with, New LFO first.
+- A control that an LFO moves shows it: a small sine at its corner, a band for how far it goes and a line where it stands now, while the bar and number stay yours. Click the sine to see in the Mod tab what moves it.
+- The Info View says which LFO moves a control and how far, the line at a Surface's foot reads what was sent, and a Monitor names the LFO beside the control.
+- A guide to the LFO, docs/modulators.md, and an example set, examples/modulators.qtable.
+- Drop a device, a preset or part of a receiver right of the last track and it gets a track of its own, in one undo step. A device that makes messages, a preset and a receiver's part each name the track.
+- Drop an app such as Resolume right of the tracks to add its Output. The words beside the pointer say what a drop will do, and stay readable at the window's right edge.
+- Add a receiver as an Output without importing it: drag its own row among the Outputs or right of the last track, or right-click it and choose Add as Output. If the set has that Output already, you go to it. A receiver you haven't opened is asked for its address first.
+- Right-click the empty ground of the grid, under the clips or right of the tracks, to insert a track, an Output or a scene.
+
+### Changed
+
+- The Browser and Monitor come back where they were scrolled when you return to their tab.
+- A right-click menu taller than the window scrolls.
+- Command-I adds a scene and Command-T a track, whatever is selected and wherever you are in the window. What you are typing is entered first. With only a track's title or Main's selected Command-I did nothing; now the scene goes last.
+- Sets are saved as format 34, which older versions don't open. This version opens formats 24 to 34.
+- An app dropped on a track selects the track and opens the Outputs on the one it now sends to.
+- A preset opened from Finder names its new track.
+- Return on a receiver's own row in the Browser opens or closes it, as a double-click does. It used to import the whole receiver onto the selected track; drag the row onto a track for that.
+- Renaming a track, and other edits that touch no automated control, hold up playback far less in sets with many envelopes.
+
+### Fixed
+
+- A ramp that ends just before another control's step, or a clip's launch, on the same Output now sends its last value.
+- Clicking a number on a Span selects it even if the pointer moves a little.
+- A small wobble on a colour's brightness or alpha strip no longer takes the colour from the clip.
+- An arrow key held on one end of a Span no longer sets the other end when you press that.
+- Switching to another app in the middle of a drag, with an arrow key held, ends the drag.
+- The outline of the selected control is whole at every zoom and at the edge of a list, as on an LFO's Depth.
+- In Light, a Monitor's line that has just changed is a dark orange you can read.
+- A held arrow key no longer puts a control's value back after you drag or double-click it with the mouse.
+- Opening another set while a receiver is still being asked no longer puts its import in the new set.
+- After you add an Output from the Browser, or go to one, the Detail View shows its settings instead of "No track selected.", and the arrow keys stay in the Browser.
 
 ## v4.14.0 (2026-12-31) — format 33
 

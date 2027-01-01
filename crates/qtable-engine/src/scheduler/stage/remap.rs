@@ -5,7 +5,8 @@
 //! moving it sends nothing.
 //!
 //! Whether a row is open is read at the beat as well, since a knob sets it by moving a number, and that leaves
-//! the chains as they are (`Step`). Whether a clip has a lane on it is the chain's.
+//! the chains as they are (`Step`). Whether a clip has a lane on it is the chain's. A modulator on one of its
+//! numbers sets the row as a lane does, and that is read at the beat.
 //!
 //! Its other settings are the chain's: an edit to one takes effect with the next message that leaves.
 use std::time::Instant;
@@ -156,7 +157,8 @@ fn row_in<'a>(
     }
 }
 
-/// The numbers of `row`, which `parameter` holds, in force at `beat`, and whether it is stored as open then.
+/// The numbers of `row`, which `parameter` holds, in force at `beat`, and whether it is open then: stored as
+/// open, with no modulator on it.
 fn numbers(
     row: &RemapRow,
     parameter: &ParameterRef,
@@ -178,6 +180,7 @@ fn numbers(
             if let Some(then) = then.and_then(|project| row_in(project, parameter, row.argument)) {
                 open = then.open;
             }
+            open &= !positions.iter().any(|position| position.moved);
         }
         InForce::Stored(project) => {
             if let Some(then) = row_in(project, parameter, row.argument) {

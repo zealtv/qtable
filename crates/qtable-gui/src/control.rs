@@ -15,12 +15,16 @@ mod canvas_kinds;
 pub(crate) mod colour;
 pub(crate) mod colour_path;
 pub(crate) mod completion;
+pub(crate) mod corner;
 pub(crate) mod device_layout;
 pub(crate) mod dial;
 pub(crate) mod double_click;
 pub(crate) use double_click::on_double_click;
 pub(crate) mod drag_scroll;
 pub(crate) mod drop_whole;
+mod hand;
+#[cfg(test)]
+mod hand_events;
 pub(crate) mod height_reserve;
 pub(crate) mod help;
 pub(crate) mod key_gate;
@@ -33,6 +37,7 @@ pub(crate) mod meter;
 pub(crate) mod meter_bands;
 mod meter_letters;
 pub(crate) mod meter_score;
+pub(crate) mod moved;
 pub(crate) mod multi_select;
 mod number_input;
 pub(crate) mod option_list;
@@ -50,6 +55,7 @@ pub(crate) mod points_display;
 pub(crate) mod reach;
 pub(crate) mod rule;
 mod selected;
+pub(crate) mod sine;
 pub(crate) mod slider;
 pub(crate) mod span;
 pub(crate) mod steady;
@@ -480,6 +486,8 @@ pub(crate) trait ControlKind {
     }
 }
 
+#[cfg(test)]
+mod last_hand_tests;
 #[cfg(test)]
 mod refused_tests;
 #[cfg(test)]

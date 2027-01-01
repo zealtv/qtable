@@ -20,33 +20,63 @@ pub fn parameter_value_flow(
     Ok(processors(mapped))
 }
 
-/// The value an argument's wire conversion takes, from its control value and the modulation
-/// `offset` on it: a colour's is the whole colour, and an Enum's is an option index, which no clamp or mapping may move (past
-/// its options it selects nothing, so a frame sends nothing rather than the last option, and
-/// nothing modulates it yet, so `offset` is ignored); every other value takes
-/// `parameter_value_flow`. None where the mapping refuses the value. The scheduler's send
-/// (`WireField::convert_offset`) and the Info View's "sent" value (`ParameterInfo::sent_argument`)
-/// both take this step, so they can't disagree on what reaches the wire.
+/// The value an argument's wire conversion takes, from the control value it stands at (any
+/// modulation already in it): a colour's is the whole colour, and an Enum's is an option index, which
+/// no clamp or mapping may move (past its options it selects nothing, so a frame sends nothing rather
+/// than the last option); every other value takes `parameter_value_flow`. None where the mapping
+/// refuses the value. The scheduler's send (`WireField::convert`) and the Info View's "sent" value
+/// (`ParameterInfo::sent_argument`) both take this step, so they can't disagree on what reaches the
+/// wire.
 pub(crate) fn wire_input(
     spec: &ParameterSpec,
     mapping: Option<Mapping>,
     control: Control,
     value: f64,
-    offset: f64,
 ) -> Option<f64> {
     if matches!(control, Control::Enum | Control::Colour) {
         Some(value)
     } else {
-        parameter_value_flow(spec, value, offset, mapping).ok()
+        parameter_value_flow(spec, value, 0.0, mapping).ok()
     }
 }
 
 /// The effective control value: the base (whatever sets the argument) plus the modulation offsets,
-/// clamped to the spec. The one clamp of a modulated value, so an offset can never push it out of
-/// range. An offset that isn't finite contributes nothing.
+/// clamped to the spec, and on a stepped number the step nearest to that. The one clamp of a
+/// modulated value, so an offset can never push it out of range. An offset that isn't finite
+/// contributes nothing, and one that adds nothing leaves the base on or off its step.
 pub fn effective_value(spec: &ParameterSpec, base: f64, offset: f64) -> f64 {
-    let modulation = if offset.is_finite() { offset } else { 0.0 };
-    (base + modulation).clamp(spec.min, spec.max)
+    if !offset.is_finite() || offset == 0.0 {
+        // Adding nothing still makes a -0.0 the 0.0 it has always been sent as.
+        return (base + 0.0).clamp(spec.min, spec.max);
+    }
+    let value = (base + offset).clamp(spec.min, spec.max);
+    match spec.kind {
+        ParameterKind::Quantised { step } if step > 0.0 => {
+            // A range that isn't a whole number of steps ends at its last one. The allowance is for
+            // a division that rounding left a hair short of it.
+            let last = ((spec.max - spec.min) / step + 1e-9).floor();
+            let steps = ((value - spec.min) / step).round().min(last);
+            spec.min + steps * step
+        }
+        _ => value,
+    }
+}
+
+impl ParameterInfo<'_> {
+    /// Whether a modulator can move `field`: a number, stepped or not. A switch, a list of options,
+    /// text and a colour held as one number have no "a little more" for an offset to add; an argument
+    /// that sends a path variable has no control of its own; and a path variable steps through a list.
+    /// The scheduler refuses an offset on any other argument, and a client offers none there.
+    pub fn takes_modulation(&self, field: &FieldInfo<'_>) -> bool {
+        self.key.0 != TARGET_PATH
+            && field.variable.is_none()
+            && matches!(field.value_type, FieldType::Float | FieldType::Int)
+            && matches!(
+                field.control,
+                Control::Slider | Control::Dial | Control::NumberBox
+            )
+            && !matches!(field.spec.kind, ParameterKind::Enum(_))
+    }
 }
 fn processors(value: f64) -> f64 {
     value
@@ -123,5 +153,42 @@ mod tests {
             assert_eq!(parameter_value_flow(&UNIT, 0.5, offset, None), Ok(0.5));
             assert_eq!(effective_value(&UNIT, 0.5, offset), 0.5);
         }
+    }
+
+    #[test]
+    fn a_stepped_number_lands_on_the_step_nearest_the_sum() {
+        let stepped = |min, max, step| ParameterSpec {
+            min,
+            max,
+            kind: ParameterKind::Quantised { step },
+            ..UNIT
+        };
+        let whole = stepped(0.0, 127.0, 1.0);
+        for (offset, lands) in [(0.4, 10.0), (0.6, 11.0), (-3.7, 6.0), (500.0, 127.0)] {
+            assert_eq!(effective_value(&whole, 10.0, offset), lands, "{offset}");
+        }
+        // Steps count from the range's low end, as a typed value's do.
+        let quarters = stepped(-0.9, 1.1, 0.25);
+        let value = effective_value(&quarters, 0.1, 0.2);
+        assert_eq!(value, 0.35);
+        assert_eq!(quarters.check(value), Ok(value));
+        // A range that ends between two steps stops at the last one inside it.
+        let short = stepped(0.0, 1.0, 0.4);
+        assert_eq!(effective_value(&short, 0.4, 5.0), 0.8);
+        assert_eq!(
+            effective_value(&stepped(0.0, 0.3, 0.1), 0.0, 5.0),
+            0.1 * 3.0
+        );
+        // Nothing added, nothing moved: a base off its step stays there.
+        assert_eq!(effective_value(&whole, 10.4, 0.0), 10.4);
+    }
+
+    #[test]
+    fn a_negative_zero_leaves_as_zero() {
+        for offset in [0.0, -0.0, f64::NAN] {
+            assert!(effective_value(&UNIT, -0.0, offset).is_sign_positive());
+        }
+        let sent = parameter_value_flow(&UNIT, -0.0, 0.0, None).unwrap();
+        assert_eq!((sent as f32).to_bits(), 0);
     }
 }

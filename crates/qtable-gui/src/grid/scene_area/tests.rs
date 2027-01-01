@@ -16,6 +16,7 @@ fn area(project: &Project) -> OutputArea<'_> {
             columns: cols,
         }),
         visible: true,
+        moved: Default::default(),
         revision: 0,
         drag: Default::default(),
         pointer: Default::default(),
@@ -127,6 +128,6 @@ fn canvas_menus_name_headers_and_empty_region_space() {
     );
     assert_eq!(
         event(&area, &mut state, right, Point::new(400.0, 10.0)),
-        Some(Action::RegionMenu(Region::Outputs))
+        Some(Action::GroundMenu)
     );
 }

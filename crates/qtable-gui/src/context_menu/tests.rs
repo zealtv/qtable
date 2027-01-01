@@ -229,9 +229,27 @@ fn an_output_menu_is_a_track_menu_without_grouping() {
 }
 
 #[test]
-fn empty_outputs_space_offers_insert_output() {
-    assert_eq!(labels(&region_entries(Region::Outputs)), ["Insert Output"]);
-    assert_eq!(labels(&region_entries(Region::Tracks)), ["Insert Track"]);
+fn the_empty_ground_offers_a_track_and_an_output_then_a_scene_each_with_its_shortcut() {
+    let entries = ground_entries();
+    let rows: Vec<_> = (entries.iter())
+        .map(|entry| match entry {
+            Entry::Command {
+                label,
+                shortcut,
+                enabled: true,
+                ..
+            } => (*label, *shortcut),
+            Entry::Separator => ("", ""),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    let expected = [
+        ("Insert Track", "⌘T"),
+        ("Insert Output", "⌘⌥T"),
+        ("", ""),
+        ("Insert Scene", "⌘I"),
+    ];
+    assert_eq!(rows, expected);
 }
 
 #[test]

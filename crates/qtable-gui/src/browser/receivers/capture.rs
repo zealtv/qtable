@@ -159,7 +159,12 @@ pub(crate) fn apply(app: &mut App) {
                 return;
             };
             app.browser.selected = Some(Item::Node(node.clone()));
-            import_now(app, &node, DropTarget::Column(track), ImportKind::Absolute);
+            import_now(
+                app,
+                &node,
+                Onto::Track { track, at: None },
+                ImportKind::Absolute,
+            );
         }
         "relative" | "variable" => {
             let (Some(node), Some(track)) = (
@@ -169,7 +174,7 @@ pub(crate) fn apply(app: &mut App) {
                 return;
             };
             app.browser.selected = Some(Item::Node(node.clone()));
-            import_now(app, &node, DropTarget::Column(track), kind(&step));
+            import_now(app, &node, Onto::Track { track, at: None }, kind(&step));
         }
         "menu" => {
             let Some(node) = node(app, &chosen("/brass")) else {

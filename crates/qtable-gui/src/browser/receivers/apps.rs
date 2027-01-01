@@ -1,8 +1,8 @@
 //! Apps that announce where they take OSC and serve no OSCQuery namespace, such as Resolume. Each is a row
 //! of the Receivers section with no ▶: there is nothing to fetch or open. A drop routes a track to an Output
-//! at the app's address, one the set has or a new one, as one undo step (decided 2026-12-30). A
-//! drop among the Outputs, a double-click, Return and the row's menu make that Output, or find it, and go to it: a receiver may
-//! well come before the track that sends to it (decided 2026-12-31).
+//! at the app's address, one the set has or a new one, as one undo step (decided 2026-12-30). A drop among the
+//! Outputs or in the empty space right of the tracks, a double-click, Return and the row's menu make that Output,
+//! or find it, and go to it: a receiver may well come before the track that sends to it (decided 2026-12-31).
 //!
 //! What is announced is what shows. A controller announces its port as a receiver does, and nothing
 //! in the announcement tells the two apart.
@@ -15,7 +15,7 @@ use crate::context_menu::{Entry, MenuTarget, OpenMenu, command};
 use crate::info::{Id, Subject};
 use crate::status::Severity;
 use qtable_engine::edit::ProjectEdit;
-use qtable_engine::model::{Destination, UdpMode};
+use qtable_engine::model::{Destination, Route, UdpMode};
 use std::net::Ipv4Addr;
 
 /// A service type whose apps take OSC. A type's name doesn't say so, nor on which port, so each is
@@ -152,42 +152,6 @@ fn own_name(announced: &str) -> &str {
     }
 }
 
-/// Whether `target` lies among the Outputs, where an app gets its Output and routes nothing.
-pub(crate) fn in_outputs(app: &App, target: DropTarget) -> bool {
-    let project = app.project();
-    match target {
-        DropTarget::Outputs => true,
-        DropTarget::Column(track) => project.outputs.iter().any(|output| output.id == track),
-        DropTarget::Chain { .. } | DropTarget::Empty => false,
-    }
-}
-
-/// Where a drop of `id` over `target` lands. An app has no place in a chain, so there the drop is the
-/// track's. Anywhere among the Outputs it goes to its own Output, whichever one is under the pointer:
-/// the one the set has, or a new one.
-pub(crate) fn landing(app: &App, id: &AppRef, target: DropTarget) -> DropTarget {
-    let target = match target {
-        DropTarget::Chain { track, .. } => DropTarget::Column(track),
-        target => target,
-    };
-    if !in_outputs(app, target) {
-        return target;
-    }
-    let osc = app.receivers.app(id);
-    osc.and_then(|osc| app.project().output_sending_to(&osc.destination()))
-        .map_or(DropTarget::Outputs, DropTarget::Column)
-}
-
-/// The words beside a dragged app that can land on `over`.
-pub(crate) fn drag_label(app: &App, id: &AppRef, over: Option<DropTarget>) -> String {
-    let name = label(app, id);
-    match over {
-        Some(DropTarget::Outputs) => format!("New Output: {name}"),
-        Some(target) if in_outputs(app, target) => format!("Go to Output: {name}"),
-        _ => name,
-    }
-}
-
 /// What an app is called beside the pointer.
 pub(crate) fn label(app: &App, id: &AppRef) -> String {
     app.receivers.app(id).map_or_else(
@@ -196,38 +160,45 @@ pub(crate) fn label(app: &App, id: &AppRef) -> String {
     )
 }
 
-/// Why nothing can be routed to `id`; None while it is announced.
-pub(crate) fn refusal(app: &App, id: &AppRef) -> Option<String> {
-    app.receivers
-        .app(id)
-        .is_none()
-        .then(|| format!("{} is no longer on the network", label(app, id)))
+/// Where an Output sends to reach the app `id` names, or that it has gone.
+pub(crate) fn destination(app: &App, id: &AppRef) -> Result<Destination, String> {
+    let osc = app.receivers.app(id);
+    osc.map(OscApp::destination)
+        .ok_or_else(|| format!("{} is no longer on the network", label(app, id)))
 }
 
-/// Why an app can't land on `target`; None when it can.
-pub(crate) fn track_refusal(app: &App, target: DropTarget) -> Option<String> {
-    let routes = target
-        .track()
-        .and_then(|track| app.project().track(track))
-        .is_some_and(|track| track.capabilities().routes);
-    (!routes && !in_outputs(app, target))
-        .then(|| "Drop on a track to route it there, or on the Outputs to add one".to_owned())
+/// Where `track` sends to `destination` already: an Output, or Main, on its own route or its group's.
+pub(crate) fn sending(
+    project: &Project,
+    track: TrackId,
+    destination: &Destination,
+) -> Option<TrackId> {
+    let there = |id: &TrackId| {
+        let output = project.destination(*id);
+        output.is_some_and(|output| output.sends_to(destination))
+    };
+    let route = project.resolved_route(track).iter();
+    route.copied().find(there)
 }
 
 /// Go to the Output at the app's address, adding it when the set has none. No track is routed.
 pub(crate) fn add_output(app: &mut App, id: &AppRef) -> Task<Message> {
-    if let Some(refused) = refusal(app, id) {
-        app.status.show_error(refused);
-        return Task::none();
+    match destination(app, id) {
+        Ok(destination) => go_to_output(app, &label(app, id), &destination),
+        Err(gone) => {
+            app.status.show_error(gone);
+            Task::none()
+        }
     }
-    let Some(osc) = app.receivers.app(id) else {
-        return Task::none();
-    };
-    let (name, destination) = (osc.name.clone(), osc.destination());
-    let existing = app.project().output_sending_to(&destination);
+}
+
+/// Go to the Output that sends to `destination`, adding it as `name` when the set has none: what an app's row
+/// and a server's do alike.
+pub(super) fn go_to_output(app: &mut App, name: &str, destination: &Destination) -> Task<Message> {
+    let existing = app.project().output_sending_to(destination);
     if existing.is_none() {
         let add = ProjectEdit::AddOutput {
-            name: unused_name(app.project(), &name),
+            name: unused_name(app.project(), name),
             host: destination.host.clone(),
             port: destination.port,
         };
@@ -235,7 +206,7 @@ pub(crate) fn add_output(app: &mut App, id: &AppRef) -> Task<Message> {
             return Task::none();
         }
     }
-    let Some(output) = app.project().output_sending_to(&destination) else {
+    let Some(output) = app.project().output_sending_to(destination) else {
         return Task::none();
     };
     let to = output_text(app.project(), output);
@@ -244,91 +215,97 @@ pub(crate) fn add_output(app: &mut App, id: &AppRef) -> Task<Message> {
         None => format!("Added the Output {to}"),
     };
     app.status.show(words, Severity::Notice);
-    app.chrome.outputs_open = true;
+    show(app, output);
     let select = Message::Grid(crate::grid::Action::SelectTrack(output, false));
-    Task::batch([
-        crate::update::update(app, select),
-        crate::grid::reveal_column(app.project(), output),
-    ])
+    // The keyboard stays where it was, in the Browser as a rule, as when a device loads.
+    let focus = app.focus;
+    let task = crate::update::update(app, select);
+    app.focus = focus;
+    task
 }
 
-/// Route `track` to an Output at the app's address, one the set has or a new one, in one undo step.
-/// The track's Surfaces send it their values at once, as they do to an Output ticked in its route.
-/// A track in a group that sent where the group does sends to the app alone from then on. A track that sends there already (through its group, or to Main) stays as it is,
-/// since a second Output would send everything twice.
-pub(crate) fn route(app: &mut App, id: &AppRef, track: TrackId) {
-    let Some(osc) = app.receivers.app(id) else {
-        return;
+/// Open the Outputs and scroll them to `output`, without selecting it.
+fn show(app: &mut App, output: TrackId) {
+    app.chrome.outputs_open = true;
+    crate::browser::request_column(app, output);
+}
+
+/// Route `track` to an Output at the app's address, one the set has or a new one, in one undo step; then
+/// select the track and show the Output. The track's Surfaces send it their values at once, as they do to
+/// an Output ticked in its route, which keeps whatever else it holds. A track in a group that sent where the
+/// group does sends to the app alone from then on. A track that sends there already (through its group, or
+/// to Main) stays as it is, since a second Output would send everything twice.
+pub(crate) fn route(app: &mut App, id: &AppRef, track: TrackId) -> Task<Message> {
+    let (name, destination) = match destination(app, id) {
+        Ok(destination) => (label(app, id), destination),
+        Err(gone) => {
+            app.status.show_error(gone);
+            return Task::none();
+        }
     };
-    let (name, destination) = (osc.name.clone(), osc.destination());
     let project = app.project();
-    let from = project
-        .track(track)
-        .map(|track| track.name.clone())
-        .unwrap_or_default();
-    let sending = project
-        .resolved_route(track)
-        .iter()
-        .find(|id| {
-            project
-                .destination(**id)
-                .is_some_and(|output| output.sends_to(&destination))
-        })
-        .copied();
-    if let Some(output) = sending {
+    let Some(from) = project.track(track) else {
+        return Task::none();
+    };
+    let (from, group) = (from.name.clone(), from.is_group());
+    if let Some(output) = sending(project, track, &destination) {
         let to = output_text(project, output);
         app.status
             .show(format!("{from} already sends to {to}"), Severity::Notice);
-        return;
+        return Task::none();
     }
-    let existing = project.output_sending_to(&destination);
-    let mut edits = Vec::new();
-    // Tried on a copy first: a refused route must not leave the new Output behind.
-    let mut trial = project.clone();
-    let planned = (|| {
-        if existing.is_none() {
-            let add = ProjectEdit::AddOutput {
-                name: unused_name(project, &name),
-                host: destination.host.clone(),
-                port: destination.port,
-            };
-            qtable_engine::edit::apply(&mut trial, add.clone())?;
-            edits.push(add);
-        }
-        let output = trial
-            .output_sending_to(&destination)
-            .expect("there already, or just added");
-        let route = ProjectEdit::ToggleOutputInRoute {
-            tracks: vec![track],
-            output,
-        };
-        qtable_engine::edit::apply(&mut trial, route.clone())?;
-        edits.push(route);
-        Ok::<_, qtable_engine::model::ModelError>(output)
-    })();
-    let output = match planned {
-        Ok(output) => output,
-        Err(error) => {
-            app.status
-                .show_error(format!("Can't route {from} to {name}: {error}"));
-            return;
-        }
+    let new = project.output_sending_to(&destination).is_none();
+    let left = left_behind(project, track);
+    let edit = ProjectEdit::RouteTrackTo {
+        track,
+        name: name.clone(),
+        destination: destination.clone(),
     };
-    // One gesture token for both edits, and for nothing else: one undo step.
+    // A step of its own, whatever else the drag's release commits.
+    let refused = format!("Can't route {from} to {name}");
     let done = crate::gesture_steps::isolated(app, |app| {
-        edits
-            .into_iter()
-            .all(|edit| crate::edit_actions::run_edit(app, Command::Edit(edit)))
+        crate::edit_actions::run_edit_said(app, Command::Edit(edit), &refused)
     });
-    if done {
-        let to = output_text(app.project(), output);
-        let new = if existing.is_none() {
-            "a new Output, "
-        } else {
-            ""
-        };
-        app.status
-            .show(format!("{from} now sends to {new}{to}"), Severity::Notice);
+    let Some(output) = sending(app.project(), track, &destination).filter(|_| done) else {
+        return Task::none();
+    };
+    let to = output_text(app.project(), output);
+    let new = if new { "a new Output, " } else { "" };
+    let rest = left.unwrap_or_else(|| beside(app.project(), track, output));
+    app.status.show(
+        format!("{from} now sends to {new}{to}{rest}"),
+        Severity::Notice,
+    );
+    show(app, output);
+    let select = if group {
+        crate::grid::Action::SelectGroup(track, false)
+    } else {
+        crate::grid::Action::SelectTrack(track, false)
+    };
+    crate::update::update(app, Message::Grid(select))
+}
+
+/// The end of the line for a track that sent where its group did, which its own route takes the place of.
+fn left_behind(project: &Project, track: TrackId) -> Option<String> {
+    let model = project.track(track)?;
+    if model.route != Route::Group || project.routed_outputs(track).next().is_none() {
+        return None;
+    }
+    let group = project.track(model.group?)?;
+    Some(format!(", and no longer where {} does", group.name))
+}
+
+/// The end of the line for a track whose route holds more than `output`: what else it sends to.
+fn beside(project: &Project, track: TrackId, output: TrackId) -> String {
+    let others: Vec<&str> = project
+        .routed_outputs(track)
+        .filter(|to| to.id != output)
+        .map(|to| to.name.as_str())
+        .collect();
+    match &others[..] {
+        [] => String::new(),
+        [one] => format!(", as well as {one}"),
+        [most @ .., last] => format!(", as well as {} and {last}", most.join(", ")),
     }
 }
 

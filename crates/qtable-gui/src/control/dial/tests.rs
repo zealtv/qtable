@@ -300,3 +300,55 @@ fn a_dial_with_close_neighbours_cuts_a_long_value_and_says_so() {
     let long = small("20000.00").shown(room);
     assert!(long.ends_with('…') && long.starts_with('2'), "{long}");
 }
+
+#[test]
+fn a_window_losing_focus_ends_a_drag_and_the_arrow_held_through_it() {
+    use crate::control::hand_events::{BLUR, NONE, NOWHERE, PRESS, key, key_up, moved};
+    let up = iced::keyboard::key::Named::ArrowUp;
+    let mut host = hosted(0.5);
+    host.focused = true;
+    let mut state = Gesture::default();
+    let bounds = Rectangle::with_size(SIZE);
+    let mut said = |event, cursor| {
+        let action = host.update(&mut state, &event, bounds, cursor);
+        action.and_then(|action| action.into_inner().0)
+    };
+    let at = |y| mouse::Cursor::Available(Point::new(20.0, y));
+    assert_eq!(said(key(up, NONE, false), NOWHERE), Some(0.51));
+    said(PRESS, at(30.0));
+    assert_eq!(said(moved(at(10.0)), at(10.0)), Some(0.7));
+    assert_eq!(said(BLUR, NOWHERE), Some(-0.7));
+    assert_eq!(
+        said(moved(at(20.0)), at(20.0)),
+        None,
+        "nothing is held any more"
+    );
+    assert_eq!(said(key_up(up), NOWHERE), None);
+}
+
+/// The sine of a moved dial, at whatever size, is never run through by the band about its arc.
+#[test]
+fn a_dials_sine_stands_clear_of_its_band() {
+    use crate::control::corner::SINE;
+    let sizes = [
+        (Size::new(110.0, 36.0), Form::Fit),
+        (Size::new(110.0, 100.0), Form::Fit),
+        (Size::new(53.0, 26.0), Form::Beside),
+        (Size::new(52.0, UNDER_HEIGHT), Form::Under),
+        (Size::new(60.0, 20.0), Form::Fit),
+    ];
+    for (size, form) in sizes {
+        let x = sine_x(size, form).unwrap_or(SINE.x);
+        let (knob, _) = parts(Rectangle::with_size(size), form);
+        let [band, _] = moved::round(edge(knob));
+        let foot = SINE.y + SINE.height;
+        for corner in [Point::new(x, foot), Point::new(x + SINE.width, foot)] {
+            let away = corner.distance(knob.center());
+            assert!(away >= band, "{size:?} {form:?}: {away} within {band}");
+        }
+        // The narrowest has its sine past its edge, in the room that dials keep between them.
+        assert!(x + SINE.width <= size.width + 6.0, "{size:?}: {x}");
+    }
+    let wide = sine_x(Size::new(110.0, 100.0), Form::Fit);
+    assert_eq!(wide, None, "at the corner where there is room");
+}

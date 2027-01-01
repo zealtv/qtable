@@ -283,6 +283,7 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
         if shared_users > 1 {
             parts.push(shared_notice(shared_users));
         }
+        parts.extend(modulations_text(report).map(|text| format!("Removed {text}")));
         parts.extend(rounded_text(report));
         parts.extend(cornered_text(report.cornered_points));
         parts.extend(wheel_text(report.wheel_fades));
@@ -366,6 +367,7 @@ pub(crate) fn conversions_text(report: &EditReport, say_shared: bool) -> Option<
             }
         ));
     }
+    parts.extend(modulations_text(report).map(|text| format!("Removed {text}")));
     parts.extend(rounded_text(report));
     parts.extend(cornered_text(report.cornered_points));
     parts.extend(wheel_text(report.wheel_fades));
@@ -539,11 +541,21 @@ fn shared_notice(users: usize) -> String {
     format!("Edited the definition shared by {users} Surfaces")
 }
 
-/// Reports the lanes and clips affected by removing a device or Surface entry.
+/// The modulations that went with the control they moved, or None for none.
+fn modulations_text(report: &EditReport) -> Option<String> {
+    match report.removed_modulations {
+        0 => None,
+        1 => Some("1 modulation".to_owned()),
+        n => Some(format!("{n} modulations")),
+    }
+}
+
+/// Reports what went with a track, a device or a Surface entry: lanes, and modulations that a modulator
+/// elsewhere had on it.
 pub(crate) fn notify_removal(app: &mut App, report: &EditReport, name: &str) {
-    let suffix = if report.removed_lanes + report.removed_hits > 0 {
+    let lanes = (report.removed_lanes + report.removed_hits > 0).then(|| {
         format!(
-            " and {} {} in {} {}",
+            "{} {} in {} {}",
             report.removed_lanes,
             if report.removed_lanes == 1 {
                 "lane"
@@ -557,8 +569,12 @@ pub(crate) fn notify_removal(app: &mut App, report: &EditReport, name: &str) {
                 "clips"
             }
         )
-    } else {
-        String::new()
+    });
+    let suffix = match (lanes, modulations_text(report)) {
+        (Some(lanes), Some(modulations)) => format!(", {lanes} and {modulations}"),
+        (lanes, modulations) => (lanes.or(modulations))
+            .map(|went| format!(" and {went}"))
+            .unwrap_or_default(),
     };
     let stranded = stranded_text(report.stranded_messages, true)
         .map(|text| format!("; {text}"))

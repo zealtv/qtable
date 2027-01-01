@@ -11,7 +11,8 @@
 //!
 //! A double-click on a server's row or a container opens or closes it, as Live's Browser opens a
 //! folder (decided 2026-12-09, after a double-click meant to open bopOS imported all 830 of its
-//! entries); on a method it loads, as Return and a drag load any row.
+//! entries); on a method it loads, as Return and a drag load any row but the server's own. Return there
+//! opens or closes it too (decided 2026-12-31), and a drag onto a track imports it whole.
 //!
 //! Dropping a node (or double-clicking a method, or Return) asks `qtable_engine::oscquery::plan` for
 //! that one subtree on that one track and submits its one edit: one undo step, nothing sent. A
@@ -28,20 +29,25 @@
 //! `ImportRequest::forms` and comes in as an event; an unticked one adds nothing, and its reason
 //! reads in the Info View. Until the chip is clicked the section looks as it did without them.
 //!
+//! A server's own row dropped among the Outputs or in the empty space right of the tracks, or its menu's Add as
+//! Output, makes the Output an import would send to, or goes to the one the set has, and imports nothing
+//! (decided 2026-12-31). A server not fetched yet is asked first, since its `HOST_INFO` gives the address.
+//!
 //! An app that announces an OSC port and serves no namespace has a row too, after the servers'
 //! (`apps`): it opens nothing, and dropping it routes the track to an Output at its address.
 //!
 //! The servers are GUI session state about the network, not part of the set: they stay when
 //! another set is opened, and go when the app quits.
 use crate::app::App;
-use crate::browser::DropTarget;
+use crate::browser::landing::{self, Onto};
 use crate::messages::Message;
 use iced::Task;
+use qtable_engine::edit::{NewTrackLoad, ProjectEdit};
 use qtable_engine::engine::Command;
-use qtable_engine::model::{ChainGap, DeviceId, FieldKey, Project, TrackId};
+use qtable_engine::model::{DeviceId, FieldKey, NewDevice, Project, TrackId};
 use qtable_engine::oscquery::{
     Endpoint, Fetched, FormChoice, FormStatus, ImportRequest, ImportTrack, Limits, Mapping,
-    OutputChoice, SkipReason, SourceNode,
+    NoticeCode, OutputChoice, ProposedOutput, SkipReason, SourceNode,
 };
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -67,6 +73,8 @@ pub(crate) mod menu;
 #[cfg(test)]
 mod menu_tests;
 mod reasons;
+#[cfg(test)]
+mod server_output_tests;
 /// The engine's stub HTTP receiver, shared by the tests and the capture hook.
 #[cfg(any(test, feature = "dev-hooks"))]
 #[path = "../../../qtable-engine/tests/support/oscquery_stub.rs"]
@@ -123,19 +131,24 @@ pub(crate) struct Server {
     /// The mDNS service this server stands for while the network still advertises it: found,
     /// not typed.
     pub(crate) service: Option<discovery::Service>,
-    /// A drop waiting for the fetch under way, to import from its reply.
+    /// What waits for the fetch under way, to be done from its reply.
     waiting: Option<Waiting>,
     /// The text typed to add it, until it first answers: a server that never did leaves the
     /// list, and this goes back in the field to be put right.
     typed: Option<String>,
 }
 
-/// An import that waits for the receiver's current values.
+/// What waits for a server's reply.
 #[derive(Clone, Debug)]
-struct Waiting {
-    node: NodeRef,
-    target: DropTarget,
-    kind: ImportKind,
+enum Waiting {
+    /// An import, for the receiver's current values.
+    Import {
+        node: NodeRef,
+        onto: Onto,
+        kind: ImportKind,
+    },
+    /// The server's Output, for its address. `open` when the row was being opened already; else it stays shut.
+    Output { open: bool },
 }
 
 impl Server {
@@ -263,6 +276,8 @@ pub(crate) enum Action {
     AppMenu(apps::AppRef),
     /// The item of that menu: add an Output at the app's address, or find it, and go to it.
     AddOutput(apps::AppRef),
+    /// Add as Output, on a server's row: the same for the address its `HOST_INFO` gives.
+    AddServerOutput(ServerId),
     /// The reply to fetch number `serial` of a server.
     Fetched(ServerId, u64, Result<Arc<Reply>, String>),
     /// What the network search heard.
@@ -323,6 +338,10 @@ fn act(app: &mut App, action: Action) -> Task<Message> {
             app.close_overlay();
             crate::browser::load_chosen(app, &crate::browser::Item::App(id))
         }
+        Action::AddServerOutput(id) => {
+            app.close_overlay();
+            add_output(app, id)
+        }
         Action::Fetched(id, serial, reply) => {
             let Some(server) = app.receivers.server_mut(id) else {
                 return Task::none();
@@ -347,26 +366,32 @@ fn act(app: &mut App, action: Action) -> Task<Message> {
                         .map(Namespace::into_kept)
                         .unwrap_or_default();
                     server.namespace = Some(Namespace::new(&reply, kept));
-                    server.open = true;
+                    // Asked only for its address, it opens nothing.
+                    server.open |= !matches!(waiting, Some(Waiting::Output { open: false }));
                     server.typed = None;
                     app.status.clear_transient();
-                    if let Some(Waiting { node, target, kind }) = waiting {
-                        import_now(app, &node, target, kind);
+                    match waiting {
+                        Some(Waiting::Import { node, onto, kind }) => {
+                            import_now(app, &node, onto, kind);
+                        }
+                        Some(Waiting::Output { .. }) => return add_output(app, id),
+                        None => {}
                     }
                 }
                 // A drop's refetch that fails imports nothing, and leaves the tree as it was.
-                (Err(error), Some(waiting)) => {
-                    let what = label(app, &waiting.node);
+                (Err(error), Some(Waiting::Import { node, .. })) => {
+                    let what = label(app, &node);
                     app.status
                         .show_error(format!("{error}, so {what} wasn't imported"));
                 }
                 // A typed server that never answered is most likely a typo: it leaves the list,
                 // and its text goes back in the field unless something else was typed since.
-                (Err(error), None)
+                (Err(error), waiting)
                     if server.namespace.is_none()
                         && server.service.is_none()
                         && server.typed.is_some() =>
                 {
+                    let error = unanswered(server, error, waiting.as_ref());
                     let typed = server.typed.take().unwrap_or_default();
                     discovery::remove(app, id);
                     if app.receivers.address.is_empty() {
@@ -374,7 +399,8 @@ fn act(app: &mut App, action: Action) -> Task<Message> {
                     }
                     app.status.show_error(error);
                 }
-                (Err(error), None) => {
+                (Err(error), waiting) => {
+                    let error = unanswered(server, error, waiting.as_ref());
                     server.open = false;
                     app.status.show_error(error);
                 }
@@ -385,6 +411,16 @@ fn act(app: &mut App, action: Action) -> Task<Message> {
             discovery::heard(app, event);
             Task::none()
         }
+    }
+}
+
+/// Why a server that didn't answer changed nothing: the fetch's `error`, and the Output that waited for it.
+fn unanswered(server: &Server, error: String, waiting: Option<&Waiting>) -> String {
+    match waiting {
+        Some(Waiting::Output { .. }) => {
+            format!("{error}, so {} wasn't added as an Output", server.name())
+        }
+        Some(Waiting::Import { .. }) | None => error,
     }
 }
 
@@ -487,10 +523,14 @@ pub(crate) fn fetch_now(url: &str) -> Result<Arc<Reply>, String> {
 }
 
 impl State {
-    /// Another set is opening: the servers stay, and what was noted about this set's Surfaces goes.
+    /// Another set is opening: the servers stay, and what was noted about this set's Surfaces goes, with
+    /// any Output and any import still waiting to be added to it.
     pub(crate) fn reset_for_project(&mut self) {
         self.offers = None;
         self.unlike.clear();
+        for server in &mut self.servers {
+            server.waiting = None;
+        }
     }
 
     pub(crate) fn servers(&self) -> &[Server] {
@@ -1027,6 +1067,7 @@ pub(crate) fn info_lines(state: &State, subject: &crate::info::Subject) -> Vec<(
         }
         Subject::ReceiverApp(id) => return apps::info_lines(state, id),
         Subject::ReceiverImport(node, kind) => return menu::info_lines(state, node, *kind),
+        Subject::ReceiverOutput(node) => return menu::output_lines(state, node),
         // A VARIABLES cell of a Surface whose import left siblings out of the variable.
         Subject::SurfaceField(entry, field) if entry.key() == qtable_engine::model::TARGET_PATH => {
             let unlike = entry
@@ -1053,11 +1094,15 @@ pub(crate) fn label(app: &App, node: &NodeRef) -> String {
             server.name().to_owned()
         }
         Some((server, _, found)) => format!("{} {}", server.name(), found.address),
-        None => node.address.clone(),
+        // Until it is fetched, a server has its own row alone.
+        None => match app.receivers.server(node.server) {
+            Some(server) if server.namespace.is_none() => server.name().to_owned(),
+            _ => node.address.clone(),
+        },
     }
 }
 
-/// A double-click on `node`: a server's row opens (asking it again) or closes, as ▶ does, and a
+/// A double-click on `node`, or Return on a server's row: a server's row opens (asking it again) or closes, as ▶ does, and a
 /// container opens or closes, as its triangle does. None for a method, which the double-click
 /// loads.
 pub(crate) fn double_click(app: &mut App, node: &NodeRef) -> Option<Task<Message>> {
@@ -1089,22 +1134,68 @@ pub(crate) fn nothing_to_import(app: &App, node: &NodeRef) -> Option<String> {
     (!importable(app, node)).then(|| format!("Nothing to import at {}", label(app, node)))
 }
 
-/// Import `node` as `kind` onto the track `target` names: one plan, one edit, one undo step. When the
+/// Whether `item` is a receiver's own row, which stands for its whole tree.
+pub(crate) fn is_server(app: &App, item: &crate::browser::Item) -> bool {
+    let crate::browser::Item::Node(node) = item else {
+        return false;
+    };
+    let server = app.receivers.server(node.server);
+    let namespace = server.and_then(|server| server.namespace.as_ref());
+    namespace.is_none_or(|namespace| namespace.root().address == node.address)
+}
+
+/// The Output an import from the server sends to, or why there is none; None until it is fetched, since its
+/// `HOST_INFO` says where it takes OSC.
+pub(crate) fn proposed(app: &App, id: ServerId) -> Option<Result<&ProposedOutput, String>> {
+    let server = app.receivers.server(id)?;
+    let mapping = &server.namespace.as_ref()?.mapping;
+    Some(mapping.output.as_ref().ok_or_else(|| {
+        let why = mapping.notices.iter().find(|notice| {
+            matches!(
+                notice.code,
+                NoticeCode::HostInfoUnavailable
+                    | NoticeCode::TcpUnsupported
+                    | NoticeCode::InvalidDestination
+            )
+        });
+        let why = why.map_or_else(|| "it names no destination".to_owned(), reasons::notice);
+        format!("Can't add {} as an Output: {why}", server.name())
+    }))
+}
+
+/// Go to the Output at the server's address, adding it when the set has none, as `apps::add_output` does for an
+/// app. Nothing is imported and no track is routed. A server not fetched yet is asked first.
+pub(crate) fn add_output(app: &mut App, id: ServerId) -> Task<Message> {
+    match proposed(app, id) {
+        Some(Ok(ProposedOutput { name, destination })) => {
+            let (name, destination) = (name.clone(), destination.clone());
+            apps::go_to_output(app, &name, &destination)
+        }
+        Some(Err(why)) => {
+            app.status.show_error(why);
+            Task::none()
+        }
+        None => {
+            let open = app.receivers.server(id).is_some_and(|server| {
+                server.is_fetching()
+                    && !matches!(server.waiting, Some(Waiting::Output { open: false }))
+            });
+            ask_first(app, id, Waiting::Output { open }, "address").unwrap_or_else(Task::none)
+        }
+    }
+}
+
+/// Import `node` as `kind` onto the track `onto` names, or one of its own: one plan, one edit, one undo step. When the
 /// tree is older than [`FRESH`], the receiver is asked again first and the import waits for its
 /// reply.
-pub(crate) fn import(
-    app: &mut App,
-    node: &NodeRef,
-    target: DropTarget,
-    kind: ImportKind,
-) -> Task<Message> {
-    let waiting = Waiting {
+pub(crate) fn import(app: &mut App, node: &NodeRef, onto: Onto, kind: ImportKind) -> Task<Message> {
+    let waiting = Waiting::Import {
         node: node.clone(),
-        target,
+        onto,
         kind,
     };
     refetch_first(app, node.server, waiting).unwrap_or_else(|| {
-        import_now(app, node, target, kind);
+        import_now(app, node, onto, kind);
         Task::none()
     })
 }
@@ -1116,23 +1207,24 @@ fn refetch_first(app: &mut App, id: ServerId, waiting: Waiting) -> Option<Task<M
     if server.namespace.as_ref()?.at.elapsed() < FRESH {
         return None;
     }
-    let name = server.name().to_owned();
+    ask_first(app, id, waiting, "current values")
+}
+
+/// Ask the server for its tree and keep `waiting` for the reply: the fetch's task. The status bar says what it is
+/// asked for. None when the server has gone.
+fn ask_first(app: &mut App, id: ServerId, waiting: Waiting, what: &str) -> Option<Task<Message>> {
+    let name = app.receivers.server(id)?.name().to_owned();
     let task = fetch(app, id);
     app.receivers.server_mut(id)?.waiting = Some(waiting);
     app.status.show(
-        format!("Asking {name} for its current values…"),
+        format!("Asking {name} for its {what}…"),
         crate::status::Severity::Notice,
     );
     Some(task)
 }
 
 /// Import `node` from the tree as last fetched.
-fn import_now(app: &mut App, node: &NodeRef, target: DropTarget, kind: ImportKind) {
-    let (track, gap) = match target {
-        DropTarget::Column(track) => (track, None),
-        DropTarget::Chain { track, before } => (track, Some(ChainGap::before(before))),
-        DropTarget::Empty | DropTarget::Outputs => return,
-    };
+fn import_now(app: &mut App, node: &NodeRef, onto: Onto, kind: ImportKind) {
     let Some((server, namespace, found)) = app.receivers.node(node) else {
         let fetched = app
             .receivers
@@ -1155,30 +1247,43 @@ fn import_now(app: &mut App, node: &NodeRef, target: DropTarget, kind: ImportKin
     } else {
         format!("{} {}", server.name(), found.address)
     };
-    let request = ImportRequest {
-        tracks: vec![ImportTrack {
-            track,
-            path: None,
-            gap,
-        }],
-        ..menu::request(namespace, found, kind)
-    };
-    commit(app, &fetched, request, &what);
+    let request = menu::request(namespace, found, kind);
+    commit(app, &fetched, request, onto, &what);
 }
 
-/// Plan `request` against `fetched` and submit its one edit: one undo step, nothing sent. The
-/// import sends to an Output that already sends to the receiver, else adds one. The status bar
-/// says what landed where (`what` names it), and the first new Surface shows in the Detail View.
-fn commit(app: &mut App, fetched: &Fetched, mut request: ImportRequest, what: &str) {
-    let track = request.tracks[0].track;
-    let mut planned = qtable_engine::oscquery::plan(app.project(), fetched, &request);
+/// Plan `request` against `fetched` for the track `onto` names and submit its one edit: one undo step,
+/// nothing sent. The import sends to an Output that already sends to the receiver, else adds one. The status
+/// bar says what landed where (`what` names it), and the first new Surface shows in the Detail View.
+fn commit(app: &mut App, fetched: &Fetched, mut request: ImportRequest, onto: Onto, what: &str) {
+    // A plan names the track its Surface goes on, so it reads a copy of the set that has the new one.
+    let mut with_track = None;
+    let (track, gap) = match onto {
+        Onto::Track { track, at } => (track, at),
+        Onto::NewTrack => {
+            let mut set = app.project().clone();
+            let name = String::new();
+            let added = qtable_engine::edit::apply(&mut set, ProjectEdit::AddTrack { name });
+            let (Ok(_), Some(track)) = (added, set.tracks.last().map(|track| track.id)) else {
+                return;
+            };
+            with_track = Some(set);
+            (track, None)
+        }
+    };
+    let set = with_track.as_ref().unwrap_or(app.project());
+    request.tracks = vec![ImportTrack {
+        track,
+        path: None,
+        gap,
+    }];
+    let mut planned = qtable_engine::oscquery::plan(set, fetched, &request);
     // Reuse an Output that already sends to the receiver, rather than add a second one.
     if let Ok(plan) = &planned
         && let Some(proposed) = &plan.mapping.output
         && let Some(output) = app.project().output_sending_to(&proposed.destination)
     {
         request.output = OutputChoice::Existing(output);
-        planned = qtable_engine::oscquery::plan(app.project(), fetched, &request);
+        planned = qtable_engine::oscquery::plan(set, fetched, &request);
     }
     let plan = match planned {
         Ok(plan) => plan,
@@ -1190,15 +1295,30 @@ fn commit(app: &mut App, fetched: &Fetched, mut request: ImportRequest, what: &s
     };
     let entries = menu::entries_of(&plan.mapping);
     let left_out = plan.mapping.skipped.len();
-    let before_devices = devices_of(app.project(), track);
+    let before_devices = landing::devices_on(app.project(), onto);
     let before_outputs: Vec<TrackId> = app.project().outputs.iter().map(|o| o.id).collect();
-    if crate::edit_actions::run_edit_report(app, Command::Edit(plan.edit), None).is_none() {
+    let edit = match (onto, plan.edit) {
+        (Onto::NewTrack, ProjectEdit::ImportReceiver(import)) => {
+            // The Surface's own name, which is the receiver's.
+            let named = match import.definition.name.as_str() {
+                "" => NewDevice::Surface.name(),
+                name => name,
+            };
+            ProjectEdit::LoadOnNewTrack {
+                name: landing::new_track_name(app, NewDevice::Surface, named),
+                load: NewTrackLoad::Import(import),
+            }
+        }
+        (_, edit) => edit,
+    };
+    if crate::edit_actions::run_edit_report(app, Command::Edit(edit), None).is_none() {
         // The engine refused, and the set is as it was: its words are in the status bar.
         return;
     }
     let project = app.project();
-    let name = project
-        .track(track)
+    let placed = landing::placed(project, onto, &before_devices);
+    let name = placed
+        .and_then(|(track, _)| project.track(track))
         .map(|track| track.name.clone())
         .unwrap_or_default();
     // The Output it sends to: the one reused, or the one it added.
@@ -1217,9 +1337,6 @@ fn commit(app: &mut App, fetched: &Fetched, mut request: ImportRequest, what: &s
             format!("{}:{}", own.destination.host, own.destination.port),
         ))
     });
-    let placed = devices_of(project, track)
-        .into_iter()
-        .find(|device| !before_devices.contains(device));
     let text = match request.pick.as_deref() {
         Some(at) if request.relative => menu::imported_text(
             what,
@@ -1232,7 +1349,7 @@ fn commit(app: &mut App, fetched: &Fetched, mut request: ImportRequest, what: &s
         ),
         _ => imported_text(what, entries, &name, sending.as_ref(), left_out),
     };
-    if let Some(device) = placed {
+    if let Some((track, device)) = placed {
         // An id can come back after an undo, so an import says what holds for it anew.
         app.receivers
             .unlike
@@ -1244,16 +1361,9 @@ fn commit(app: &mut App, fetched: &Fetched, mut request: ImportRequest, what: &s
             let cell = (device, variable.field_key());
             app.receivers.unlike.insert(cell, found.unlike.clone());
         }
-        crate::browser::select_device(app, track, device);
+        landing::show(app, onto, (track, device));
     }
     app.status.show(text, crate::status::Severity::Notice);
-}
-
-fn devices_of(project: &Project, track: TrackId) -> Vec<DeviceId> {
-    project
-        .track(track)
-        .map(|track| track.devices.iter().map(|device| device.id).collect())
-        .unwrap_or_default()
 }
 
 /// The status line after an absolute import: what came in, where, and the Output it sends to

@@ -18,20 +18,19 @@
 //! Save Preset, on a device's title bar, writes a new file at the top of its device's folder and
 //! shows it here. That, or asking to see a folder that isn't there yet, is the only time qtable
 //! makes the library's folders.
+use super::landing::{self, Onto};
 use super::tree_row::{self, TreeRow};
-use super::{Action as BrowserAction, DropTarget, Item};
+use super::{Action as BrowserAction, Item};
 use crate::app::App;
 use crate::context_menu::{Entry, MenuTarget, OpenMenu, command};
 use crate::info::{Id, Subject};
 use crate::messages::Message;
 use crate::status::Severity;
 use iced::{Element, Task};
-use qtable_engine::edit::{Preset, ProjectEdit};
+use qtable_engine::edit::{NewTrackLoad, Preset, ProjectEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::library::{self, Library, PresetFile, PresetFolder, PresetSource};
-use qtable_engine::model::{
-    ChainGap, DeviceId, DeviceKind, NewDevice, OscAddress, Project, TrackId,
-};
+use qtable_engine::model::{ChainGap, DeviceId, DeviceKind, NewDevice, OscAddress};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -563,7 +562,7 @@ fn cannot_load(place: &Place, why: &str) -> String {
 #[derive(Clone, Debug)]
 pub(crate) struct Load {
     place: Place,
-    target: DropTarget,
+    onto: Onto,
     /// `App::project_generation` at the drop.
     set: u64,
     /// The latest scan asked for at the drop.
@@ -571,28 +570,24 @@ pub(crate) struct Load {
 }
 
 impl Load {
-    fn new(app: &App, place: &Place, target: DropTarget) -> Self {
+    fn new(app: &App, place: &Place, onto: Onto) -> Self {
         Self {
             place: place.clone(),
-            target,
+            onto,
             set: app.project_generation,
             serial: app.presets.serial,
         }
     }
 }
 
-/// Load the preset at `place` onto `target`: read what its file holds now, on a thread of its
-/// own, and place that when it comes (`loaded`).
-pub(super) fn load(app: &mut App, place: &Place, target: DropTarget) -> Task<Message> {
-    if let Some(refused) = super::track_refusal(app, &Item::Preset(place.clone()), target) {
-        app.status.show_error(refused);
-        return Task::none();
-    }
+/// Load the preset at `place` onto `onto`: read what its file holds now, on a thread of its own, and place
+/// that when it comes (`loaded`).
+pub(super) fn load(app: &mut App, place: &Place, onto: Onto) -> Task<Message> {
     let Some(file) = app.presets.preset(place).cloned() else {
         app.status.show_error(cannot_load(place, UNLISTED));
         return Task::none();
     };
-    let load = Load::new(app, place, target);
+    let load = Load::new(app, place, onto);
     let kind = place.kind;
     Task::perform(async move { Read::of(kind, file) }, move |read| {
         Message::Presets(Action::Loaded(load.clone(), read))
@@ -604,7 +599,7 @@ pub(super) fn load(app: &mut App, place: &Place, target: DropTarget) -> Task<Mes
 fn loaded(app: &mut App, load: Load, read: Read) {
     let Load {
         place,
-        target,
+        onto,
         set,
         serial,
     } = load;
@@ -620,58 +615,46 @@ fn loaded(app: &mut App, load: Load, read: Read) {
             return;
         }
     };
-    let (track, at) = match target {
-        DropTarget::Column(track) => (track, None),
-        DropTarget::Chain { track, before } => (track, Some(before)),
-        DropTarget::Empty | DropTarget::Outputs => return,
+    let there = match onto {
+        Onto::NewTrack => true,
+        Onto::Track { track, at } => app.project().track(track).is_some_and(|track| {
+            (at.and_then(ChainGap::device))
+                .is_none_or(|before| track.devices.iter().any(|d| d.id == before))
+        }),
     };
-    let there = app.project().track(track).is_some_and(|track| {
-        (at.flatten()).is_none_or(|before| track.devices.iter().any(|d| d.id == before))
-    });
     if !there {
         let why = "the place it was dropped on has gone";
         app.status.show_error(cannot_load(&place, why));
         return;
     }
-    let at = at.map(ChainGap::before);
-    if let Ok(said) = put(app, &place.label(), &preset, Onto::Track { track, at }) {
+    if let Ok(said) = put(app, place.name(), &place.label(), &preset, onto) {
         app.status.show(said, Severity::Notice);
     }
 }
 
-/// Where a preset goes.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Onto {
-    /// The end of the track's chain, or a place in it.
-    Track {
-        track: TrackId,
-        at: Option<ChainGap>,
-    },
-    /// A track of its own, added at the end.
-    NewTrack,
-}
-
-/// Put `preset` on a track as one undo step, and select it. What the status bar should then say;
-/// or why it was refused, which it says already, with nothing changed.
+/// Put `preset` on a track as one undo step, and select it. A track of its own takes the preset's `name`;
+/// `label` is what the status bar calls it. What that should then say; or why the preset was refused,
+/// which it says already, with nothing changed.
 pub(crate) fn put(
     app: &mut App,
+    name: &str,
     label: &str,
     preset: &Preset,
     onto: Onto,
 ) -> Result<String, String> {
     let boxed = Box::new(preset.clone());
-    let (onto, edit) = match onto {
+    let (there, edit) = match onto {
         Onto::Track { track, at } => {
             let preset = boxed;
             (Some(track), ProjectEdit::LoadPreset { track, preset, at })
         }
         Onto::NewTrack => {
-            let (name, preset) = (crate::edit_actions::next_track_name(app), boxed);
-            (None, ProjectEdit::LoadPresetOnNewTrack { name, preset })
+            let (name, load) = (name.to_owned(), NewTrackLoad::Preset(boxed));
+            (None, ProjectEdit::LoadOnNewTrack { name, load })
         }
     };
-    let found = preset.outputs_in(app.project(), onto);
-    let before = onto.map_or_else(Vec::new, |track| devices_of(app, track));
+    let found = preset.outputs_in(app.project(), there);
+    let before = landing::devices_on(app.project(), onto);
     let outputs = app.project().outputs.len();
     // A step of its own, whatever is under the pointer or the keys when the file comes.
     let placed = crate::gesture_steps::isolated(app, |app| {
@@ -679,14 +662,14 @@ pub(crate) fn put(
     });
     if !placed {
         let mut why = app.status.message().unwrap_or_default().to_owned();
-        if onto.is_none() {
+        if there.is_none() {
             why = format!("Can't load {label}: {why}");
             app.status.show_error(why.clone());
         }
         return Err(why);
     }
-    let track = onto.unwrap_or_else(|| last_track(app.project()));
     let project = app.project();
+    let placed = landing::placed(project, onto, &before);
     // The Outputs it added come last, in the order the preset names them.
     let mut added = project.outputs[outputs..].iter().map(|output| output.id);
     let sending: Vec<String> = found
@@ -697,36 +680,20 @@ pub(crate) fn put(
             Some(format!("{} ({}:{})", output.name, to.host, to.port))
         })
         .collect();
-    let name = project
-        .track(track)
-        .map(|track| track.name.clone())
-        .unwrap_or_default();
-    let mut text = format!("Loaded {label} on {name}");
+    let on = placed
+        .and_then(|(track, _)| project.track(track))
+        .map_or("", |track| track.name.as_str());
+    let mut text = format!("Loaded {label} on {on}");
     if let Some(entries) = entries(preset) {
         text.push_str(&format!(": {entries}"));
     }
     if !sending.is_empty() {
         text.push_str(&format!(", sending to {}", sending.join(" and ")));
     }
-    if let Some(device) = devices_of(app, track)
-        .into_iter()
-        .find(|device| !before.contains(device))
-    {
-        super::select_device(app, track, device);
+    if let Some(placed) = placed {
+        landing::show(app, onto, placed);
     }
     Ok(text)
-}
-
-/// The track an edit just added.
-fn last_track(project: &Project) -> TrackId {
-    project.tracks.last().expect("one was just added").id
-}
-
-fn devices_of(app: &App, track: TrackId) -> Vec<DeviceId> {
-    app.project()
-        .track(track)
-        .map(|track| track.devices.iter().map(|device| device.id).collect())
-        .unwrap_or_default()
 }
 
 fn plural(n: usize, one: &str, many: &str) -> String {

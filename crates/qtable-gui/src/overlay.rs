@@ -182,6 +182,9 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
             MenuTarget::RemapRow(id, argument) => {
                 !crate::device_chain::remap_face::menu_rows(app, *id, *argument).is_empty()
             }
+            MenuTarget::LfoRow(id, row) => {
+                !crate::device_chain::lfo_face::menu_rows(app, *id, *row).is_empty()
+            }
             MenuTarget::Device(id) => project.device(*id).is_some(),
             MenuTarget::UseDefinition(id) => {
                 project.device(*id).is_some_and(|(_, d)| d.is_surface())
@@ -191,7 +194,7 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
             MenuTarget::Receiver(node) => app.receivers.offers_for(node).is_some(),
             MenuTarget::ReceiverApp(id) => app.receivers.app(id).is_some(),
             MenuTarget::Preset(item) => app.presets.holds(item),
-            MenuTarget::Region(_) => true,
+            MenuTarget::Ground => true,
         },
         Overlay::SectionsMenu | Overlay::Settings(_) | Overlay::MonitorMessage(_) => true,
         Overlay::Dropdown(dropdown) => dropdown.owner.still_valid(app),

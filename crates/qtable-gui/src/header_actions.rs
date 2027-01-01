@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::drafts::OutputField;
 use crate::drafts::TrackField;
 use crate::drafts::{DraftKey, SceneField};
-use crate::edit_actions::{execute_edit, execute_structural_edit, run_edit};
+use crate::edit_actions::{execute_edit, run_edit};
 use crate::grid::{self, RenameTarget};
 use crate::messages::{EditMessage, Message};
 use iced::{Element, Length};
@@ -207,7 +207,17 @@ fn delete_tracks(app: &mut App, mut tracks: Vec<TrackId>) {
         .chain(&app.project().outputs)
         .map(|t| t.id)
         .collect();
-    if execute_structural_edit(app, Command::Edit(ProjectEdit::RemoveTracks { tracks })) {
+    let name = match tracks[..] {
+        [track] => app.project().track(track).map(|track| track.name.clone()),
+        _ => Some(format!("{} tracks", tracks.len())),
+    };
+    let remove = Command::Edit(ProjectEdit::RemoveTracks { tracks });
+    if let Some(report) = crate::edit_actions::run_edit_report(app, remove, None) {
+        app.drafts.clear_inspector();
+        // A track goes without a word, unless an LFO on another loses what it moved.
+        if report.removed_modulations > 0 {
+            crate::edit_actions::notify_removal(app, &report, &name.unwrap_or_default());
+        }
         let removed: Vec<_> = before
             .into_iter()
             .filter(|id| app.project().track(*id).is_none())

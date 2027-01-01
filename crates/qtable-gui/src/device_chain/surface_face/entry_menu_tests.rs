@@ -61,22 +61,23 @@ fn pad(window: &Window, id: DeviceId, entry: &str) -> Point {
 }
 
 /// The labels of the open menu, a rule as a dash.
-fn labels(app: &App) -> Vec<&'static str> {
+fn labels(app: &App) -> Vec<String> {
     let Some(menu) = app.context_menu() else {
         return Vec::new();
     };
     let rows = current_entries(app, menu.target).into_iter();
     rows.map(|row| match row {
-        Row::Command { label, .. } => label,
-        Row::Separator => "-",
-        _ => "?",
+        Row::Command { label, .. } | Row::Heading(label) => label.to_owned(),
+        Row::Choice { label, .. } => label,
+        Row::Separator => "-".to_owned(),
+        Row::Palette { .. } => "?".to_owned(),
     })
     .collect()
 }
 
 #[test]
 fn names_pads_keys_and_wells_all_offer_rename_and_delete_below_todays_rows() {
-    let own = ["Rename", "Delete"];
+    let own = ["Rename", "Delete"].map(str::to_owned);
     for expanded in [false, true] {
         let (mut window, id) = track(expanded);
         let well = window.bounds(face(&window, id, true, "volume", 1));
@@ -99,11 +100,19 @@ fn names_pads_keys_and_wells_all_offer_rename_and_delete_below_todays_rows() {
             window.click_with(at, mouse::Button::Right);
             let shown = labels(&window.app);
             let what = format!("{what}, open {expanded}: {shown:?}");
-            assert!(shown.ends_with(&own), "{what}");
+            let from = shown.iter().position(|row| *row == own[0]).expect(&what);
+            assert!(shown[from..].starts_with(&own), "{what}");
+            // Below them, only what modulates a number: a key's switch takes none.
+            let modulated: &[&str] = if what.starts_with("well") {
+                &["-", "Show in Mod", "Modulate with", "New LFO"]
+            } else {
+                &[]
+            };
+            assert_eq!(shown[from + own.len()..], *modulated, "{what}");
             if control {
                 assert_eq!(shown[0], "Re-Enable Automation", "{what}");
                 assert_eq!(shown[1], "Copy Reference", "{what}");
-                assert_eq!(shown[shown.len() - 3], "-", "{what}");
+                assert_eq!(shown[from - 1], "-", "{what}");
             } else {
                 assert_eq!(shown, own, "{what}");
                 let target = MenuTarget::SurfaceEntry(id, key(entry));
@@ -150,8 +159,8 @@ fn a_variables_control_keeps_todays_rows_alone() {
     let number = window.bounds(ControlId::field(View::Track, number));
     window.click_with(number.center(), mouse::Button::Right);
     let shown = labels(&window.app);
-    assert_eq!(shown.first(), Some(&"Re-Enable Automation"));
-    assert!(!shown.contains(&"Delete"), "{shown:?}");
+    assert_eq!(shown[0], "Re-Enable Automation");
+    assert!(!shown.iter().any(|row| row == "Delete"), "{shown:?}");
 }
 
 /// Clicks row `index` of the two an open entry menu has.
@@ -201,9 +210,7 @@ fn a_closed_faces_name_field_ends_by_return_escape_or_a_click_away() {
                 pad(&window, id, entry)
             };
             window.click_with(at, mouse::Button::Right);
-            // Rename is the last row but one, however many stand above it.
-            window.key(Key::Named(Named::ArrowUp));
-            window.key(Key::Named(Named::ArrowUp));
+            window.reach_in_menu("Rename");
             window.key(Key::Named(Named::Enter));
             let renaming = Some(Renaming::Entry(id, key(entry)));
             assert_eq!(window.app.device_chain.renaming, renaming, "{what}");
@@ -455,15 +462,14 @@ fn return_in_a_menu_or_a_name_plays_no_control_clicked_before() {
             };
             window.app.event_feedback = Default::default();
             let before = state(&window);
-            // A menu on another entry: its first row is Re-Enable Automation, its last but one Rename.
+            // A menu on another entry: its first row is Re-Enable Automation.
             let volume = window.bounds(face(&window, id, true, "volume", 1)).center();
             window.click_with(volume, mouse::Button::Right);
             assert_eq!(window.app.control_focus.current(), None, "{what}");
             if claimed {
                 window.app.control_focus.claim(control);
             }
-            window.key(Key::Named(Named::ArrowUp));
-            window.key(Key::Named(Named::ArrowUp));
+            window.reach_in_menu("Rename");
             window.key(Key::Named(Named::Enter));
             assert_eq!(state(&window), before, "{what}: the menu took Return");
             let renaming = Some(Renaming::Entry(id, key("volume")));

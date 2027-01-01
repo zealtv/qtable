@@ -16,6 +16,7 @@
 //! `tools/gui-capture.sh` makes for each run. A folder that holds anything is left as it is, and
 //! shown.
 use super::*;
+use crate::browser::DropTarget;
 use qtable_engine::edit::{DefinitionEdit, apply as edit};
 use qtable_engine::model::{Path as OscPath, Project};
 
@@ -114,7 +115,7 @@ fn fill(root: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(surfaces.join("Resolume"))?;
     std::fs::write(
         surfaces.join(format!("{}.{}", BROKEN[0], library::EXTENSION)),
-        "(\n    version: 33,\n    project: (",
+        "(\n    version: 34,\n    project: (",
     )
 }
 
@@ -123,7 +124,9 @@ fn capture_save(app: &mut App, root: &Path, done: bool) {
     let particles = Item::Device(NewDevice::Particles);
     let track = (app.project().tracks.iter())
         .map(|track| track.id)
-        .find(|&track| super::super::refusal(app, &particles, DropTarget::Column(track)).is_none());
+        .find(|&track| {
+            super::super::landing::landing(app, &particles, DropTarget::Column(track)).is_ok()
+        });
     let Some(track) = track else {
         return;
     };
@@ -158,9 +161,15 @@ fn load_first(app: &mut App, place: &Place) {
     let item = Item::Preset(place.clone());
     let track = (app.project().tracks.iter())
         .map(|track| track.id)
-        .find(|&track| super::super::refusal(app, &item, DropTarget::Column(track)).is_none());
+        .find(|&track| {
+            super::super::landing::landing(app, &item, DropTarget::Column(track)).is_ok()
+        });
     if let Some((track, read)) = track.zip(read_now(app, place)) {
-        loaded(app, Load::new(app, place, DropTarget::Column(track)), read);
+        loaded(
+            app,
+            Load::new(app, place, Onto::Track { track, at: None }),
+            read,
+        );
     }
 }
 

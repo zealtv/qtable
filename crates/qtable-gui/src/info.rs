@@ -114,6 +114,8 @@ pub(crate) enum Subject {
         crate::browser::receivers::NodeRef,
         crate::browser::receivers::ImportKind,
     ),
+    /// Add as Output, in the menu on a receiver's own row.
+    ReceiverOutput(crate::browser::receivers::NodeRef),
     /// A folder of presets in the Browser.
     PresetFolder(crate::browser::presets::Place),
     /// A preset in the Browser.
@@ -350,6 +352,7 @@ fn path_subject(
         | Subject::ReceiverNode(_)
         | Subject::ReceiverForm(..)
         | Subject::ReceiverImport(..)
+        | Subject::ReceiverOutput(_)
         | Subject::ReceiverApp(_)
         | Subject::PresetFolder(_)
         | Subject::Preset(_)
@@ -1413,6 +1416,16 @@ pub(crate) fn reference_line_of(project: &Project, subject: &Subject) -> Option<
     crate::surface_reference::info_line(&references)
 }
 
+/// What moves the control that is told about: a line for each modulator (`modulate::info_lines`).
+pub(crate) fn moved_lines(app: &crate::app::App) -> Vec<String> {
+    let field = app
+        .info
+        .subject()
+        .and_then(|subject| crate::parameter_gesture::subject_field(app, subject));
+    let played = field.map(|field| crate::parameter_gesture::played_with(app, &field));
+    crate::device_chain::modulate::info_lines(app, &played.unwrap_or_default())
+}
+
 /// One-line registration for controls in the application's message domain.
 pub(crate) fn help<'a>(content: impl Into<Element<'a, Message>>, id: Id) -> Element<'a, Message> {
     widget(content, id, Message::Info)
@@ -1423,6 +1436,7 @@ pub(crate) fn view(
     state: &State,
     project: &Project,
     automation: &[AutomationValue],
+    moved: &[String],
     receivers: &crate::browser::receivers::State,
     presets: &crate::browser::presets::State,
 ) -> Element<'static, Message> {
@@ -1477,6 +1491,9 @@ pub(crate) fn view(
             .and_then(|field| crate::device_chain::remap_face::span_line(project, &field));
         if let Some(line) = span {
             body = body.push(text(line).size(TEXT_SIZE));
+        }
+        for line in moved {
+            body = body.push(text(line.clone()).size(TEXT_SIZE));
         }
         for line in monitor_lines(project, subject) {
             body = body.push(text(line).size(TEXT_SIZE));

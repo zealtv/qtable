@@ -5,8 +5,9 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::ramp::{Ramp, Segment};
+use super::ramp::{Ramp, Segment, ramps};
 use super::*;
+use crate::clock::TempoClock;
 use crate::model::*;
 use crate::scheduler::AutomationState;
 use crate::scheduler::parameter_controls::{SendTemplate, SendValue};
@@ -61,6 +62,8 @@ fn value_in(rng: &mut Rng, spec: &ParameterSpec) -> f64 {
 struct Case {
     planner: Planner,
     start: Instant,
+    /// The last edit, hand or sync.
+    settled: Instant,
     /// The project each value edit made, from the one the case started with, in time order.
     projects: Vec<(Instant, Arc<Project>)>,
     targets: Vec<ParameterRef>,
@@ -75,6 +78,21 @@ struct Case {
 
 impl Case {
     fn new(seed: u64) -> Self {
+        Self::of(seed, false)
+    }
+
+    /// The same, with an LFO in the set that moves some of the arguments, in all three. Lanes and hands
+    /// play its own numbers.
+    fn waved(seed: u64) -> Self {
+        Self::of(seed, true)
+    }
+
+    /// Every seed both ways.
+    fn all() -> impl Iterator<Item = (u64, Self)> {
+        seeds().flat_map(|seed| [(seed, Self::new(seed)), (seed, Self::waved(seed))])
+    }
+
+    fn of(seed: u64, waved: bool) -> Self {
         let rng = &mut Rng(seed);
         let mut project =
             crate::scheduler::tests::project([-300.0, 0.0, 250.0][rng.below(3)], rng.chance(0.5));
@@ -131,8 +149,12 @@ impl Case {
                 .set_parameter_values(&field.parameter, vec![(field.field.clone(), value)])
                 .unwrap();
         }
+        let mut played = fields.clone();
+        if waved {
+            played.extend(add_lfo(&mut project, &fields, rng));
+        }
         let mut lanes = Vec::new();
-        for field in fields.iter().filter(|f| f.field.0 != "arg4") {
+        for field in played.iter().filter(|f| f.field.0 != "arg4") {
             if !rng.chance(0.6) {
                 continue;
             }
@@ -189,9 +211,9 @@ impl Case {
         let mut clock = InternalClock::default();
         let mut plain = Values::default();
         let mut modded = Values::default();
-        modded.set_offsets(Arc::clone(&ramp) as Arc<dyn Offset>);
+        modded.set_offsets([Arc::clone(&ramp) as Arc<dyn Offset>]);
         let mut zeroed = Values::default();
-        zeroed.set_offsets(Arc::new(Ramp::new(zeros)));
+        zeroed.set_offsets(Ramp::new(zeros).alone());
         let mut all = [&mut plain, &mut modded, &mut zeroed];
         for values in &mut all {
             values.sync(&planner, &clock, start);
@@ -207,7 +229,7 @@ impl Case {
             at += rng.millis(20, 500);
             match rng.below(3) {
                 0 => {
-                    let field = fields[rng.below(fields.len())].clone();
+                    let field = played[rng.below(played.len())].clone();
                     let spec = planner.project.field(&field).unwrap().spec.into_owned();
                     let value = value_in(rng, &spec);
                     let mut project = (*planner.project).clone();
@@ -239,6 +261,7 @@ impl Case {
         Self {
             planner,
             start,
+            settled: at,
             projects,
             targets: vec![mixed, probe.parameter],
             ramp,
@@ -278,12 +301,13 @@ impl Case {
             .collect()
     }
 
+    /// Its spec, and whether a modulator may move it.
     fn spec(&self, field: &FieldRef) -> (ParameterSpec, bool) {
-        let info = self.planner.project.field(field).unwrap();
-        (
-            info.spec.clone().into_owned(),
-            info.conversion().control == Control::Enum,
-        )
+        let parameter = self.planner.project.parameter(&field.parameter).unwrap();
+        let mut fields = parameter.fields.iter();
+        let info = fields.find(|f| *f.key == field.field).unwrap();
+        let spec = info.spec.clone().into_owned();
+        (spec, parameter.takes_modulation(info))
     }
 
     /// Output instants from before the launch to well after every ramp and edit, each with the
@@ -297,6 +321,53 @@ impl Case {
             })
             .collect()
     }
+}
+
+/// Puts an LFO in `project` with a row on some of `fields`, everything of it at random. Its own numbers that
+/// a lane may play.
+fn add_lfo(project: &mut Project, fields: &[FieldRef], rng: &mut Rng) -> Vec<FieldRef> {
+    let mut lfo = LfoDevice {
+        wave: LfoWave::ALL[rng.below(5)],
+        sync: LfoSync::ALL[rng.below(3)],
+        rate: LfoRate::ALL[rng.below(8)],
+        free_rate: rng.range(0.1, 5.0),
+        phase: rng.range(0.0, 360.0),
+        ..LfoDevice::default()
+    };
+    for (id, field) in (1..).zip(fields) {
+        let Some(range) = project.modulation_range(field).filter(|_| rng.chance(0.7)) else {
+            continue;
+        };
+        let depth = range.hold(rng.range(-1.0, 1.0) * range.most);
+        lfo.rows.push(ModulationRow {
+            depth,
+            polarity: [Polarity::Around, Polarity::OneWay][rng.below(2)],
+            curve: rng.range(-1.0, 1.0),
+            ..ModulationRow::new(id, field.clone(), range)
+        });
+    }
+    let own = [
+        ("wave", "value"),
+        ("rate", "value"),
+        ("phase", "value"),
+        (DEVICE_ON, DEVICE_ON_FIELD),
+    ];
+    let own = own.map(|(key, field)| (key.to_owned(), field)).into_iter();
+    let depths = lfo.rows.iter().map(|row| (row.depth_key().0, "value"));
+    let own: Vec<_> = own.chain(depths).collect();
+    let device = Device::new(project.next_device_id(), DeviceKind::Lfo(lfo));
+    let id = device.id;
+    let track = &mut project.tracks[0];
+    track.devices.push(device);
+    let name = |(key, field): (String, &str)| FieldRef {
+        parameter: ParameterRef {
+            track: track.id,
+            device: DeviceRef::Chain(id),
+            key: ParameterKey(key),
+        },
+        field: FieldKey(field.into()),
+    };
+    own.into_iter().map(name).collect()
 }
 
 /// What the Snapshot publishes at `at`, in a fixed order (the index is a hash map).
@@ -326,8 +397,7 @@ fn read(values: &Values, fields: &[FieldRef], at: Instant) -> Vec<f64> {
 /// stage keeps the stored values, and `read` gives exactly those, unmodulated.
 #[test]
 fn read_equals_what_sample_sends() {
-    for seed in seeds() {
-        let case = Case::new(seed);
+    for (seed, case) in Case::all() {
         for target in &case.targets {
             let fields = case.fields(target);
             let template = SendTemplate::new(&case.planner.project.parameter(target).unwrap());
@@ -337,7 +407,7 @@ fn read_equals_what_sample_sends() {
                     let read = read(values, &fields, musical);
                     match values.sample(target, at, delay) {
                         Some(sent) => assert_eq!(
-                            template.sample(read.iter().copied(), std::iter::repeat(0.0)),
+                            template.sample(read.iter().copied()),
                             Some(sent),
                             "seed {seed}, {name}, {target:?}, {delay} ms, {:?} after start, read {read:?}",
                             at.saturating_duration_since(case.start)
@@ -372,9 +442,9 @@ fn modulation_adds_to_the_setter_inside_the_range_and_never_leaks_into_it() {
                 let modded = read(&case.modded, &fields, musical);
                 let sends = case.modded.sample(target, at, delay).is_some();
                 for ((field, setter), effective) in fields.iter().zip(&plain).zip(&modded) {
-                    let (spec, enumerated) = case.spec(field);
+                    let (spec, takes) = case.spec(field);
                     let expected = match case.ramp.segment(field) {
-                        Some(segment) if !enumerated && sends => {
+                        Some(segment) if takes && sends => {
                             effective_value(&spec, *setter, segment.at(musical))
                         }
                         _ => *setter,
@@ -428,11 +498,14 @@ fn a_zero_offset_changes_nothing_and_a_moving_one_asks_for_frames() {
                     assert!(modulated <= envelope, "seed {seed}");
                 }
                 let musical = crate::scheduler::delay::shift(at, -delay).unwrap();
-                if fields.iter().any(|field| {
-                    case.ramp
-                        .segment(field)
-                        .is_some_and(|segment| segment.moving(musical))
-                }) {
+                // Before the oldest state there is nothing to send, moving or not.
+                let retained = case.modded.envelopes.retained_from();
+                if retained.is_some_and(|from| from <= musical)
+                    && fields.iter().any(|field| {
+                        let segment = case.ramp.segment(field);
+                        case.spec(field).1 && segment.is_some_and(|segment| segment.moving(musical))
+                    })
+                {
                     let frame = modulated.expect("a moving offset asks for a frame");
                     assert!(
                         frame <= at + Duration::from_micros(1),
@@ -440,6 +513,67 @@ fn a_zero_offset_changes_nothing_and_a_moving_one_asks_for_frames() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// An LFO asks for no frame it doesn't need, and misses none: from an instant to the frame asked for, what
+/// would be sent stays the same.
+#[test]
+fn nothing_changes_before_the_next_frame_asked_for() {
+    let mut waits = 0;
+    for seed in seeds() {
+        let case = Case::waved(seed);
+        for target in &case.targets {
+            for (at, delay) in case.instants(seed) {
+                let musical = crate::scheduler::delay::shift(at, -delay).unwrap();
+                let Some(sent) = case.plain.sample(target, at, delay) else {
+                    continue;
+                };
+                let next = case.plain.next_frame(target, at, delay);
+                let until = next.unwrap_or(at + Duration::from_secs(3));
+                if musical < case.settled || until <= at {
+                    continue;
+                }
+                waits += 1;
+                for step in 0..40 {
+                    let between = at + (until - at) * step / 40;
+                    assert_eq!(
+                        case.plain.sample(target, between, delay),
+                        Some(sent.clone()),
+                        "seed {seed}, {target:?}: {:?} after {:?}, before {next:?}",
+                        between - at,
+                        at.saturating_duration_since(case.start)
+                    );
+                }
+            }
+        }
+    }
+    let one = std::env::var("QTABLE_SEAM_SEED").is_ok();
+    assert!(one || waits > 100, "{waits} waits");
+}
+
+/// What an LFO adds never shows as what sets a control.
+#[test]
+fn an_lfo_never_leaks_into_what_the_snapshot_publishes() {
+    for seed in seeds() {
+        let case = Case::waved(seed);
+        let project = &case.planner.project;
+        for (at, _) in case.instants(seed) {
+            for value in shown(&case.plain, at) {
+                let spec = project.field(&value.field).unwrap().spec.into_owned();
+                assert_eq!(
+                    spec.check(value.value).ok(),
+                    Some(value.value),
+                    "seed {seed}"
+                );
+            }
+            // Zero offsets beside it change nothing.
+            assert_eq!(
+                shown(&case.plain, at),
+                shown(&case.zeroed, at),
+                "seed {seed}"
+            );
         }
     }
 }
@@ -468,10 +602,7 @@ fn enveloped_level_with_offset() -> (Planner, InternalClock, Values, Values, Ins
     let mut clock = InternalClock::default();
     let mut plain = Values::default();
     let mut modded = Values::default();
-    modded.set_offsets(Arc::new(Ramp::new([(
-        level.clone(),
-        Segment::constant(0.25, start),
-    )])));
+    modded.set_offsets(ramps([(level.clone(), Segment::constant(0.25, start))]));
     planner.launch(TrackId(1), 0, &mut clock, start).unwrap();
     plain.sync(&planner, &clock, start);
     modded.sync(&planner, &clock, start);
@@ -529,11 +660,12 @@ fn an_offset_moves_a_parameter_no_envelope_drives() {
         .unwrap();
     let start = Instant::now();
     let planner = Planner::new(project, Duration::ZERO).unwrap();
-    let clock = InternalClock::default();
+    let mut clock = InternalClock::default();
+    clock.play(start);
     let mut plain = Values::default();
     plain.sync(&planner, &clock, start);
     let mut modded = Values::default();
-    modded.set_offsets(Arc::new(Ramp::new([(
+    modded.set_offsets(ramps([(
         level.clone(),
         Segment {
             start,
@@ -541,13 +673,13 @@ fn an_offset_moves_a_parameter_no_envelope_drives() {
             from: 0.0,
             to: 0.5,
         },
-    )])));
+    )]));
     modded.sync(&planner, &clock, start);
     let at = start + Duration::from_millis(50);
     // Nothing drives it, so the envelope index alone sends nothing and the stored 0.3 stands.
     assert_eq!(plain.sample(&level.parameter, at, 0.0), None);
     assert_eq!(read_one(&plain, &level, at), 0.3);
-    // The offset moves it with the transport stopped, and asks for frames while it moves.
+    // The offset moves it, and asks for frames while it moves.
     let sent = modded.sample(&level.parameter, at, 0.0).unwrap();
     assert!(matches!(sent.0[0], SendValue::Float(v) if (v - 0.55).abs() < 1e-6));
     assert!((read_one(&modded, &level, at) - 0.55).abs() < 1e-9);

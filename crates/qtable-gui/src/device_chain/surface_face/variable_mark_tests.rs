@@ -577,6 +577,7 @@ fn the_info_view_says_which_argument_follows_which_variable_and_its_value_now() 
         &state,
         app.project(),
         &[],
+        &[],
         &Default::default(),
         &Default::default(),
     );

@@ -68,6 +68,11 @@ impl Window {
         self.size
     }
 
+    /// The frames for the control under the pointer with Command held.
+    pub(crate) fn pointed(&self) -> Vec<(Rectangle, bool)> {
+        crate::control::map_layer::pointed(&self.tree)
+    }
+
     /// Long enough that the next click begins afresh, and is no second click of a double one.
     pub(crate) fn rest(&mut self) {
         self.clock.advance(Duration::from_secs(1));
@@ -275,6 +280,12 @@ impl Window {
     pub(crate) fn hold(&mut self, key: Key) {
         let [down, _] = Self::press(key, keyboard::Modifiers::NONE);
         self.event(down);
+    }
+
+    /// A key that was held comes up.
+    pub(crate) fn release(&mut self, key: Key) {
+        let [_, up] = Self::press(key, keyboard::Modifiers::NONE);
+        self.event(up);
     }
 
     /// Every key of `keys` down and up in one frame.
@@ -517,8 +528,15 @@ impl Window {
 
     /// Opens the menu at `at` and chooses `label` by the keyboard.
     pub(crate) fn choose_in_menu(&mut self, at: Point, label: &str) {
-        use crate::context_menu::{Entry, current_entries};
         self.click_with(at, mouse::Button::Right);
+        self.reach_in_menu(label);
+        self.key(Key::Named(Named::Enter));
+        assert!(self.app.overlay.is_none(), "the menu closes");
+    }
+
+    /// Goes down the open menu to `label` by the keyboard.
+    pub(crate) fn reach_in_menu(&mut self, label: &str) {
+        use crate::context_menu::{Entry, current_entries};
         let menu = self.app.menu_target().expect("a menu is open");
         let row = (current_entries(&self.app, menu).into_iter())
             .filter_map(|entry| match entry {
@@ -535,8 +553,6 @@ impl Window {
         for _ in 0..=row {
             self.key(Key::Named(Named::ArrowDown));
         }
-        self.key(Key::Named(Named::Enter));
-        assert!(self.app.overlay.is_none(), "the menu closes");
     }
 
     /// The window as drawn, four bytes a pixel.

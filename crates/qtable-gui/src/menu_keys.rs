@@ -101,6 +101,7 @@ pub(crate) fn keyboard(
         Key::Named(named @ (Named::ArrowUp | Named::ArrowDown)) => {
             let from = app.menu_highlight.or(rows.current);
             app.menu_highlight = step(rows.presses.len(), from, named == Named::ArrowDown);
+            return Some(crate::context_menu::reveal(app));
         }
         Key::Named(Named::Enter) => {
             if let Some(message) = app

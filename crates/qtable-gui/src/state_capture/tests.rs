@@ -73,13 +73,14 @@ fn select_devices(app: &mut App, devices: &[DeviceId]) {
     app.selection.devices = devices.to_vec();
 }
 
-fn labels(entries: &[Entry]) -> Vec<&'static str> {
+fn labels(entries: &[Entry]) -> Vec<&str> {
     entries
         .iter()
         .map(|entry| match entry {
-            Entry::Command { label, .. } => *label,
+            Entry::Command { label, .. } | Entry::Heading(label) => *label,
+            Entry::Choice { label, .. } => label,
             Entry::Separator => "—",
-            _ => "?",
+            Entry::Palette { .. } => "?",
         })
         .collect()
 }
@@ -177,7 +178,8 @@ fn the_device_row_follows_delete_and_precedes_a_surface_s_definition_rows() {
         ]
     );
     select_devices(&mut app, &[BOP]);
-    let target = labels(&device_menu(&app, BOP));
+    let target = device_menu(&app, BOP);
+    let target = labels(&target);
     assert_eq!(&target[4..8], ["Delete", "—", "Capture to New Clip", "—"]);
 }
 
@@ -364,7 +366,11 @@ fn the_control_row_reads_selected_or_new_by_where_the_selection_sits() {
             "Show Envelope",
             "—",
             "Rename",
-            "Delete"
+            "Delete",
+            "—",
+            "Show in Mod",
+            "Modulate with",
+            "New LFO"
         ]
     );
     let (enabled, message, info) = row(&entries, "Capture to Selected Clip").unwrap();

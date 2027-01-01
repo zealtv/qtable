@@ -39,6 +39,8 @@ pub(super) fn published(planner: &Planner, clock: &InternalClock) -> PublishedSt
         clip_positions: vec![],
         lane_positions: vec![],
         automation: vec![],
+        modulated: Default::default(),
+        waves: Default::default(),
         automation_at: None,
         generators: Vec::new(),
         failure: None,

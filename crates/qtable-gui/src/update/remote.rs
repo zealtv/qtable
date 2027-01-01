@@ -97,8 +97,7 @@ pub(super) fn update(app: &mut App, action: Action) {
 /// View-only work uses the same actions as clicking a header or scene. Resolve each
 /// action against the latest selection, including preceding actions in this drain.
 fn apply_view(app: &mut App, action: qtable_remote::ViewAction) -> Option<Command> {
-    use crate::{grid, selection::ColumnOwner};
-    use qtable_engine::model::Region;
+    use crate::grid;
     use qtable_remote::ViewAction;
     let current = grid::scene_area::selected_row(
         app.selection.clip,
@@ -112,10 +111,8 @@ fn apply_view(app: &mut App, action: qtable_remote::ViewAction) -> Option<Comman
             let caps = app.project().track_capabilities(track)?;
             let action = if caps.foldable {
                 grid::Action::SelectGroup(track, false)
-            } else if caps.region == Region::Tracks {
-                grid::Action::SelectTrack(track, false)
             } else {
-                grid::Action::SelectColumn(ColumnOwner::Track(track), None)
+                grid::Action::SelectTrack(track, false)
             };
             super::grid_actions::update(app, action);
             return None;

@@ -220,6 +220,12 @@ pub struct Snapshot {
     pub lane_positions: Vec<scheduler::LanePosition>,
     /// Runtime effective values; never written into the saved project.
     pub automation: Vec<scheduler::AutomationValue>,
+    /// Where each control a modulator moves stands, while `automation` and the set hold what sets
+    /// it. Never written into the saved project.
+    pub modulated: scheduler::ModulatedValues,
+    /// Where each modulator's wave stands: still while the transport is stopped, and empty in a set with
+    /// no modulator.
+    pub waves: Vec<scheduler::WavePlace>,
     /// Each generator device's stream: the faults its generator has had, its late ticks and
     /// stalls this session, for the device's face.
     pub generators: Vec<scheduler::GeneratorStatus>,
@@ -250,7 +256,7 @@ pub struct Engine {
     lookahead: Duration,
     diagnostics: bool,
     #[cfg(feature = "dev-hooks")]
-    measurement_grid_lead: Option<Duration>,
+    measured: Option<scheduler::Measured>,
     published: Arc<Mutex<PublishedState>>,
     /// How many scene tempo and signature changes the set has taken (`follow_transport`), of
     /// the running scheduler's.
@@ -469,16 +475,16 @@ impl Engine {
         )
     }
 
-    /// Start a scheduler thread; a measurement's grid lead picks its phase-controlled variant.
+    /// Start a scheduler thread; a measurement picks its phase-controlled variant.
     fn spawn_scheduler(
         project: Project,
         lookahead: Duration,
         diagnostics: bool,
-        #[cfg(feature = "dev-hooks")] grid_lead: Option<Duration>,
+        #[cfg(feature = "dev-hooks")] measured: Option<scheduler::Measured>,
     ) -> std::io::Result<scheduler::SchedulerHandle> {
         #[cfg(feature = "dev-hooks")]
-        if let Some(lead) = grid_lead {
-            return scheduler::spawn_with_grid_lead(project, lookahead, lead);
+        if let Some(measured) = measured {
+            return scheduler::spawn_measured(project, lookahead, measured);
         }
         scheduler::spawn_with_diagnostics(project, lookahead, diagnostics)
     }
@@ -488,13 +494,22 @@ impl Engine {
     /// Only with the `dev-hooks` feature, which release builds leave off.
     #[cfg(feature = "dev-hooks")]
     pub fn with_grid_lead(project: Project, lead: Duration) -> Result<Self, EngineError> {
-        Self::configured(project, true, Some(lead))
+        Self::with_measured(project, scheduler::Measured::lead(lead))
+    }
+
+    /// `with_grid_lead`, with arguments moved as modulators would move them.
+    #[cfg(feature = "dev-hooks")]
+    pub fn with_measured(
+        project: Project,
+        measured: scheduler::Measured,
+    ) -> Result<Self, EngineError> {
+        Self::configured(project, true, Some(measured))
     }
 
     fn configured(
         mut project: Project,
         diagnostics: bool,
-        #[cfg(feature = "dev-hooks")] grid_lead: Option<Duration>,
+        #[cfg(feature = "dev-hooks")] measured: Option<scheduler::Measured>,
     ) -> Result<Self, EngineError> {
         project.normalise_main();
         project.validate_stored().map_err(EngineError::Project)?;
@@ -504,7 +519,7 @@ impl Engine {
             lookahead,
             diagnostics,
             #[cfg(feature = "dev-hooks")]
-            grid_lead,
+            measured.clone(),
         )
         .map_err(EngineError::Scheduler)?;
         let published = Arc::clone(&scheduler.snapshot);
@@ -517,7 +532,7 @@ impl Engine {
             lookahead,
             diagnostics,
             #[cfg(feature = "dev-hooks")]
-            measurement_grid_lead: grid_lead,
+            measured,
             published,
             scene_changes_seen: 0,
             log: Mutex::new(StatusLog::default()),
@@ -930,7 +945,7 @@ impl Engine {
                     self.lookahead,
                     self.diagnostics,
                     #[cfg(feature = "dev-hooks")]
-                    self.measurement_grid_lead,
+                    self.measured.clone(),
                 )
                 .map_err(EngineError::Scheduler)?;
                 // The new scheduler's meter starts at the default kind; the choice is the
@@ -1185,6 +1200,8 @@ impl Engine {
             clip_positions,
             lane_positions,
             automation: state.automation,
+            modulated: state.modulated,
+            waves: state.waves,
             generators: state.generators,
             unresolved_outputs: self.scheduler.unresolved_outputs(),
             active_outputs: self.scheduler.active_outputs(),

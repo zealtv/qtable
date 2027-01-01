@@ -139,22 +139,22 @@ fn the_header_offers_every_view_as_a_tab_at_the_least_width() {
     let mut app = app();
     for shown in TABS {
         app.sidebar.view = shown;
-        assert_eq!(texts(header(&app), 120.0), ["Browser", "Monitor"]);
+        assert_eq!(texts(header(&app), 120.0), ["Browser", "Monitor", "Mod"]);
     }
 }
 
-/// The Browser's folder button beside both tabs: neither is squeezed or pushed off the column.
+/// The Browser's folder button beside the tabs: it keeps its size, and gives way whole where there's no room.
 #[test]
-fn the_browsers_tool_keeps_its_size_beside_the_tabs_at_the_least_width() {
-    let app = app();
-    let sizes = |width: f32| {
+fn the_browsers_tool_stands_beside_the_tabs_or_not_at_all() {
+    let mut app = app();
+    let mut sizes = |width: f32| {
+        app.dividers.set_column_widths([width; ColumnView::COUNT]);
         let size = Size::new(width, detail::COLUMN_HEADER_HEIGHT);
         let mut element = header(&app);
         let found = crate::control_focus::test_registry::rectangles_in::<_, crate::drafts::DraftKey>(
             &mut element,
             size,
         );
-        assert_eq!(found.len(), 3, "two tabs and a tool");
         for (_, bounds) in &found {
             assert!(bounds.x + bounds.width <= width, "{bounds:?} at {width}");
         }
@@ -163,5 +163,32 @@ fn the_browsers_tool_keeps_its_size_beside_the_tabs_at_the_least_width() {
             .map(|(_, bounds)| bounds.size())
             .collect::<Vec<_>>()
     };
-    assert_eq!(sizes(120.0), sizes(400.0));
+    assert_eq!(sizes(120.0).len(), 3, "the tabs alone");
+    let first = sizes(detail::DEFAULT_BROWSER_WIDTH);
+    assert_eq!(first.len(), 4, "three tabs and a tool");
+    assert_eq!(first, sizes(400.0));
+}
+
+/// The three tabs and the folder's button share the least width the column has. The button goes before a tab does,
+/// and no tab moves as the view changes at the first width.
+#[test]
+fn the_tabs_fit_the_column_at_every_width() {
+    let face = crate::control::measure::Face::canvas(detail::COMPACT_TEXT_SIZE as f32);
+    let folder = detail::COLUMN_TAB_HEIGHT + TOOL_MARGIN;
+    for width in 120..400 {
+        for tool in [0.0, folder] {
+            let (widths, has_room) = tabs(width as f32, tool);
+            let lines = (ColumnView::COUNT + 1) as f32;
+            let beside = if has_room { tool } else { 0.0 };
+            let taken: f32 = widths.iter().sum::<f32>() + lines + 2.0 + beside;
+            assert!(taken <= width as f32, "{taken} of {width}");
+            for (view, tab) in TABS.into_iter().zip(widths) {
+                let label = crate::control::measure::width_kept(view.label(), face);
+                assert!(label <= tab, "{} is {label} in {tab}", view.label());
+            }
+        }
+    }
+    assert_eq!(tabs(220.0, folder), ([48.0; 3], true));
+    assert_eq!(tabs(220.0, 0.0), ([48.0; 3], true));
+    assert!(!tabs(120.0, folder).1);
 }
