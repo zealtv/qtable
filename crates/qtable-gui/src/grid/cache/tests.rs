@@ -72,6 +72,7 @@ fn overlay_reuses_idle_geometry_but_changes_for_blinks_progress_and_selection() 
         scenes: &[],
         cells: vec![vec![Cell {
             clip: project.tracks[0].slots[0].clip.as_ref(),
+            script: None,
             stop_button: true,
             status: CellStatus::Stopped,
             follow_queued: false,
@@ -92,6 +93,7 @@ fn overlay_reuses_idle_geometry_but_changes_for_blinks_progress_and_selection() 
         owner: None,
         cell: None,
         focused: None,
+        select_on_launch: true,
     };
     let stopped = OverlayKey::new(&grid);
     grid.scene_stop = vec![crate::scene_stop_feedback::Row {
@@ -242,6 +244,7 @@ fn scene_follow_pulse_changes_icon_and_cache_only_while_queued() {
         moved: Default::default(),
         revision: 0,
         focused: None,
+        select_on_launch: true,
     };
     let idle = MasterKey::new(&master);
     master.blink_on = true;

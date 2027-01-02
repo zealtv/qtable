@@ -18,11 +18,15 @@ const STOP_ALL_TRACKS: bool = true; // S13: guessed; scene Stop scope needs a Li
 
 pub(super) fn priority(event: &DueEvent) -> u8 {
     match event.action {
-        PlannedAction::Automate { .. } => 1,
-        PlannedAction::Run { .. } => 2,
-        PlannedAction::Send { .. } | PlannedAction::TrackSilent(_) => 3,
-        PlannedAction::SceneFollow { .. } if SCENE_AFTER_CLIP => 1,
-        _ => 0,
+        _ if event.ends_ramp() => 0,
+        PlannedAction::Automate { .. } => 2,
+        PlannedAction::Run { .. } => 3,
+        PlannedAction::Send { .. } | PlannedAction::TrackSilent(_) => 4,
+        // A row's setters run before its messages, and before any other row's at the instant.
+        PlannedAction::Script { output: None, .. } => 5,
+        PlannedAction::Script { .. } => 6,
+        PlannedAction::SceneFollow { .. } if SCENE_AFTER_CLIP => 2,
+        _ => 1,
     }
 }
 impl Planner {

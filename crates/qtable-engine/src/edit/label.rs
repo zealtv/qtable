@@ -128,7 +128,9 @@ impl ProjectEdit {
             ProjectEdit::SetSceneTempo { .. } => "Set Scene Tempo",
             ProjectEdit::SetSceneTimeSignature { .. } => "Set Scene Time Signature",
             ProjectEdit::MoveScenes { .. } | ProjectEdit::MoveScene { .. } => "Move Scenes",
-            ProjectEdit::CreateClip { .. } | ProjectEdit::CreateMessageClip { .. } => "Create Clip",
+            ProjectEdit::CreateClip { .. }
+            | ProjectEdit::CreateMessageClip { .. }
+            | ProjectEdit::CreateScriptClip { .. } => "Create Clip",
             ProjectEdit::CaptureToClip { .. } => "Capture to Clip",
             ProjectEdit::DeleteClip { .. } => "Delete Clip",
             ProjectEdit::DeleteClips { cut: false, .. } => "Delete Clips",
@@ -147,6 +149,8 @@ impl ProjectEdit {
             ProjectEdit::RecolourClip { .. } => "Recolour Clip",
             ProjectEdit::RecolourClips { .. } => "Recolour Clips",
             ProjectEdit::RenameClip { .. } => "Rename Clip",
+            ProjectEdit::SetClipScript { .. } => "Edit Script",
+            ProjectEdit::AddControls { .. } => "Add Controls",
             ProjectEdit::RenameClips { clips, .. } if clips.len() == 1 => "Rename Clip",
             ProjectEdit::RenameClips { .. } => "Rename Clips",
             ProjectEdit::SetClipMarkers { .. } => "Set Clip Markers",

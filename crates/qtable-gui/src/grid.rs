@@ -32,6 +32,7 @@ mod resize_tests;
 pub(crate) mod scene_area;
 mod scene_drag;
 pub(crate) mod scene_follow;
+mod script_mark;
 mod status_row;
 mod view;
 pub(crate) mod width;
@@ -211,6 +212,32 @@ pub enum Action {
     },
 }
 
+impl Action {
+    /// A press on a launch square: a clip's, a group slot's or a scene's, or the stop square an empty
+    /// slot has in its place.
+    pub(crate) fn launches(&self) -> bool {
+        matches!(
+            self,
+            Self::LaunchClip(..)
+                | Self::LaunchGroupSlot(..)
+                | Self::LaunchScene(_)
+                | Self::StopSlot(..)
+        )
+    }
+
+    /// The press of a button as the canvas answers it. The pane round the grid takes the keyboard for the
+    /// grid on any press the canvas has not captured, so a launch that is to leave it alone is captured.
+    fn pressed(self, select_on_launch: bool) -> canvas::Action<Self> {
+        let keeps_keys = self.launches() && !select_on_launch;
+        let action = canvas::Action::publish(self);
+        if keeps_keys {
+            action.and_capture()
+        } else {
+            action
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hit {
     ClipLaunch(usize, usize),
@@ -238,6 +265,8 @@ pub fn blink_phase(tick_count: u64) -> bool {
 #[derive(Clone)]
 struct Cell<'a> {
     clip: Option<&'a Clip>,
+    /// How its clip's script is marked.
+    script: Option<script_mark::Mark>,
     stop_button: bool,
     status: CellStatus,
     /// A pending follow action will launch this slot: its play icon pulses.
@@ -325,6 +354,8 @@ struct Master<'a> {
     moved: header::Moved,
     revision: u64,
     focused: Option<ControlId>,
+    /// Whether a launch takes the selection and the keys (Settings, Launch).
+    select_on_launch: bool,
 }
 
 impl Program<Action> for Master<'_> {
@@ -418,7 +449,7 @@ impl Program<Action> for Master<'_> {
             Hit::FollowToggle => Action::ToggleFollowActions,
             _ => return None,
         };
-        Some(canvas::Action::publish(action))
+        Some(action.pressed(self.select_on_launch))
     }
     fn mouse_interaction(
         &self,
@@ -491,6 +522,8 @@ struct Grid<'a> {
     cell: Option<crate::selection::ColumnCell>,
     /// The window's focused control, outlined when it is one of this canvas's buttons.
     focused: Option<ControlId>,
+    /// Whether a launch takes the selection and the keys (Settings, Launch).
+    select_on_launch: bool,
 }
 
 /// A group slot's launch or stop square acts on the whole group's row, never one member's clip.
@@ -736,7 +769,7 @@ impl Program<Action> for Grid<'_> {
             Hit::StopAll => Action::StopAll,
             Hit::FollowToggle => return None,
         };
-        Some(canvas::Action::publish(action))
+        Some(action.pressed(self.select_on_launch))
     }
 
     fn mouse_interaction(

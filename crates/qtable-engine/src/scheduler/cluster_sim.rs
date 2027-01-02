@@ -13,6 +13,8 @@ use super::*;
 use crate::model::*;
 use crate::source::Source;
 
+mod scripts;
+
 pub(super) const US: fn(u64) -> Duration = Duration::from_micros;
 pub(super) const MS: fn(u64) -> Duration = Duration::from_millis;
 pub(super) const A: TrackId = TrackId(1001);
@@ -435,6 +437,8 @@ pub(super) struct Sim {
     pub(super) stream_sent: Vec<(Instant, TrackId, usize)>,
     /// With `on_the_wire`, every datagram the sender took, in order.
     pub(super) datagrams: Vec<Datagram>,
+    /// What plays the clips' scripts, from the first there is.
+    scripts: Option<super::scripts::Scripts>,
 }
 
 impl Sim {
@@ -456,13 +460,12 @@ impl Sim {
             receivers.push((output.id, receiver));
         }
         let start = Instant::now() + Duration::from_secs(1);
-        let planner = Planner::new(project, lookahead).unwrap();
+        let mut planner = Planner::new(project, lookahead).unwrap();
         let clock = InternalClock::new(planner.project.tempo, planner.project.time_signature);
-        let mut stages = OutputStages::new(
-            &planner.project,
-            parameter_controls::controls(&planner.project),
-            start - lead,
-        );
+        let controls = parameter_controls::controls(&planner.project);
+        planner.programs = controls.programs().clone();
+        planner.frames_from = start - lead;
+        let mut stages = OutputStages::new(&planner.project, controls, start - lead);
         stages.diagnostics = true;
         let (queue, events) = mpsc::sync_channel(1 << 16);
         let (commands, _) = CommandSender::channel();
@@ -524,6 +527,7 @@ impl Sim {
             ran: Vec::new(),
             uncarried: Vec::new(),
             datagrams: Vec::new(),
+            scripts: None,
         }
     }
 
@@ -702,6 +706,9 @@ impl Sim {
             self.carries.release(&self.planner);
         }
         self.carries.forget_rehearsals();
+        if let Some(scripts) = &mut self.scripts {
+            scripts.forget_rehearsals();
+        }
         self.now += takes;
     }
 
@@ -746,6 +753,7 @@ impl Sim {
         ) {
             self.plan(visibility);
         }
+        self.ask_scripts();
         if self.check_visibility {
             self.assert_visible();
         }
@@ -878,6 +886,7 @@ impl Sim {
                 PlannedAction::Send { .. }
                     | PlannedAction::Automate { .. }
                     | PlannedAction::Run { .. }
+                    | PlannedAction::Script { .. }
             );
             self.planner.consume_with_error(&event);
             if lifecycle {
@@ -1054,6 +1063,10 @@ impl Sim {
 
     /// Carry out a run as the worker does; false for any other event.
     fn run(&mut self, event: &DueEvent) -> bool {
+        if let PlannedAction::Script { output, ramp } = event.action {
+            self.play_script(event, (output, ramp));
+            return true;
+        }
         let PlannedAction::Run { hits } = &event.action else {
             return false;
         };

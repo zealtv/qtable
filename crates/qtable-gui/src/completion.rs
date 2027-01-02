@@ -15,12 +15,16 @@ pub(crate) fn on<'a, M: 'a>(
     theme: Theme,
     say: fn(Hover) -> M,
 ) -> Option<Completing<'a, M>> {
-    let typed = |here| Typed {
+    here.map(|here| Completing::new(offers(here, say), theme))
+}
+
+/// The same, for a text that holds more than messages and asks of those alone.
+pub(crate) fn offers<'a, M: 'a>(here: Here<'a>, say: fn(Hover) -> M) -> impl Offers<M> + 'a {
+    Typed {
         here,
         say,
         may_fill: false,
-    };
-    here.map(|here| Completing::new(typed(here), theme))
+    }
 }
 
 /// The offers for message text typed on `track` in the app's own messages; none without a track.
@@ -73,6 +77,13 @@ impl<M> Offers<M> for Typed<'_, M> {
             }
             None => Hover::Leave(source),
         })
+    }
+
+    fn word(&self, source: Source, line: &str, caret: usize) -> Option<M> {
+        let subject = Subject::InMessage(self.here.track_id(), line.to_owned(), caret);
+        let blank = line.trim().is_empty();
+        let hover = Hover::Enter(source, Id::MessageField, (!blank).then_some(subject));
+        Some((self.say)(hover))
     }
 }
 

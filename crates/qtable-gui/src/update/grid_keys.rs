@@ -26,7 +26,10 @@ pub(super) fn update(app: &mut App, key: GridKey) -> Task<Message> {
     if app.focus != Focus::Grid || crate::typing::naming(app) {
         return Task::none();
     }
-    if matches!(key, GridKey::Move(_) | GridKey::Extend(_) | GridKey::Launch) {
+    // Return launches what is selected already, so Select on Launch decides only whether the keys and the
+    // view come to the grid's cursor.
+    let stays = key == GridKey::Launch && !app.remote.select_on_launch();
+    if matches!(key, GridKey::Move(_) | GridKey::Extend(_) | GridKey::Launch) && !stays {
         app.control_focus.clear();
     }
     match key {
@@ -34,6 +37,9 @@ pub(super) fn update(app: &mut App, key: GridKey) -> Task<Message> {
         GridKey::Extend(direction) => extend(app, direction),
         GridKey::Reorder(direction) => reorder(app, direction),
         GridKey::Launch => launch(app),
+    }
+    if stays {
+        return Task::none();
     }
     match key {
         GridKey::Extend(_) if let Some(id) = title_corner(app) => {

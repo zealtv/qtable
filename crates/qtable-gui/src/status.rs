@@ -44,18 +44,14 @@ impl StatusLine {
         let dangling = crate::edit_actions::stranded_text(project.dangling_messages(), false);
         if let Err(error) = project.validate() {
             status.show_error(error.to_string());
-        } else if let Some(notice) = project
-            .every_frame_rate_notice()
-            .map(str::to_owned)
-            .or_else(|| project.particles_notice())
-        {
-            let notice = match dangling {
-                Some(dangling) => format!("{notice}; {dangling}"),
-                None => notice,
-            };
-            status.show(notice, Severity::Notice);
-        } else if let Some(dangling) = dangling {
-            status.show(dangling, Severity::Notice);
+            return status;
+        }
+        let notice = (project.every_frame_rate_notice().map(str::to_owned))
+            .or_else(|| project.particles_notice());
+        let scripts = crate::script_tab::brought(project);
+        let notices: Vec<_> = [notice, dangling, scripts].into_iter().flatten().collect();
+        if !notices.is_empty() {
+            status.show(notices.join("; "), Severity::Notice);
         }
         status
     }

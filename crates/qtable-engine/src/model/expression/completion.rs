@@ -120,6 +120,12 @@ enum Side {
     Right,
 }
 
+const IN_ADDRESS: Side = Side::Braces(Place::Address);
+
+/// What no address takes. Each is worked out from the tempo of the send and may have no value, and an
+/// address needs one at every send.
+const NOT_IN_ADDRESS: [&str; 2] = ["ms(", "sec("];
+
 impl Side {
     fn takes(self, field: &FieldDef) -> bool {
         // As a read resolves: an argument that takes a variable has no value of its own, and a
@@ -639,6 +645,7 @@ impl Track {
         NAMES
             .iter()
             .filter(|name| side != Side::Left || name.is_scope())
+            .filter(|name| side != IN_ADDRESS || !NOT_IN_ADDRESS.contains(&name.inserts))
             .filter(|name| name.inserts.starts_with(typed))
             .filter_map(offer)
             .collect()

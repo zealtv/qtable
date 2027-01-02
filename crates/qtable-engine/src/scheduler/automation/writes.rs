@@ -7,103 +7,14 @@
 //! (a sync, a hand's move, Re-Enable Automation) first folds in the writes up to its instant, as
 //! a hand's move would stand: held where nothing drives the control, an override where an
 //! envelope does. What comes after it then finds an ordinary field, whatever wrote it.
+//!
+//! A clip's script writes here too, but as automation and not as a hand (`scripted.rs`).
+use super::log::Write;
 use super::*;
 
 /// How long before the longest output delay a superseded write is kept, for a frame or a send
 /// that goes late and reads the instant it was due.
 const LATE: Duration = Duration::from_secs(1);
-
-#[derive(Clone, Copy, Debug)]
-pub(super) struct Write {
-    pub at: Instant,
-    /// `at` on the clock of the state it was written over: an envelope launched at a later tick
-    /// takes the control back.
-    pub ticks: f64,
-    target: u32,
-    pub value: f64,
-    /// `Written` over an envelope, else `Held`.
-    pub state: AutomationState,
-    /// Its place among every write there has been; a `State` names the first one it lacks.
-    seq: u64,
-}
-
-#[derive(Clone, Default)]
-pub(super) struct Log {
-    /// What setter lines may write, by number. A number keeps its meaning while the log holds a
-    /// write, so an older state reads the same control through it.
-    targets: Arc<[FieldRef]>,
-    /// In stamp order, and in the order they ran where stamps are equal.
-    writes: Vec<Write>,
-    next: u64,
-}
-
-impl Log {
-    pub fn is_empty(&self) -> bool {
-        self.writes.is_empty()
-    }
-
-    pub fn targets(&self) -> &[FieldRef] {
-        &self.targets
-    }
-
-    /// `targets`, to hold beside numbers given in it: the same `Arc` while a number means the same.
-    pub fn shared_targets(&self) -> &Arc<[FieldRef]> {
-        &self.targets
-    }
-
-    /// The targets a write may stand on: none while the log is empty.
-    pub fn written_targets(&self) -> &[FieldRef] {
-        if self.is_empty() { &[] } else { &self.targets }
-    }
-
-    fn number(&self, field: &FieldRef) -> Option<u32> {
-        self.targets
-            .iter()
-            .position(|target| target == field)
-            .map(|number| number as u32)
-    }
-
-    /// The newest write to `target` at or before `at` that a state which has folded in the writes
-    /// before `folded` still lacks.
-    pub fn newest(&self, target: u32, folded: u64, at: Instant) -> Option<&Write> {
-        self.writes
-            .iter()
-            .rev()
-            .take_while(|write| write.seq >= folded)
-            .find(|write| write.target == target && write.at <= at)
-    }
-
-    /// `newest`, for a control whose number isn't at hand.
-    pub fn newest_of(&self, field: &FieldRef, folded: u64, at: Instant) -> Option<&Write> {
-        if self.is_empty() {
-            return None;
-        }
-        self.newest(self.number(field)?, folded, at)
-    }
-
-    /// The stamp of the first write to `target` after `at`.
-    pub fn next_after(&self, target: u32, at: Instant) -> Option<Instant> {
-        self.writes
-            .iter()
-            .find(|write| write.target == target && write.at > at)
-            .map(|write| write.at)
-    }
-
-    /// The first write a state at `at` leaves out, given that it holds those before `folded`.
-    fn folded_by(&self, folded: u64, at: Instant) -> u64 {
-        self.writes
-            .iter()
-            .find(|write| write.seq >= folded && write.at > at)
-            .map_or(self.next, |write| write.seq)
-    }
-
-    /// Drop the writes every retained state holds.
-    pub fn forget_before(&mut self, folded: u64) {
-        if self.writes.first().is_some_and(|write| write.seq < folded) {
-            self.writes.retain(|write| write.seq >= folded);
-        }
-    }
-}
 
 impl Field {
     /// Whether an envelope that has launched by `ticks` launched after `written`, both in ticks.
@@ -113,13 +24,17 @@ impl Field {
             .any(|driver| driver.launch.0 as f64 > written && driver.launch.0 as f64 <= ticks)
     }
 
-    /// What stands at `ticks`: `write` (the newest by then), else the field without it.
+    /// What stands at `ticks`: `write` (the newest by then), else the field without it. Where a script sets
+    /// it, only the state is sure: the log may hold a newer set.
     pub(super) fn standing(
         field: Option<&Self>,
         write: Option<&Write>,
         ticks: f64,
     ) -> Option<(f64, AutomationState)> {
         match write {
+            _ if field.is_some_and(|field| !field.scripts.is_empty()) => {
+                field?.standing_scripted(write, |_| None, ticks, &mut None)
+            }
             Some(write) if !field.is_some_and(|f| f.launched_since(write.ticks, ticks)) => {
                 Some((write.value, write.state))
             }
@@ -132,71 +47,85 @@ impl Automation {
     /// What setter lines may write from the next sync on, which indexes their parameters.
     pub fn set_targets(&mut self, targets: &Arc<[FieldRef]>) {
         if self.log.is_empty() {
-            self.log.targets = Arc::clone(targets);
+            self.log.set_targets(Arc::clone(targets));
             return;
         }
         // The states and writes at hand know their controls by number, so those stay.
-        let mut all = self.log.targets.to_vec();
+        let mut all = self.log.targets().to_vec();
         for target in targets.iter() {
             if !all.contains(target) {
                 all.push(target.clone());
             }
         }
-        self.log.targets = all.into();
+        self.log.set_targets(all.into());
     }
 
     /// Where the log ends now, for `written_since`.
     pub fn write_mark(&self) -> u64 {
-        self.log.next
+        self.log.next()
     }
 
     #[cfg(test)]
     pub fn write_log_len(&self) -> usize {
-        self.log.writes.len()
+        self.log.len()
+    }
+
+    /// How many writes the next one copies.
+    #[cfg(test)]
+    pub fn write_log_copied(&self) -> usize {
+        self.log.copied()
     }
 
     /// Each control written since `mark`, with the stamp of its last write.
     pub fn written_since(&self, mark: u64) -> impl Iterator<Item = (&FieldRef, Instant)> {
-        let writes = &self.log.writes;
-        let new = &writes[writes.partition_point(|write| write.seq < mark)..];
-        new.iter()
-            .enumerate()
-            .filter(|(i, write)| {
-                new[i + 1..]
-                    .iter()
-                    .all(|later| later.target != write.target)
-            })
-            .map(|(_, write)| (&self.log.targets[write.target as usize], write.at))
+        let new = self.log.since(mark);
+        let last = |write: &&Write| {
+            let mut later = self.log.since(write.seq + 1);
+            later.all(|later| later.target != write.target)
+        };
+        new.filter(last)
+            .map(|write| (&self.log.targets()[write.target as usize], write.at))
     }
 
     /// Write `value` to `target` at the musical instant `at`, clamped to its range. Stamps never
     /// go backwards, so a late write lands after what already stands. Returns whether it landed:
     /// not for a control no sync has indexed as a target, nor for a value its spec refuses.
     pub fn write(&mut self, target: &FieldRef, value: f64, at: Instant) -> bool {
-        let Some(write) = self.prepared(target, value, at) else {
+        self.write_by(None, target, value, at)
+    }
+
+    /// `write`, by `by`'s script: one that a lane keeps from its control, or that doesn't set it, is no
+    /// caller of this (`script_hold`).
+    pub fn write_by(
+        &mut self,
+        by: Option<u64>,
+        target: &FieldRef,
+        value: f64,
+        at: Instant,
+    ) -> bool {
+        let Some(write) = self.prepared(by, target, value, at) else {
             return false;
         };
         // Every read from here on finds a newer write once one is older than the longest delay.
-        if let Some(settled) = write.at.checked_sub(self.history_delay + LATE)
-            && let Some(kept) = self.log.newest(write.target, 0, settled).map(|w| w.seq)
-        {
-            self.log
-                .writes
-                .retain(|old| old.target != write.target || old.seq >= kept);
-        }
-        self.log.next += 1;
-        self.log.writes.push(write);
+        let settled = write.at.checked_sub(self.history_delay + LATE);
+        self.log.push(write, settled);
         true
     }
 
     /// The stamp of a write at `at`: stamps never go backwards, past the newest write or state.
     pub fn write_instant(&self, at: Instant) -> Instant {
-        let write = self.log.writes.last().map(|write| write.at);
+        let write = self.log.last().map(|write| write.at);
         let state = self.history.last().map(|state| state.at);
         write.into_iter().chain(state).fold(at, Instant::max)
     }
 
-    fn prepared(&self, target: &FieldRef, value: f64, at: Instant) -> Option<Write> {
+    fn prepared(
+        &self,
+        by: Option<u64>,
+        target: &FieldRef,
+        value: f64,
+        at: Instant,
+    ) -> Option<Write> {
         let number = self.log.number(target)?;
         let state = self.history.last()?;
         let at = self.write_instant(at);
@@ -207,14 +136,18 @@ impl Automation {
             .position(|position| position.target == Some(number))?;
         let value = indexed.template.checked(index, value)?;
         let ticks = state.clock.fractional_ticks_at(at)?;
-        let before = self.log.newest(number, state.folded, at);
+        let over = || {
+            let before = self.log.newest(number, None, state.folded, at);
+            over(state.fields.get(target).map(|f| &**f), before, ticks)
+        };
         Some(Write {
             at,
             ticks,
             target: number,
             value,
-            state: over(state.fields.get(target).map(|f| &**f), before, ticks),
-            seq: self.log.next,
+            state: by.map_or_else(over, |_| AutomationState::Following),
+            by,
+            seq: self.log.next(),
         })
     }
 
@@ -225,18 +158,15 @@ impl Automation {
             return Arc::clone(state);
         }
         let mut state = (**state).clone();
-        for (number, key) in self.log.targets.iter().enumerate() {
-            let Some(write) = self.log.newest(number as u32, state.folded, at) else {
+        for (number, key) in self.log.targets().iter().enumerate() {
+            let number = number as u32;
+            self.fold_sets(&mut state, number, key, at);
+            let Some(write) = self.log.newest(number, None, state.folded, at) else {
                 continue;
             };
             let field =
                 Arc::make_mut((Arc::make_mut(&mut state.fields).entry(key.clone())).or_default());
-            let voices: Vec<u64> = field
-                .drivers
-                .iter()
-                .filter(|driver| driver.launch.0 as f64 <= write.ticks)
-                .map(|driver| driver.voice)
-                .collect();
+            let voices = field.voices_by(write.ticks);
             if write.state == AutomationState::Held {
                 field.held = Some(write.value);
             }
@@ -261,26 +191,43 @@ impl Automation {
         Arc::new(state)
     }
 
+    /// `folded`, for what the scripts set of `key`, control `number`.
+    fn fold_sets(&self, state: &mut State, number: u32, key: &FieldRef, at: Instant) {
+        let Some(field) = state.fields.get(key).filter(|f| !f.scripts.is_empty()) else {
+            return;
+        };
+        let scripts = field.scripts.iter();
+        let said: Vec<_> = scripts
+            .map(|script| self.said(number, script, state.folded, at))
+            .collect();
+        if said.iter().all(Option::is_none) {
+            return;
+        }
+        if let Some(field) = Arc::make_mut(&mut state.fields).get_mut(key) {
+            for (script, said) in Arc::make_mut(field).scripts.iter_mut().zip(said) {
+                script.value = said.or(script.value);
+            }
+        }
+    }
+
     /// A command keeps its arrival time while the hits due go first, so a new state can stand
     /// before the last writes. They stay in the log, over what the command left.
     pub(super) fn restate(&mut self) {
         let Some(state) = self.history.last() else {
             return;
         };
-        let from = self
-            .log
-            .writes
-            .partition_point(|write| write.seq < state.folded);
-        for index in from..self.log.writes.len() {
-            let (before, rest) = self.log.writes.split_at_mut(index);
-            let write = &mut rest[0];
-            let field = state.fields.get(&self.log.targets[write.target as usize]);
-            let previous = before[from..].iter().rfind(|w| w.target == write.target);
+        let targets = Arc::clone(self.log.shared_targets());
+        self.log.restate(state.folded, |before, write| {
+            let field = state.fields.get(&targets[write.target as usize]);
+            let same = |w: &&Write| w.target == write.target && w.by.is_none();
+            let previous = before.iter().rfind(same);
             if let Some(ticks) = state.clock.fractional_ticks_at(write.at) {
                 write.ticks = ticks;
             }
-            write.state = over(field.map(|f| &**f), previous, write.ticks);
-        }
+            if write.by.is_none() {
+                write.state = over(field.map(|f| &**f), previous, write.ticks);
+            }
+        });
     }
 }
 

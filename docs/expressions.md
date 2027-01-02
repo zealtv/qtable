@@ -16,10 +16,27 @@ sent, and sends the result in its place:
 
 A message with no braces sends the same thing every time, as it always has.
 
+## What a message is made of
+
+| You type | It is |
+| --- | --- |
+| `/path values` | an address, then its values, a space between each. It goes under the Paths of the track and its output |
+| `1` `1.0` `true` `#FF8800` | an Int, a Float, a Bool and a colour. Anything else is a String |
+| `"two words"` | a String kept whole: one with a space, or a number that should stay text |
+| `abs /path` | an address sent as written, without the Paths of the track and its output |
+| `{ }` | an expression, worked out at each hit |
+| `+` `-` `*` `/` `%` | [arithmetic](#arithmetic), inside the braces |
+| `a, b, 0..8` | a set, for `pick`, `shuffle` and `step`: values by commas, and ranges with both their ends |
+| `surface.key = value` | in place of a message: a [setter](#setters). `+=`, `-=` and `*=` step from the value there |
+
+**To look one up as you type,** press ⌘? in the Message field or a Triggers row (Ctrl-? on Linux). The Browser's Reference opens at the word
+at the cursor. Return there types the chosen row into the message, and Escape goes back to it with nothing typed. While the
+cursor is in a message, the Info View says what the word at it does. [Finding the syntax](scripts.md#finding-the-syntax) says more.
+
 ## Where an expression goes
 
 Expressions live in **message text**: a clip's message lane (typed in the Message field, or straight
-into an empty slot after `/`) and a Triggers row. Inside a message an expression sits in one of two
+into an empty slot after `/`), a Triggers row, and a row of a clip's [script](scripts.md). Inside a message an expression sits in one of two
 places:
 
 - **In the address**, as a whole part or a piece of one: `/{pick(0..48)}/debug/id`, `/box{pick(1..4)}/in`.
@@ -78,7 +95,7 @@ Triggers row:
 - **Shift-Return** adds an empty line under the one being typed and moves the keyboard there.
   **Return** commits the whole block, as one edit and one undo step.
 - **Up** and **Down** move between lines. **Backspace** in an empty line removes it.
-- **Pasting several lines** puts them in as lines, at the caret, to commit with Return like typed ones.
+- **Pasting several lines** puts them in as lines, at the cursor, to commit with Return like typed ones.
   Blank lines are dropped. A paste that would make more than 16 lines changes nothing, and the
   status bar says so.
 - Nothing is sent or stored while you type. A refused block keeps what you typed; the status bar
@@ -129,7 +146,7 @@ rows show at a time; the foot says how many there are. Info View tells the lit r
 - **Up** and **Down** move the light, and stop at the ends. A click on a row types it, and the keyboard stays
   in the field.
 - **Escape** closes the list and nothing else, until you type again. Shift-Return closes it and adds a line.
-- **Moving the caret** within the word keeps the list open, and leaving the word closes it.
+- **Moving the cursor** within the word keeps the list open, and leaving the word closes it.
 
 Where a track holds several Surfaces, their keys stand under each one's name. A key two of them have is typed in
 the form that names its own, `surface("Layer B").opacity`; where the two Surfaces share a name as well, its row
@@ -375,7 +392,7 @@ A Bool: `true` about as often as the percentage says, else `false`, drawn at eac
   `chance(50; a)` on the same beat is true too.
 - It is not a hit's [chance](#a-hits-chance), which decides whether the hit sends at all.
 
-### `truepick`, `trueshuffle`, `truerand`, `truechance`
+### `truepick(set)`, `trueshuffle(set)`, `truerand(a, b)`, `truechance(percent)`
 
 The same four, drawing differently every session. The plain functions repeat: open the set, launch it
 the same way, and the same values play. The `true` functions also mix in a seed qtable takes from the
@@ -643,6 +660,8 @@ An Int: how many hits of this lane have played since the launch, counting from 0
 - **A hyphen after it is part of the read**, as after a Surface key: `hit.n-1` is refused with "to subtract,
   write hit.n - 1". `hit.n+1` and `hit.n%8` need no spaces.
 - It counts as high as an Int goes and stays there.
+- **A row of a clip's script counts its own hits,** and its messages can also read `hit.note`, `hit.value`, `hit.length` and
+  `hit.level`: see [Marks](scripts.md#marks).
 
 ### `clip.phase`, `clip.beat`, `set.beat`, `set.tempo`
 
@@ -762,6 +781,43 @@ envelope takes a control from its envelope, and Surface controls sets an Enum, a
 A setter that writes nothing says so in the status bar, once per launch of the clip: its left side or a
 read on its right names nothing on the track, its right side has no value (`surface.gain /= 0`), or no
 option of the control has the value it gives. The lines below it still run.
+
+### In a clip's script
+
+[Scripts](scripts.md) tells how to write rows, and how **Add controls** makes the controls they name.
+
+A row of a clip's script sets a control with the same line, on the row itself or under it:
+
+```
+x in 1/4   surface.gain = 0.8
+0>1 in 4   surface.glow = hit.value
+x in 1
+  surface.cue += 1
+  /cue/go {surface.cue}
+```
+
+The line reads the same and works out the same. What differs is whose the control is. A message's setter takes the
+control as a hand would. A script's rows automate it, as an envelope of the clip does:
+
+- **From the clip's launch the script has every control its rows set.** Until a row
+  first sets one, it stays where it was; from then on it shows as automated.
+- **A hand takes it from the script,** and so does a setter in a message or a Triggers row. The control then stays
+  where the hand put it until Re-Enable Automation or the clip's next launch, even where the script hasn't set it yet.
+- **The script counts on meanwhile, unheard.** With `surface.cue += 1` at 3, a hand that moves Cue to 50 leaves the
+  count going: 4, 5, 6. Re-Enable Automation puts Cue where the count has come to, not at 51.
+- **So a hand can't reset a script's count.** In a message, `surface.cue += 1` goes on from wherever a hand left Cue.
+  In a script it doesn't: the row sets nothing that is heard until Re-Enable Automation. For a count that a hand resets, write
+  the setter in a message lane.
+- **An envelope of the same clip goes before the script.** What the rows set there does nothing, and the status bar says
+  so once a launch: "Clip 'verse': its envelope drives surface.gain; what its script sets there does nothing". Take the
+  envelope away and the next row sets the control; `+=` then goes on from where the envelope left it.
+- **An LFO adds to it,** and `+=` leaves the LFO out.
+- **Of two clips, the one launched last has the control.** A clip that stops, and a script edited so that it no longer
+  sets the control, leave it where it stands.
+- **On one beat the clip's hits go first, then the rows from the top.** So a row sends what the rows above it set, and
+  the value from before a row below it, on every output.
+- A `control` line's default can be read on the right of a set, as in a message. A control that the track lacks, has
+  two of, or has of another kind, isn't set.
 
 A setter is refused as a message is: the text stays in its field, the line outlined, and the status bar says why
 ("Message: Line 2: surface.gain takes a number"). So is a plain value that is none of an Enum's or a

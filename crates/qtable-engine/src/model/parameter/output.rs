@@ -13,9 +13,22 @@ pub enum SendMode {
     /// name, so v3.0 Stream sets load unchanged and v3.0 reads it as its own Stream.
     #[serde(rename = "Stream")]
     EveryFrame,
+    /// Send nothing, ever: not when moved, at Play or at Refresh. The control still holds a value,
+    /// takes lanes, mappings and LFOs, and is read by `{surface.key}` (decided 2027-01-01).
+    Off,
 }
 impl SendMode {
-    pub const ALL: [Self; 3] = [Self::Continuous, Self::OnRelease, Self::EveryFrame];
+    pub const ALL: [Self; 4] = [
+        Self::Continuous,
+        Self::OnRelease,
+        Self::EveryFrame,
+        Self::Off,
+    ];
+
+    /// Whether a control in this mode sends its value at all.
+    pub fn sends(self) -> bool {
+        self != Self::Off
+    }
 }
 impl std::fmt::Display for SendMode {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -23,6 +36,7 @@ impl std::fmt::Display for SendMode {
             Self::Continuous => "Continuous",
             Self::OnRelease => "On Release",
             Self::EveryFrame => "Every Frame",
+            Self::Off => "Off",
         })
     }
 }

@@ -1,7 +1,8 @@
-//! The clip editor's three tabs, as Live's Notes | Envelopes | MPE:
+//! The clip editor's tabs, as Live's Notes | Envelopes | MPE:
 //! **Overview**, the stacked lanes in
 //! `event_timeline`; **Envelopes**, one argument's lane at full height, chosen with the Device and
-//! Control choosers as in Live's clip view; and **Events**, only the clip's event lanes.
+//! Control choosers as in Live's clip view; **Events**, only the clip's event lanes; and **Script**, the
+//! clip's text (`script_tab`), which has no lanes.
 //! This module holds the choice (keyed by clip, so each clip remembers
 //! its own tab and envelope), the handlers that change it, and the view for the one lane; the
 //! point gestures are `point_gesture`'s, driven unchanged.
@@ -13,7 +14,7 @@ use crate::app::App;
 use crate::info::Id;
 #[cfg(any(test, feature = "dev-hooks"))]
 use qtable_engine::model::BeatTime;
-use qtable_engine::model::{ArgumentRef, ClipId, DeviceId, DeviceRef, Project, TrackId};
+use qtable_engine::model::{ArgumentRef, Clip, ClipId, DeviceId, DeviceRef, Project, TrackId};
 use std::collections::HashMap;
 
 mod canvas;
@@ -25,8 +26,8 @@ mod tabs;
 pub(super) use canvas::{Input, view};
 pub(super) use tabs::bar as tab_bar;
 
-/// The clip editor's tabs, in the bar's order. A clip seen for the first time opens on
-/// Overview (thread decision 2).
+/// The clip editor's tabs, in the bar's order. A clip whose tab nobody has chosen opens on
+/// Overview (thread decision 2), or on Script where a script is all it holds (`EditorTab::first`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub(crate) enum EditorTab {
     /// The clip's event lanes, Live's Notes tab for OSC events.
@@ -36,16 +37,28 @@ pub(crate) enum EditorTab {
     /// Every event and envelope lane stacked.
     #[default]
     Overview,
+    /// The clip's script, as text.
+    Script,
 }
 
 impl EditorTab {
-    pub(crate) const ALL: [Self; 3] = [Self::Events, Self::Envelopes, Self::Overview];
+    /// Where a clip opens until a tab is chosen for it (decided 2027-01-02).
+    fn first(clip: &Clip) -> Self {
+        if clip.has_lanes() || clip.script.trim().is_empty() {
+            Self::default()
+        } else {
+            Self::Script
+        }
+    }
+
+    pub(crate) const ALL: [Self; 4] = [Self::Events, Self::Envelopes, Self::Overview, Self::Script];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Events => "Events",
             Self::Envelopes => "Envelopes",
             Self::Overview => "Overview",
+            Self::Script => "Script",
         }
     }
 
@@ -54,6 +67,7 @@ impl EditorTab {
             Self::Events => Id::EditorTabEvents,
             Self::Envelopes => Id::EditorTabEnvelopes,
             Self::Overview => Id::EditorTabOverview,
+            Self::Script => Id::EditorTabScript,
         }
     }
 
@@ -63,6 +77,7 @@ impl EditorTab {
             Self::Events => "tab-events",
             Self::Envelopes => "tab-envelopes",
             Self::Overview => "tab-overview",
+            Self::Script => "tab-script",
         }
     }
 }
@@ -253,32 +268,45 @@ fn holds(project: &Project, track: TrackId, clip: ClipId) -> bool {
 /// Each clip's choice, so changing clips and coming back finds the same lane showing. Editor
 /// state is keyed by clip, not global, so several clips can later draw into one ruler.
 #[derive(Default)]
-pub(crate) struct Views(HashMap<(TrackId, ClipId), Choice>);
+pub(crate) struct Views {
+    /// What was chosen, a press on the tab that showed already included.
+    chosen: HashMap<(TrackId, ClipId), Choice>,
+    /// Where the clip on show opened. It stays there while it is on show, whatever an edit then adds or takes away:
+    /// only coming to a clip picks its first tab.
+    opened: Option<(TrackId, ClipId, EditorTab)>,
+}
 
 impl Views {
     pub(crate) fn choice(&self, project: &Project, track: TrackId, clip: ClipId) -> Choice {
-        let slot = project.track(track).and_then(|t| {
-            t.slots
-                .iter()
-                .position(|s| s.clip.as_ref().is_some_and(|c| c.id == clip))
-        });
-        self.0
-            .get(&(track, clip))
-            .map_or_else(Choice::default, |c| c.resolved(project, track, slot))
+        let mut slots = project.track(track).into_iter().flat_map(|t| &t.slots);
+        let slot = slots.position(|s| s.clip.as_ref().is_some_and(|c| c.id == clip));
+        if let Some(chosen) = self.chosen.get(&(track, clip)) {
+            return chosen.resolved(project, track, slot);
+        }
+        let opened = self.opened.filter(|(t, c, _)| (*t, *c) == (track, clip));
+        let first = || Some(EditorTab::first(project.clip(track, slot?)?));
+        let tab = opened.map(|(.., tab)| tab).or_else(first);
+        Choice {
+            tab: tab.unwrap_or_default(),
+            ..Choice::default()
+        }
+    }
+
+    /// Notes that `clip` comes on show, or that none does.
+    pub(super) fn open(&mut self, project: &Project, clip: Option<(TrackId, ClipId)>) {
+        self.opened = None;
+        self.opened = clip.map(|(track, id)| (track, id, self.choice(project, track, id).tab));
     }
 
     fn set(&mut self, track: TrackId, clip: ClipId, choice: Choice) {
-        if choice == Choice::default() {
-            self.0.remove(&(track, clip));
-        } else {
-            self.0.insert((track, clip), choice);
-        }
+        self.chosen.insert((track, clip), choice);
     }
 
     /// Forget clips the project no longer holds (a load, a deleted clip).
     pub(crate) fn retain_existing(&mut self, project: &Project) {
-        self.0
+        self.chosen
             .retain(|(track, clip), _| holds(project, *track, *clip));
+        self.opened = (self.opened).filter(|(track, clip, _)| holds(project, *track, *clip));
     }
 }
 
@@ -339,7 +367,7 @@ fn choose(app: &mut App, track: TrackId, slot: usize, choice: Choice) {
 /// A tab's press. Overview and Events share hit selections; entering Events drops hidden
 /// envelope content from the selection. Opening or leaving Envelopes changes which
 /// lanes show, so it goes through `choose`, as a chooser pick does. Envelopes opened without a
-/// remembered pick shows `first_pick`. The shown tab's press does nothing.
+/// remembered pick shows `first_pick`. The shown tab's press only makes it the one chosen.
 pub(crate) fn choose_tab(app: &mut App, track: TrackId, slot: usize, tab: EditorTab) {
     app.close_overlay();
     let Some(id) = super::clip_panel_update::clip(app.project(), track, slot).map(|c| c.id) else {
@@ -347,6 +375,7 @@ pub(crate) fn choose_tab(app: &mut App, track: TrackId, slot: usize, tab: Editor
     };
     let old = current(app, track, slot);
     if old.tab == tab {
+        app.clip_view.editor.views.set(track, id, old);
         return;
     }
     let mut choice = Choice { tab, ..old.clone() };

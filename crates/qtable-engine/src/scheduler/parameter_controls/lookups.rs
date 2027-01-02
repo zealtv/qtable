@@ -93,11 +93,7 @@ pub(in crate::scheduler) fn add_parameters(
                 OscAddress::Relative(format!("/rel/{n}"))
             },
             fields,
-            send_mode: if n % 2 == 0 {
-                SendMode::Continuous
-            } else {
-                SendMode::OnRelease
-            },
+            send_mode: [SendMode::Continuous, SendMode::OnRelease, SendMode::Off][n % 3],
             description: String::new(),
             source: None,
         });

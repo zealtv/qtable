@@ -20,6 +20,11 @@
 //! written only while it isn't 100, and only then does the file say version 4. The section's `theme`
 //! joined version 4 before any release wrote one: a name, written only while it isn't Dark.
 //!
+//! Version 5 adds the `launch` section, whose `select_on_launch` is on by default (decided 2027-01-01), by
+//! the same rule: the section is written only while that is off, and only then does the file say version 5.
+//! The Display section's `highlight_script` (the Script tab's Highlight, on by default) joined version 5
+//! before any release wrote one: written only while it is off.
+//!
 //! The first builds stored an unversioned `(remote: {...})` in `settings.ron`. Newer builds
 //! read that shape once, when `config.ron` does not exist yet, and write only `config.ron`. They
 //! never touch `settings.ron`, so a build from before the version keeps working beside them.
@@ -33,19 +38,22 @@ use crate::theme_setting::ThemeChoice;
 
 /// The newest settings format this build reads. It writes the lowest that holds the settings
 /// (`Settings::version`).
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(super) struct Settings {
     pub midi: Midi,
     pub display: Display,
+    pub launch: Launch,
 }
 
 impl Settings {
     /// The lowest format that holds these settings, so a build that does not know a section
     /// still reads a file that never needed it.
     fn version(&self) -> u32 {
-        if self.display.zoom != FULL_SIZE || !is_dark(&self.display.theme) {
+        if !self.launch.is_default() || !self.display.highlight_script {
+            5
+        } else if self.display.zoom != FULL_SIZE || !is_dark(&self.display.theme) {
             4
         } else if !self.display.show_other_envelopes {
             3
@@ -77,6 +85,9 @@ pub(super) struct Display {
     /// the file has it, as the zoom is.
     #[serde(default = "dark", skip_serializing_if = "is_dark")]
     pub theme: String,
+    /// Whether a clip's script is lit as it plays. On by default; version 5 only, and written only while off.
+    #[serde(default = "shown", skip_serializing_if = "is_shown")]
+    pub highlight_script: bool,
 }
 
 impl Default for Display {
@@ -86,6 +97,7 @@ impl Default for Display {
             show_other_envelopes: true,
             zoom: FULL_SIZE,
             theme: dark(),
+            highlight_script: true,
         }
     }
 }
@@ -126,6 +138,33 @@ impl Display {
     }
 }
 
+/// What a launch does besides launching, whichever project is open. Version 5 only.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Launch {
+    /// Whether launching a clip, a group's slot or a scene also selects it.
+    #[serde(default = "selects")]
+    pub select_on_launch: bool,
+}
+
+impl Default for Launch {
+    fn default() -> Self {
+        Self {
+            select_on_launch: selects(),
+        }
+    }
+}
+
+fn selects() -> bool {
+    true
+}
+
+impl Launch {
+    fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Midi {
@@ -144,6 +183,9 @@ struct Stored {
     /// Version 2 and later; left out while it holds the defaults.
     #[serde(default, skip_serializing_if = "Display::is_default")]
     display: Display,
+    /// Version 5 and later; left out while it holds the defaults.
+    #[serde(default, skip_serializing_if = "Launch::is_default")]
+    launch: Launch,
 }
 
 /// Only the version, read first so a newer file's unknown sections cannot hide it.
@@ -213,6 +255,7 @@ fn parse(text: &str) -> Result<Settings, String> {
             Ok(Settings {
                 midi: stored.midi,
                 display: stored.display,
+                launch: stored.launch,
             })
         }
         _ => Err(unreadable("unknown settings version")),
@@ -229,7 +272,7 @@ pub(super) fn load(location: &Location) -> Result<Settings, String> {
     let old: Unversioned = ron::from_str(&text).map_err(unreadable)?;
     Ok(Settings {
         midi: Midi { remote: old.remote },
-        display: Display::default(),
+        ..Settings::default()
     })
 }
 
@@ -242,6 +285,7 @@ pub(super) fn save(path: &Path, settings: &Settings) -> Result<(), String> {
             version: settings.version(),
             midi: settings.midi.clone(),
             display: settings.display.clone(),
+            launch: settings.launch.clone(),
         };
         let text = ron::ser::to_string_pretty(&stored, ron::ser::PrettyConfig::default())?;
         let temporary = path.with_extension(format!("{}.tmp", std::process::id()));
@@ -562,6 +606,82 @@ mod tests {
         assert_eq!(before.version, 3);
     }
 
+    /// The whole file as a version-4 build reads it, after its header check.
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    #[allow(dead_code)]
+    struct StoredV4 {
+        version: u32,
+        #[serde(default)]
+        midi: Midi,
+        #[serde(default)]
+        display: Display,
+    }
+
+    #[test]
+    fn select_on_launch_is_on_in_every_older_file() {
+        assert!(Settings::default().launch.select_on_launch);
+        let dir = Dir::new("launch-old-file");
+        let location = dir.location();
+        for old in [
+            "(version: 1, midi: (remote: {\"Pad\": true}))",
+            "(version: 2, display: (meter: RasterScope))",
+            "(version: 3, display: (show_other_envelopes: false))",
+            "(version: 4, display: (zoom: 125, theme: \"Light\"))",
+            "(version: 5, launch: ())",
+        ] {
+            fs::write(&location.current, old).unwrap();
+            let settings = load(&location).unwrap();
+            assert!(settings.launch.select_on_launch, "{old}");
+        }
+        let _ = fs::remove_file(&location.current);
+        fs::write(location.legacy.as_ref().unwrap(), "(remote: {})").unwrap();
+        assert!(load(&location).unwrap().launch.select_on_launch);
+    }
+
+    #[test]
+    fn select_on_launch_off_is_version_5_and_on_the_file_stays_what_a_version_4_build_reads() {
+        let dir = Dir::new("launch");
+        let location = dir.location();
+        let mut settings = with_port("Pad", true);
+        settings.display.zoom = 125;
+        settings.launch.select_on_launch = false;
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 5"), "{text}");
+        assert!(text.contains("select_on_launch: false"), "{text}");
+        assert!(ron::from_str::<StoredV4>(&text).is_err(), "{text}");
+        assert_eq!(load(&location).unwrap(), settings);
+
+        settings.launch.select_on_launch = true;
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(!text.contains("launch"), "{text}");
+        let before: StoredV4 = ron::from_str(&text).unwrap();
+        assert_eq!(before.version, 4);
+    }
+
+    #[test]
+    fn highlight_off_is_version_5_and_on_the_file_stays_what_a_version_4_build_reads() {
+        let dir = Dir::new("highlight");
+        let location = dir.location();
+        let mut settings = with_port("Pad", true);
+        assert!(settings.display.highlight_script);
+        settings.display.zoom = 125;
+        settings.display.highlight_script = false;
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 5"), "{text}");
+        assert!(text.contains("highlight_script: false"), "{text}");
+        assert_eq!(load(&location).unwrap(), settings);
+
+        settings.display.highlight_script = true;
+        save(&location.current, &settings).unwrap();
+        let text = fs::read_to_string(&location.current).unwrap();
+        assert!(text.contains("version: 4"), "{text}");
+        assert!(!text.contains("highlight"), "{text}");
+    }
+
     #[test]
     fn saved_file_names_its_version_and_a_midi_section() {
         let dir = Dir::new("shape");
@@ -611,7 +731,7 @@ mod tests {
         let dir = Dir::new("newer");
         let location = dir.location();
         // A newer build may add sections this one does not know.
-        let newer = "(version: 5, midi: (remote: {\"Pad\": true}), osc: (port: 9000))";
+        let newer = "(version: 6, midi: (remote: {\"Pad\": true}), osc: (port: 9000))";
         fs::write(&location.current, newer).unwrap();
         let error = load(&location).unwrap_err();
         assert!(error.contains("written by a newer qtable"), "{error}");

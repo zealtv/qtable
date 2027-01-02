@@ -51,6 +51,8 @@ mod replace_range;
 mod report;
 mod routes;
 mod scenes;
+mod script_controls;
+pub use script_controls::missing_controls;
 mod surface;
 mod triggers;
 use groups::get_group;
@@ -388,6 +390,14 @@ pub enum ProjectEdit {
         slot: usize,
         text: String,
     },
+    /// Make a clip in an empty slot that holds `script`, as a script preset dropped there does: one bar
+    /// with Loop on, called `name`. Any text is taken, as `SetClipScript` takes it.
+    CreateScriptClip {
+        track: TrackId,
+        slot: usize,
+        name: String,
+        script: String,
+    },
     /// Capture to Clip: each argument of `track`'s devices, at the value given (a client
     /// passes the value in force: `Command::CaptureToClip` resolves it), becomes a one-point
     /// envelope in a new clip or an existing one (`CaptureDestination`). The report names the
@@ -493,6 +503,21 @@ pub enum ProjectEdit {
     RenameClips {
         clips: Vec<(TrackId, usize)>,
         name: String,
+    },
+    /// Gives the clip this script in place of the one it has; empty takes it away. Any text is taken
+    /// and kept word for word, one that can't be read too (`clip_script::unplayable` says why). In a clip with no
+    /// lanes, the first that has anything to play turns Loop on.
+    SetClipScript {
+        track: TrackId,
+        slot: usize,
+        script: String,
+    },
+    /// Gives a track those of `controls`, the `control` lines of a script, that none of its Surfaces has
+    /// (`missing_controls`): on its first Surface, or on a new one, at Send Mode Off. No control that is
+    /// there changes. Refused if none is missing, and if an event of the Surface has the name of one.
+    AddControls {
+        track: TrackId,
+        controls: Vec<crate::script::ControlLine>,
     },
     SetClipMarkers {
         track: TrackId,
@@ -982,6 +1007,12 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
         ProjectEdit::CreateMessageClip { track, slot, text } => {
             report = messages::create_clip(project, track, slot, &text)?
         }
+        ProjectEdit::CreateScriptClip {
+            track,
+            slot,
+            name,
+            script,
+        } => clips::create_scripted(project, track, slot, &name, script)?,
         ProjectEdit::CaptureToClip {
             track,
             values,
@@ -1027,6 +1058,14 @@ fn apply_inner(project: &mut Project, edit: ProjectEdit) -> Result<EditReport, M
             }
         }
         ProjectEdit::RenameClip { track, slot, name } => clips::rename(project, track, slot, name)?,
+        ProjectEdit::SetClipScript {
+            track,
+            slot,
+            script,
+        } => clips::set_script(project, track, slot, script)?,
+        ProjectEdit::AddControls { track, controls } => {
+            report = script_controls::add(project, track, &controls)?;
+        }
         ProjectEdit::RenameClips {
             clips: targets,
             name,

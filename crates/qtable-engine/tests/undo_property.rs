@@ -111,6 +111,7 @@ kinds!(
     MoveScene,
     CreateClip,
     CreateMessageClip,
+    CreateScriptClip,
     CaptureToClip,
     DeleteClip,
     DeleteClips,
@@ -124,6 +125,8 @@ kinds!(
     RecolourClip,
     RecolourClips,
     RenameClip,
+    SetClipScript,
+    AddControls,
     RenameClips,
     SetClipMarkers,
     SetClipLength,
@@ -209,6 +212,7 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::MoveScene { .. } => Kind::MoveScene,
         ProjectEdit::CreateClip { .. } => Kind::CreateClip,
         ProjectEdit::CreateMessageClip { .. } => Kind::CreateMessageClip,
+        ProjectEdit::CreateScriptClip { .. } => Kind::CreateScriptClip,
         ProjectEdit::CaptureToClip { .. } => Kind::CaptureToClip,
         ProjectEdit::DeleteClip { .. } => Kind::DeleteClip,
         ProjectEdit::DeleteClips { .. } => Kind::DeleteClips,
@@ -222,6 +226,8 @@ fn kind_of(edit: &ProjectEdit) -> Kind {
         ProjectEdit::RecolourClip { .. } => Kind::RecolourClip,
         ProjectEdit::RecolourClips { .. } => Kind::RecolourClips,
         ProjectEdit::RenameClip { .. } => Kind::RenameClip,
+        ProjectEdit::SetClipScript { .. } => Kind::SetClipScript,
+        ProjectEdit::AddControls { .. } => Kind::AddControls,
         ProjectEdit::RenameClips { .. } => Kind::RenameClips,
         ProjectEdit::SetClipMarkers { .. } => Kind::SetClipMarkers,
         ProjectEdit::SetClipLength { .. } => Kind::SetClipLength,
@@ -1117,6 +1123,15 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 text: format!("/{} {}", rng.word(), rng.below(100)),
             }
         }
+        Kind::CreateScriptClip => {
+            let (track, slot) = *rng.pick(&v.empty_slots())?;
+            ProjectEdit::CreateScriptClip {
+                track,
+                slot,
+                name: rng.word(),
+                script: format!("x... /{} {}", rng.word(), rng.below(100)),
+            }
+        }
         Kind::CaptureToClip => {
             let track = *rng.pick(&probed)?;
             let slots = p.track(track)?.slots.len();
@@ -1273,6 +1288,26 @@ fn generate(kind: Kind, p: &Project, rng: &mut Rng) -> Option<ProjectEdit> {
                 track,
                 slot,
                 name: rng.word(),
+            }
+        }
+        Kind::SetClipScript => {
+            let (track, slot) = *rng.pick(&clips)?;
+            ProjectEdit::SetClipScript {
+                track,
+                slot,
+                script: format!("{}\n{}", rng.word(), rng.word()),
+            }
+        }
+        Kind::AddControls => {
+            let text = [
+                "control busy 70 0..100\ncontrol pos 0.5 0.5",
+                "control shape saw, sine\ncontrol double off",
+                "control cutoff 0.5\ncontrol busy 0.5",
+            ];
+            let read = qtable_engine::script::read(rng.pick(&text)?);
+            ProjectEdit::AddControls {
+                track: rng.pick(&clips)?.0,
+                controls: read.ok()?.controls().to_vec(),
             }
         }
         Kind::RenameClips => {

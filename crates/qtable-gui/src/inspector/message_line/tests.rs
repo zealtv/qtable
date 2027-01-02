@@ -488,6 +488,31 @@ fn an_envelope_lane_names_its_argument_in_automation_red_and_a_point_gives_its_v
     );
 }
 
+/// A parameter whose Send Mode is Off keeps its address, all of it dim (decided 2027-01-01).
+#[test]
+fn an_envelope_lane_of_a_parameter_on_off_dims_its_whole_address() {
+    let mut project = project();
+    let ids: Vec<_> = project.definitions.iter().map(|d| d.id).collect();
+    for id in ids {
+        let parameters = &mut project.definitions.get_mut(id).unwrap().parameters;
+        for parameter in parameters.iter_mut() {
+            parameter.send_mode = SendMode::Off;
+        }
+    }
+    let lane = lanes::Identity::Envelope(argument("opacity", "value"));
+    let lane = line(&project, &header(&project, lane)).unwrap();
+    assert_eq!(
+        inks(&lane),
+        [
+            "Output /all dim",
+            "Track /point dim",
+            "Control Surface /one dim",
+            "Param /opacity dim"
+        ]
+    );
+    assert_eq!(lane.text(), "/all/point/one/opacity opacity");
+}
+
 #[test]
 fn a_parameter_with_two_arguments_sends_both_the_other_at_its_current_value_dim() {
     let project = project();

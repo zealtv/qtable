@@ -216,6 +216,7 @@ fn published_position_follows_the_origin() {
         next_follow_beat: None,
         queued_follow_slot: None,
         lanes: vec![],
+        script: None,
     };
     assert_eq!(published.position_at(BeatTime(7 * BEAT)), BeatTime(BEAT));
     assert_eq!(

@@ -140,7 +140,7 @@ pub(super) fn sent_messages(packet: &OscPacket, refers: Option<&Refers>) -> u64 
 }
 
 /// One reference of a planned send: the argument it fills and what of the Surface it reads.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ReferenceRead {
     /// Where the line that holds it sits in its block.
     line: usize,
@@ -152,7 +152,7 @@ pub struct ReferenceRead {
 }
 
 /// How a value read at a hit's beat becomes what the message sends, held apart from the project.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 enum Source {
     /// A parameter's argument: its key as the Surface's stored values name it, and how the Surface
     /// converts it.
@@ -266,12 +266,44 @@ pub struct Worked {
     reads: Vec<WorkedRead>,
 }
 
-#[derive(Clone, Debug)]
-struct WorkedRead {
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct WorkedRead {
     reference: Reference,
     read: ReferenceRead,
     /// What the project's stored value gives: what it reads where nothing says otherwise.
     stored: ReadValue,
+}
+
+impl WorkedRead {
+    /// What `reference` names on `track`, or why it names nothing.
+    pub(super) fn of(
+        track: &Track,
+        definitions: &crate::model::Definitions,
+        reference: &Reference,
+    ) -> Result<Self, ReferenceError> {
+        let resolved = track.resolve_read(definitions, reference)?;
+        Ok(Self {
+            reference: reference.clone(),
+            read: ReferenceRead::of(track, &resolved, 0, 0),
+            stored: resolved.stored(),
+        })
+    }
+
+    /// What it gives at the musical instant `musical`.
+    pub(super) fn standing(&self, values: &Values, musical: Instant) -> ReadValue {
+        self.given(read_at(values, &self.read, musical))
+    }
+
+    fn given(&self, read: Read) -> ReadValue {
+        ReadValue {
+            ty: self.stored.ty,
+            value: match read {
+                Read::Planned => self.stored.value.clone(),
+                Read::Value(value) => Some(value),
+                Read::Nothing => None,
+            },
+        }
+    }
 }
 
 impl Worked {
@@ -287,19 +319,7 @@ impl Worked {
             .reads
             .iter()
             .find(|read| read.reference == *reference)?;
-        Some(
-            match read_fixed((values, fixed), &read.read, self.line, musical) {
-                Read::Planned => read.stored.clone(),
-                Read::Value(value) => ReadValue {
-                    ty: read.stored.ty,
-                    value: Some(value),
-                },
-                Read::Nothing => ReadValue {
-                    ty: read.stored.ty,
-                    value: None,
-                },
-            },
-        )
+        Some(read.given(read_fixed((values, fixed), &read.read, self.line, musical)))
     }
 }
 
@@ -328,20 +348,7 @@ impl SkippedSend {
     /// there but the reference still names nothing, the resolver's reason: "…: two Surfaces on
     /// this track have a parameter 'opacity'".
     pub fn text(&self) -> String {
-        let why = match &self.why {
-            ReferenceError::NoParameter { .. } | ReferenceError::NoVariable { .. } => {
-                format!("no {} on this track", self.reference)
-            }
-            // Without the names there are, which the typed check lists.
-            ReferenceError::NoSurfaceNamed { name, .. } => {
-                format!("no Surface '{name}' on this track")
-            }
-            // Nor the options there are.
-            ReferenceError::NoOption { control, value, .. } => {
-                format!("{control} has no option {value}")
-            }
-            other => other.to_string(),
-        };
+        let why = why_shown(&self.reference, &self.why);
         let whose = match self.clip {
             Some(_) => format!("Clip '{}'", self.clip_name),
             None => format!("Row '{}'", self.clip_name),
@@ -351,6 +358,24 @@ impl SkippedSend {
         } else {
             format!("{whose} skipped line {} {}: {why}", self.line, self.address)
         }
+    }
+}
+
+/// Why `reference` gave nothing, as the line that tells of a skipped send says it.
+pub(super) fn why_shown(reference: &str, why: &ReferenceError) -> String {
+    match why {
+        ReferenceError::NoParameter { .. } | ReferenceError::NoVariable { .. } => {
+            format!("no {reference} on this track")
+        }
+        // Without the names there are, which the typed check lists.
+        ReferenceError::NoSurfaceNamed { name, .. } => {
+            format!("no Surface '{name}' on this track")
+        }
+        // Nor the options there are.
+        ReferenceError::NoOption { control, value, .. } => {
+            format!("{control} has no option {value}")
+        }
+        other => other.to_string(),
     }
 }
 

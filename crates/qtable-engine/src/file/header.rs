@@ -131,27 +131,27 @@ mod tests {
         WHOLE.set(0);
         parse(source).unwrap();
         assert_eq!(WHOLE.get(), 0);
-        assert_eq!(version("(version: 34, project: (tempo: ~~~"), Some(34));
+        assert_eq!(version("(version: 35, project: (tempo: ~~~"), Some(35));
     }
 
     #[test]
     fn only_the_files_own_version_counts_wherever_it_stands() {
         for (source, own) in [
-            ("(version: 34, project: ())", Some(34)),
-            ("// version: 7\n(/* version: 8, */ version: 34)", Some(34)),
-            ("(r#version: 34)", Some(34)),
-            ("#![enable(implicit_some)]\n(version: 34)", Some(34)),
-            ("Header(version: 34)", Some(34)),
+            ("(version: 35, project: ())", Some(35)),
+            ("// version: 7\n(/* version: 8, */ version: 35)", Some(35)),
+            ("(r#version: 35)", Some(35)),
+            ("#![enable(implicit_some)]\n(version: 35)", Some(35)),
+            ("Header(version: 35)", Some(35)),
             (
-                "(project: (name: \"version: 7\", version: 8), version: 34)",
-                Some(34),
+                "(project: (name: \"version: 7\", version: 8), version: 35)",
+                Some(35),
             ),
             ("(project: (version: 8), other: [(version: 9)])", None),
-            ("(\"version: 7\": 1, version: 34)", None),
-            ("(version: \"34\")", None),
+            ("(\"version: 7\": 1, version: 35)", None),
+            ("(version: \"35\")", None),
             ("(version: -1)", None),
-            ("Other(version: 34)", None),
-            ("version: 34", None),
+            ("Other(version: 35)", None),
+            ("version: 35", None),
             ("", None),
         ] {
             assert_eq!(version(source), own, "{source}");
@@ -160,36 +160,36 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_read_gives_the_error_it_gave() {
-        let good = "(version: 34, project: ())";
+        let good = "(version: 35, project: ())";
         assert!(parse(good).is_ok());
         for source in [
             // Read either way.
-            "(project: (), version: 34)",
-            "// version: 7\n(version: 34, project: ())",
+            "(project: (), version: 35)",
+            "// version: 7\n(version: 35, project: ())",
             // No version, or none that is a number.
             "(project: ())",
-            "(project: (version: 34))",
-            "(version: \"34\", project: ())",
+            "(project: (version: 35))",
+            "(version: \"35\", project: ())",
             "(version: -1, project: ())",
-            "(version: 34.5, project: ())",
+            "(version: 35.5, project: ())",
             "(version: 4294967296, project: ())",
-            "(version: 34, version: 34, project: ())",
-            "(version: 34, project: (), version: 31)",
+            "(version: 35, version: 35, project: ())",
+            "(version: 35, project: (), version: 31)",
             // Another format, and one whose set is broken as well.
-            "(version: 35, project: ())",
+            "(version: 36, project: ())",
             "(version: 23, project: ())",
-            "(version: 35, project: (tempo: ~~~))",
+            "(version: 36, project: (tempo: ~~~))",
             "(version: 31, project: (lane_label: 3))",
             // Broken before the version, after it, and at the end.
-            "(~~~ version: 34, project: ())",
-            "(version: 34, project: (tempo: ~~~))",
-            "(version: 34, project: (nothing: 3))",
-            "(version: 34, project: (), more: 3)",
-            "(version: 34, project: (tempo: (120.0)",
-            "(version: 34, project: ()) more",
-            "(version: 34, project: (name: \"open))",
-            "(version: 34 project: ())",
-            "(version: 34)",
+            "(~~~ version: 35, project: ())",
+            "(version: 35, project: (tempo: ~~~))",
+            "(version: 35, project: (nothing: 3))",
+            "(version: 35, project: (), more: 3)",
+            "(version: 35, project: (tempo: (120.0)",
+            "(version: 35, project: ()) more",
+            "(version: 35, project: (name: \"open))",
+            "(version: 35 project: ())",
+            "(version: 35)",
             "()",
             "",
         ] {

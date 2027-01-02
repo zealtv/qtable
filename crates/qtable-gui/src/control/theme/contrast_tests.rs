@@ -94,13 +94,16 @@ const PAIRS: &[(&str, &[&str])] = &[
         &["field_background", "detail_view_background"],
     ),
     ("match_ink", &["control_background", "surface_highlight"]),
-    ("notice_ink", &["strip_background", "surface_highlight"]),
+    (
+        "notice_ink",
+        &["strip_background", "surface_highlight", "field_background"],
+    ),
     (
         "activity_ink",
         &["detail_view_background", "surface_background"],
     ),
     ("pad_name", &["pad_background", "pad_light"]),
-    ("pad_foreground", &["pad_background"]),
+    ("pad_foreground", &["pad_background", "field_background"]),
     ("pad_hit_ink", &["pad_hit"]),
     (
         "clip_text",
@@ -125,6 +128,7 @@ const PAIRS: &[(&str, &[&str])] = &[
             "pad_background",
         ],
     ),
+    ("edit_ink", &["field_background", "detail_view_background"]),
     (
         "selection_ink",
         &[
@@ -137,7 +141,10 @@ const PAIRS: &[(&str, &[&str])] = &[
             "selection_background",
         ],
     ),
-    ("value_ink", &["value_box", "selection_background"]),
+    (
+        "value_ink",
+        &["value_box", "selection_background", "field_background"],
+    ),
     // Marks and frames that say how something stands.
     (
         "mark_frame",
@@ -313,6 +320,7 @@ const QUIET: &[&str] = &[
     "deactivated_clip_foreground",
     "wash_ink",
     "shade_ink",
+    "step_wash",
     "load_well",
     "lane_grid",
     "lane_rule",

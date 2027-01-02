@@ -390,6 +390,55 @@ pub(crate) fn reveal_vertical<T>(
     }
 }
 
+/// As `reveal_vertical`, for a list whose rows aren't all of a height: it finds the container `row` in `target` first.
+pub(crate) fn reveal_row<T: 'static>(
+    target: widget::Id,
+    row: widget::Id,
+) -> impl widget::Operation<T> {
+    struct Find {
+        target: widget::Id,
+        row: widget::Id,
+        /// Where the list's content starts, and the row.
+        content: f32,
+        found: Option<Rectangle>,
+    }
+    impl<T: 'static> widget::Operation<T> for Find {
+        fn traverse(&mut self, children: &mut dyn FnMut(&mut dyn widget::Operation<T>)) {
+            children(self);
+        }
+        fn container(&mut self, id: Option<&widget::Id>, bounds: Rectangle) {
+            if id == Some(&self.row) {
+                self.found = Some(bounds);
+            }
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&widget::Id>,
+            _: Rectangle,
+            content: Rectangle,
+            _: Vector,
+            _: &mut dyn widget::operation::Scrollable,
+        ) {
+            if id == Some(&self.target) {
+                self.content = content.y;
+            }
+        }
+        fn finish(&self) -> widget::operation::Outcome<T> {
+            self.found.map_or(widget::operation::Outcome::None, |row| {
+                let top = row.y - self.content;
+                let reveal = reveal_vertical(self.target.clone(), top, row.height);
+                widget::operation::Outcome::Chain(Box::new(reveal))
+            })
+        }
+    }
+    Find {
+        target,
+        row,
+        content: 0.0,
+        found: None,
+    }
+}
+
 #[cfg(test)]
 mod align_tests {
     use super::{Unless, align};

@@ -38,7 +38,11 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
         Message::Device(crate::device_chain::Action::Triggers(
             crate::device_chain::triggers_face::Action::Draft(key, _)
             | crate::device_chain::triggers_face::Action::Paste(key, _)
-            | crate::device_chain::triggers_face::Action::Lines(key, ..),
+            | crate::device_chain::triggers_face::Action::Lines(key, ..)
+            | crate::device_chain::triggers_face::Action::Ask(crate::browser::reference::Asked {
+                key,
+                ..
+            }),
         )) => Some(*key),
         Message::TempoChanged(_) => Some(DraftKey::Tempo),
         Message::SignatureChanged(key, _) => Some(*key),
@@ -48,7 +52,8 @@ pub(crate) fn changed_field(message: &Message) -> Option<DraftKey> {
         Message::Inspector(
             inspector::Message::Draft(key, _)
             | inspector::Message::SceneDraft(key, _)
-            | inspector::Message::Lines(key, ..),
+            | inspector::Message::Lines(key, ..)
+            | inspector::Message::Ask(crate::browser::reference::Asked { key, .. }),
         ) => Some(*key),
         Message::Outputs(message) => crate::update::outputs::changed(message),
         Message::Map(crate::map_mode::Action::FieldChanged(id, cell, _)) => {

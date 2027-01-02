@@ -1,0 +1,3 @@
+-- A melody in D minor, two bars long.
+-- Change the notes first: _ holds the note before it, and . is a rest.
+d f a _ g f e _  d _ c e d _ _ .   in 8   /note {hit.note} {ms(hit.length)}

@@ -65,6 +65,31 @@ type Input = text_input::State<<Renderer as iced::advanced::text::Renderer>::Par
 /// Something made of the text a field holds.
 pub(super) type OfText<'a, T> = dyn Fn(&str) -> T + 'a;
 
+/// What an offer is typed with: the field's own parts.
+struct Typed<'b, 'a, M> {
+    completing: &'b Completing<'a, M>,
+    input: &'b mut Input,
+    value: &'b mut text_input::Value,
+    on_input: &'b (dyn Fn(String) -> M + 'a),
+}
+
+impl<'a, M> completion::Host<'a, M> for Typed<'_, 'a, M> {
+    fn completing(&self) -> &Completing<'a, M> {
+        self.completing
+    }
+    fn line(&self) -> Option<String> {
+        self.input.is_focused().then(|| self.value.to_string())
+    }
+    fn put(&mut self, line: &str, caret: usize, shell: &mut Shell<'_, M>) {
+        if line != self.value.to_string() {
+            shell.publish((self.on_input)(line.to_owned()));
+        }
+        *self.value = text_input::Value::new(line);
+        let before = text_input::Value::new(&line[..caret]).len();
+        self.input.move_cursor_to(before);
+    }
+}
+
 /// What a line of a stack publishes for the keys it answers itself (module docs). `None`
 /// leaves that key to the input and the window, as in any field.
 #[derive(Clone)]
@@ -277,7 +302,7 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
             state, children, ..
         } = tree;
         let list = children[0].state.downcast_mut::<completion::State>();
-        let mut line = completion::Line {
+        let mut line = Typed {
             completing,
             input: state.downcast_mut(),
             value: &mut self.value,
@@ -340,17 +365,20 @@ impl<'a, M: Clone + 'a> TextField<'a, M> {
             state, children, ..
         } = tree;
         let list = children[0].state.downcast_mut::<completion::State>();
+        let input = state.downcast_ref::<Input>();
         if edited || list.is_open() {
-            let input = state.downcast_ref::<Input>();
             let caret = match input.cursor().state(&self.value) {
-                text_input::cursor::State::Index(at) if input.is_focused() => {
-                    Some(self.value.until(at).to_string().len())
+                text_input::cursor::State::Index(_) if input.is_focused() => {
+                    Some(caret_of(input, &self.value))
                 }
                 _ => None,
             };
             list.follow(completing, &self.value.to_string(), caret, edited);
         }
         list.tell(completing, shell);
+        let line = input.is_focused().then(|| self.value.to_string());
+        let at = (line.as_deref()).map(|line| (line, caret_of(input, &self.value)));
+        list.tell_word(completing, at, shell);
     }
 
     /// The state of the list, held beside the inner input's own.
@@ -389,6 +417,29 @@ fn withhold_text(event: &Event) -> Option<Event> {
             repeat: *repeat,
         })
     })
+}
+
+/// The byte of `value` that the caret stands before; a selection's moving end is its caret.
+fn caret_of(input: &Input, value: &text_input::Value) -> usize {
+    let at = match input.cursor().state(value) {
+        text_input::cursor::State::Index(at) => at,
+        text_input::cursor::State::Selection { end, .. } => end,
+    };
+    value.until(at).to_string().len()
+}
+
+/// Whether `event` is ⌘?, wherever the keyboard has its ?, and Shift goes with it on most.
+fn asks(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::Keyboard(keyboard::Event::KeyPressed {
+            modified_key,
+            modifiers,
+            repeat: false,
+            ..
+        }) if modified_key.as_ref() == keyboard::Key::Character("?")
+            && modifiers.difference(keyboard::Modifiers::SHIFT) == keyboard::Modifiers::COMMAND
+    )
 }
 
 fn is_enter_press(event: &Event) -> bool {
@@ -467,6 +518,18 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for TextField<'a, M> {
                 return;
             }
             self.catch_up(tree, (layout, cursor), renderer, clipboard, viewport);
+        }
+        if press.is_some()
+            && asks(event)
+            && let Some(completing) = &self.completing
+        {
+            let caret = caret_of(tree.state.downcast_ref(), &self.value);
+            if let Some(message) = completing.ask(&self.value.to_string(), caret) {
+                shell.publish(message);
+                shell.capture_event();
+                self.handed = true;
+                return;
+            }
         }
         if let Some(press) = press {
             // The first of a frame has been by the list already. One scrolled out of sight takes none.
@@ -576,20 +639,25 @@ impl<'a, M: Clone + 'a> Widget<M, Theme, Renderer> for TextField<'a, M> {
             let text = layout.children().next()?.bounds();
             // Scrolled out of sight, it has nothing to hang a list by.
             viewport.intersection(&bounds)?;
-            return completion::overlay(
-                children[0].state.downcast_mut(),
-                completion::Field {
-                    line: completion::Line {
-                        completing,
-                        input: state.downcast_mut(),
-                        value: &mut self.value,
-                        on_input: &**on_input,
-                    },
-                    bounds: bounds + translation,
-                    text: text + translation,
-                    face: self.face,
-                },
-            );
+            let typed = Typed {
+                completing,
+                input: state.downcast_mut(),
+                value: &mut self.value,
+                on_input: &**on_input,
+            };
+            let (bounds, text, face) = (bounds + translation, text + translation, self.face);
+            let place = |line: &str, word: usize, caret: usize| {
+                // The field scrolls its text to keep the caret in sight.
+                let to = |end: usize| super::measure::width(&line[..end], face);
+                let scrolled = (to(caret) + 5.0 - text.width).max(0.0);
+                let x = (text.x + to(word) - scrolled).max(bounds.x);
+                Some(Rectangle {
+                    x,
+                    width: 0.0,
+                    ..bounds
+                })
+            };
+            return completion::overlay(children[0].state.downcast_mut(), typed, place);
         }
         Widget::<M, Theme, Renderer>::overlay(
             &mut self.input,

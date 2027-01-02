@@ -20,6 +20,16 @@ pub const CORNER_CONTROL: f32 = 1.0;
 pub const FOCUS_BRACKET_ARM: f32 = 4.0;
 /// Logical pixels chosen for qtable, rather than measurements of Live's font.
 pub const TEXT_SIZE: u32 = 11;
+/// Many lines of text to type in (`control/tall_text.rs`): the letters and the rows they stand on, the column of
+/// line numbers, and the space about the text. qtable's own choices, 2027-01-01.
+pub const TALL_TEXT_SIZE: f32 = 12.0;
+pub const TALL_TEXT_ROW: f32 = 16.0;
+pub const TALL_TEXT_GUTTER: f32 = 30.0;
+pub const TALL_TEXT_INSET: f32 = 4.0;
+/// Its line numbers, the space right of them, and the bar left of a marked one's.
+pub const TALL_TEXT_NUMBER_SIZE: f32 = 10.0;
+pub const TALL_TEXT_NUMBER_INSET: f32 = 6.0;
+pub const TALL_TEXT_BAR: f32 = 2.0;
 /// A popup of full message text: maximum width and visible body rows before scrolling.
 pub const MESSAGE_POPUP_MAX_WIDTH: f32 = 520.0;
 pub const MESSAGE_POPUP_ROWS: usize = 16;

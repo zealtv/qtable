@@ -1,7 +1,7 @@
 //! What letting go of an item over a place does. One rule, Live's: the track under the pointer takes it, and the
 //! empty space makes a track of the right kind, which for a receiver is an Output. `table` is the one place
 //! that says so; the words beside the pointer, the mark in the grid and the drop itself all follow from its answer.
-use super::{DropTarget, Item, presets, receivers};
+use super::{DropTarget, Item, presets, receivers, scripts};
 use crate::app::App;
 use qtable_engine::model::{
     ChainGap, DeviceId, DeviceRole, NewDevice, Project, Region, TrackId, device_refusal,
@@ -27,6 +27,8 @@ pub(crate) enum Onto {
 pub(crate) enum Landing {
     /// A device, a preset or a receiver's node loads.
     Load(Onto),
+    /// A script goes in the clip there, or makes one.
+    Script { track: TrackId, slot: usize },
     /// The track sends to the app's Output too.
     Route(TrackId),
     /// The track sends to the app already, so there is nothing to do.
@@ -50,7 +52,8 @@ pub(super) fn landing(app: &App, item: &Item, target: DropTarget) -> Result<Land
             receivers::nothing_to_import(app, node)
         }
         Item::Preset(place) => presets::refusal(app, place),
-        Item::Node(_) | Item::App(_) | Item::Device(_) | Item::Folder(_) => None,
+        Item::Script(place) => scripts::refusal(app, place),
+        _ => None,
     };
     refused.map_or(Ok(landing), Err)
 }
@@ -58,6 +61,9 @@ pub(super) fn landing(app: &App, item: &Item, target: DropTarget) -> Result<Land
 /// What `target` means for `item`, whatever is wrong with the item itself.
 pub(super) fn table(app: &App, item: &Item, target: DropTarget) -> Result<Landing, String> {
     let project = app.project();
+    if let Item::Script(_) = item {
+        return scripts::landing(project, target);
+    }
     let place = target.track().and_then(|track| project.track(track));
     // Where a receiver makes its Output.
     let among_outputs = match place {
@@ -96,7 +102,7 @@ pub(super) fn table(app: &App, item: &Item, target: DropTarget) -> Result<Landin
     let (track, at) = match target {
         DropTarget::Empty => return Ok(Landing::Load(Onto::NewTrack)),
         DropTarget::Outputs => return Err(NO_TRACK.to_owned()),
-        DropTarget::Column(track) => (track, None),
+        DropTarget::Column(track) | DropTarget::Slot { track, .. } => (track, None),
         DropTarget::Chain { track, before } => (track, Some(ChainGap::before(before))),
     };
     let accepted = project
@@ -123,6 +129,7 @@ impl Landing {
                 before: gap.device(),
             },
             Landing::Load(Onto::NewTrack) => DropTarget::Empty,
+            Landing::Script { track, slot } => DropTarget::Slot { track, slot },
             Landing::Output(Some(output)) => DropTarget::Column(output),
             Landing::Output(None) | Landing::AskOutput => DropTarget::Outputs,
             Landing::Sends(_) => return None,
@@ -140,6 +147,7 @@ impl Landing {
         match self {
             Landing::Load(Onto::Track { .. }) => name.to_owned(),
             Landing::Load(Onto::NewTrack) => format!("New track: {name}"),
+            Landing::Script { track, slot } => scripts::words(project.clip(track, slot), name),
             Landing::Route(track) => format!("Send {} to {name}", of(track)),
             Landing::Sends(track) => format!("{} already sends to {name}", of(track)),
             Landing::Output(None) => format!("New Output: {name}"),

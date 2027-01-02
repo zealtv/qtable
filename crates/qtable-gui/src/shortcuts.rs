@@ -5,7 +5,7 @@
 //! | --- | --- |
 //! | Space | starts or stops the transport; a text field that has the keyboard types the space, and an open pop-up menu swallows it |
 //! | Cmd-S | commits unsaved typing, then Save, and the field releases the keyboard; a rejected value shows its error, nothing saves, and the field keeps the keyboard; a text field's draft stays so the next save refuses too until Escape drops it, while a number box gives up the typed text and shows the stored value, so the next save goes ahead |
-//! | Cmd-Shift-S | the same, then Save As |
+//! | Cmd-Shift-S | the same, then Save As; after either, a page of text (`control/tall_text.rs`) keeps the keyboard |
 //! | Cmd-N, Cmd-O | the same, then New or Open: the Control Bar's file buttons can leave a narrow window (2026-12-17), so each keeps a key, as in Live |
 //! | Cmd-, | commits unsaved typing as a click elsewhere does, then opens Settings and releases the field; a rejected value reverts to the set's value, as Escape does |
 //! | Cmd-Z, Cmd-Shift-Z | undo and redo (`undo.rs`): they drop the typing instead |
@@ -18,8 +18,9 @@
 //! drift apart.
 use crate::app::App;
 use crate::messages::{FileMessage, Message};
-use iced::Task;
+use iced::advanced::widget::{Id, Operation, operation::Focusable};
 use iced::keyboard::{Key, Modifiers, key::Named};
+use iced::{Rectangle, Task};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Shortcut {
@@ -48,6 +49,20 @@ pub(crate) fn chord(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
         Key::Character(",") if modifiers == Modifiers::COMMAND => Some(Shortcut::Settings),
         _ => None,
     }
+}
+
+/// Whether a Command chord is the window's even while a page of text has the keyboard (`control/tall_text.rs`):
+/// these, and those that show a part of the window, switch a Map Mode or add to the set from anywhere. The rest
+/// belong to what lies behind the text, and the text keeps them from it.
+pub(crate) fn runs_over_text(key: &Key, modifiers: Modifiers) -> bool {
+    let key_map =
+        modifiers == Modifiers::COMMAND && matches!(key.as_ref(), Key::Character("k" | "K"));
+    key_map
+        || chord(key, modifiers).is_some()
+        || crate::map_mode::shortcut(key, modifiers, false)
+        || crate::chrome::shortcut(key, modifiers, false).is_some()
+        || crate::chrome::insert_output_shortcut(key, modifiers, false)
+        || crate::clip_shortcuts::adds(key, modifiers).is_some()
 }
 
 /// A bare Space nothing else took: a field that has the keyboard captures it before this
@@ -100,6 +115,25 @@ pub(crate) fn release_field() -> Task<Message> {
     iced::advanced::widget::operate(iced::advanced::widget::operation::focusable::unfocus())
 }
 
+/// Takes the keyboard from every field, but for one that says it keeps it after a save (`KeepsKeys`).
+#[derive(Default)]
+pub(crate) struct ReleaseSaved {
+    keeps: bool,
+}
+impl<T> Operation<T> for ReleaseSaved {
+    fn custom(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn std::any::Any) {
+        self.keeps = state.is::<crate::control::tall_text::KeepsKeys>();
+    }
+    fn focusable(&mut self, _: Option<&Id>, _: Rectangle, state: &mut dyn Focusable) {
+        if !std::mem::take(&mut self.keeps) {
+            state.unfocus();
+        }
+    }
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+}
+
 /// Save and Save As write the file, so they never write over a value the engine rejected; New
 /// and Open, which leave the set, take the same path. A rejected value leaves the field focused
 /// and its error showing, so it can be put right. After a file action that went ahead, the field
@@ -108,8 +142,14 @@ fn save(app: &mut App, message: FileMessage) -> Task<Message> {
     if !commit_typing(app) {
         return Task::none();
     }
+    let stays = matches!(message, FileMessage::Save | FileMessage::SaveAs);
     let saved = crate::update::update(app, Message::Files(message));
-    Task::batch([saved, release_field()])
+    let release = if stays {
+        iced::advanced::widget::operate(ReleaseSaved::default())
+    } else {
+        release_field()
+    };
+    Task::batch([saved, release])
 }
 
 /// Cmd-, commits typing as a click elsewhere would. A rejected value is not kept: the field

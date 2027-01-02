@@ -434,6 +434,11 @@ impl OutputStages {
         }
     }
 
+    /// Where every output's frame grid counts from.
+    pub fn frames_from(&self) -> Instant {
+        self.anchor
+    }
+
     /// Transport start: every value goes again, and Every Frame runs until Stop.
     pub fn start(&mut self, now: Instant) {
         self.stop(now);

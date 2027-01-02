@@ -30,7 +30,7 @@ impl Planner {
     }
 
     /// Advance a dispatched event and return each track that became silent once.
-    /// Consuming a send or a run only advances a cursor or removes an already silent voice;
+    /// Consuming a send, a script's or a run only advances a cursor or removes an already silent voice;
     /// keep the packet dispatch path free of transition snapshots/allocations.
     pub fn consume(&mut self, event: &DueEvent) -> Vec<TrackId> {
         self.consume_with_error(event).0
@@ -43,7 +43,7 @@ impl Planner {
     ) -> (Vec<TrackId>, Option<io::Error>) {
         if matches!(
             event.action,
-            PlannedAction::Send { .. } | PlannedAction::Run { .. }
+            PlannedAction::Send { .. } | PlannedAction::Run { .. } | PlannedAction::Script { .. }
         ) {
             return (Vec::new(), self.consume_action(event).err());
         }

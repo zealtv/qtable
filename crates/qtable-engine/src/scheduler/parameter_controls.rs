@@ -1,5 +1,10 @@
 //! What each enabled parameter wants sent to each recipient: address, mapped value, send mode,
 //! Threshold and delay. The output stages do the sending, on frames.
+//!
+//! **A parameter whose Send Mode is Off has no control here, so no stage has a slot for it.** Every
+//! send of a parameter's value leaves through its slot, whatever moved it, so that is the one place
+//! Off is decided. What the parameter holds is in `Values`, which a message reads and an envelope
+//! or a setter moves with or without a slot, as it is on a track with no route.
 use super::output_stage::slot::Settings;
 use super::stage::Chains;
 use super::variable_address::VariableAddress;
@@ -42,6 +47,8 @@ pub(super) struct Controls {
     /// The ways out past the set's processors; None where it has none. Not a control, but built,
     /// carried and freed as they are.
     chains: Option<Arc<Chains>>,
+    /// The clips' scripts, as read: no control either, and built and carried with them as the chains are.
+    programs: super::scripts::Programs,
 }
 
 /// What a send needs from one definition entry, whichever Surface uses it. It depends on the
@@ -238,22 +245,34 @@ impl Controls {
             .collect();
         let sources: Vec<_> = sources;
         let chains = Chains::of(project, &sources, self.chains.as_ref());
+        let programs = self.programs.rebuild(project);
         Self {
             sources,
             solo,
             templates,
-            targets: self.rebuilt_targets(project),
+            targets: self.rebuilt_targets(project, &programs),
             chains,
+            programs,
         }
+    }
+
+    pub fn programs(&self) -> &super::scripts::Programs {
+        &self.programs
     }
 
     pub fn chains(&self) -> Option<&Arc<Chains>> {
         self.chains.as_ref()
     }
 
-    /// The controls `project`'s setter lines write; the same list where they are the same ones.
-    fn rebuilt_targets(&self, project: &Project) -> Arc<[FieldRef]> {
-        let targets = project.setter_targets();
+    /// The controls that `project`'s setter lines write, its scripts' too; the same list where they are
+    /// the same ones.
+    fn rebuilt_targets(
+        &self,
+        project: &Project,
+        programs: &super::scripts::Programs,
+    ) -> Arc<[FieldRef]> {
+        let mut targets = project.setter_targets();
+        programs.add_targets(&mut targets);
         if *self.targets == *targets {
             return Arc::clone(&self.targets);
         }
@@ -399,6 +418,9 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
             // Built once per Surface, shared by every control under its variable path.
             let mut variables: Option<(ParameterRef, Arc<[crate::model::PathVariable]>)> = None;
             for (entry, prepared) in view.parameters().iter().zip(prepared.iter()) {
+                if !prepared.mode.sends() {
+                    continue;
+                }
                 let values = entry.fields.iter().map(|f| view.number(&entry.key, f));
                 let Some(send) = prepared.template.convert(values) else {
                     continue;
@@ -432,8 +454,9 @@ fn track_controls(project: &Project, track: &Track, templates: &mut Templates) -
         }
         for (parameter, piece) in host.addressed_parameters() {
             // `Project::parameter_recipients`: an enabled parameter that has an address (Device
-            // On has none).
-            let Some(piece) = piece.filter(|_| parameter.enabled) else {
+            // On has none) and isn't Off.
+            let sends = parameter.enabled && parameter.output.send_mode.sends();
+            let Some(piece) = piece.filter(|_| sends) else {
                 continue;
             };
             let Some(send) = send_values(&parameter) else {

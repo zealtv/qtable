@@ -233,6 +233,10 @@ impl Launches {
         of.settled(now)
     }
 
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// With only the last of those that have been.
     fn settled(mut self, now: f64) -> Self {
         for (_, starts) in &mut self.0 {
@@ -624,21 +628,20 @@ impl Automation {
         contributors.iter().map(run).collect()
     }
 
-    /// The launches the contributors count from, at a sync at `at`.
+    /// The launches the contributors count from, at a sync at `at`. None while the transport is stopped, so those
+    /// `old` holds are of this run of it: a Play comes only after a Stop, and each of the two syncs.
     pub(super) fn launches(
         contributors: &[Arc<dyn Offset>],
         planner: &Planner,
         clock: &InternalClock,
         old: Option<&State>,
-        played: Option<Instant>,
         at: Instant,
     ) -> Launches {
         let Some(now) = clock.fractional_ticks_at(at).filter(|_| clock.is_playing()) else {
             return Launches::default();
         };
         let tracks = contributors.iter().filter_map(|c| c.counts_launches_of());
-        let before = old.filter(|old| old.played == played);
-        Launches::of(tracks, planner, before.map(|old| &*old.launches), now, at)
+        Launches::of(tracks, planner, old.map(|old| &*old.launches), now, at)
     }
 
     /// The first musical instant at or after `musical` at which a modulator may move `indexed`: `musical`'s own

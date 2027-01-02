@@ -1,6 +1,8 @@
 //! What is on offer at a caret, written `|` in these lines, and what taking a row types.
 use super::*;
 
+mod taken;
+
 fn parameter(key: &str, name: &str, fields: Vec<FieldDef>) -> ParameterDef {
     ParameterDef {
         key: EntryKey(key.into()),
@@ -174,15 +176,13 @@ fn taken(p: &Project, marked: &str, row: &str) -> String {
 fn an_expression_opens_on_every_name_and_narrows_as_it_is_typed() {
     let p = desk();
     let all: Vec<_> = NAMES.iter().map(|name| name.inserts).collect();
-    for open in [
-        "/a {|",
-        "/a {|}",
-        "/{|}/on",
-        "/{|/on",
-        "abs /a 1 {|",
-        "/a {| * 2}",
-    ] {
+    for open in ["/a {|", "/a {|}", "abs /a 1 {|", "/a {| * 2}"] {
         assert_eq!(shown(&p, open), all, "{open}");
+    }
+    let mut placed = all.clone();
+    placed.retain(|name| !["ms(", "sec("].contains(name));
+    for open in ["/{|}/on", "/{|/on"] {
+        assert_eq!(shown(&p, open), placed, "{open}");
     }
     // Straight after the brace one letter narrows it.
     assert_eq!(shown(&p, "/a {h|"), ["hit.n"]);

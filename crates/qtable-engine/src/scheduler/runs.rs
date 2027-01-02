@@ -185,10 +185,10 @@ impl Planner {
         })
     }
 
-    /// Note which voices play on a track where a clip writes and an output sends early.
+    /// Note which voices play on a track where a clip or its script writes and an output sends early.
     pub(super) fn mark_early(&mut self) {
         // Most sets hold no setter, and are done here.
-        if self.voices.iter().all(|voice| voice.runs.order.is_empty()) {
+        if !self.voices.iter().any(Self::writes) {
             for voice in &mut self.voices {
                 voice.runs.early = false;
             }
@@ -197,7 +197,7 @@ impl Planner {
         for at in 0..self.voices.len() {
             let track = self.voices[at].track;
             let mut playing = self.voices.iter().filter(|voice| voice.track == track);
-            let early = playing.any(|voice| !voice.runs.order.is_empty())
+            let early = playing.any(Self::writes)
                 && self
                     .project
                     .sending_outputs(track)

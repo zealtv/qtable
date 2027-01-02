@@ -116,15 +116,15 @@ pub(in crate::device_chain) fn line(app: &App, device: DeviceId) -> Option<(Line
     match crate::device_chain::hover::shown(app, device)? {
         Touched::Entry(key) => {
             let line = as_it_left(app, track, surface, key)?;
-            let name = match super::entry(surface, key)? {
-                super::Entry::Event(e) => &e.name,
-                super::Entry::Parameter(p) => &p.name,
+            let (name, off) = match super::entry(surface, key)? {
+                super::Entry::Event(e) => (&e.name, false),
+                super::Entry::Parameter(p) => (&p.name, !p.send_mode.sends()),
             };
             // An entry with no name goes by its path, which the address already shows.
             let name = Some(name.clone()).filter(|name| !name.is_empty());
             let boxed = Boxed {
                 name,
-                sends: if crate::device_chain::goes_out(app, device) {
+                sends: if !off && crate::device_chain::goes_out(app, device) {
                     Sends::Always
                 } else {
                     Sends::Never

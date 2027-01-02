@@ -208,7 +208,7 @@ impl<'a> Namer<'a> {
                     .find(|event| KeyId::of(&event.key.0) == key)?;
                 Some(format!("Pad {}", event.display_name()))
             }
-            Source::Clip { clip, .. } => {
+            Source::Clip { clip, .. } | Source::Script { clip, .. } => {
                 let (slot, found) = track.slots.iter().enumerate().find_map(|(slot, s)| {
                     s.clip.as_ref().filter(|c| c.id == clip).map(|c| (slot, c))
                 })?;

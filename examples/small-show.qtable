@@ -1,7 +1,7 @@
 // A small show, made for the README's picture: the scene Rise plays on every track. Everything goes to 127.0.0.1.
 #![enable(implicit_some)]
 (
-    version: 34,
+    version: 35,
     project: (
         tempo: (112.0),
         time_signature: (

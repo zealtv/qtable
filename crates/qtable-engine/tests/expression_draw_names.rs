@@ -31,6 +31,7 @@ fn draws(count: u64) -> impl Iterator<Item = Draw> {
         tie: 0,
         count: i,
         time: Default::default(),
+        row: Default::default(),
     })
 }
 
@@ -124,6 +125,7 @@ fn a_name_links_hits_on_one_beat_of_one_clip_only() {
         tie: 0,
         count: 0,
         time: Default::default(),
+        row: Default::default(),
     };
     assert_eq!(a.evaluate(&at(1, 480)), b.evaluate(&at(1, 480)));
     // Another clip (its voice) or another beat draws anew.

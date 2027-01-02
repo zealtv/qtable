@@ -32,7 +32,7 @@ fn no_text_is_left_to_the_ink_iced_gives_it() {
     let next = AtomicUsize::new(0);
     let draw = || {
         let mut found = vec![];
-        while let Some((name, scene)) = scenes::ALL.get(next.fetch_add(1, Ordering::Relaxed)) {
+        while let Some((name, scene)) = scenes().nth(next.fetch_add(1, Ordering::Relaxed)) {
             let places = left_to_iced(*scene);
             if !places.is_empty() {
                 found.push(format!("{name} at {places:?}"));

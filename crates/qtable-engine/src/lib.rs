@@ -4,6 +4,7 @@
 //! here. Clients drive playback through the engine; they never send OSC directly.
 
 pub mod activity;
+pub mod clip_script;
 pub mod clock;
 pub mod edit;
 pub mod file;
@@ -17,6 +18,8 @@ pub mod points;
 pub mod remap;
 
 pub mod resolver;
+
+pub mod script;
 
 pub mod sender;
 

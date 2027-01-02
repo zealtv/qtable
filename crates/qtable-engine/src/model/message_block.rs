@@ -121,7 +121,7 @@ impl MessageBlock {
             let parsed = if is_comment(line) {
                 check_comment(line).map(|()| MessageLine::Comment(line.to_owned()))
             } else {
-                refused(line).map_or_else(|| parse_line(line), Err)
+                refused(line).map_or_else(|| parse_line(line, None), Err)
             };
             lines.push(parsed.map_err(|e| line_error(index, multiline, e))?);
         }
@@ -139,7 +139,7 @@ impl MessageBlock {
     pub fn typed_text<S: AsRef<str>>(lines: &[S]) -> ModelResult<String> {
         for (index, line) in lines.iter().map(AsRef::as_ref).enumerate() {
             if !is_comment(line) && leaves_quote_open(line) {
-                let error = parse_line(line)
+                let error = parse_line(line, None)
                     .err()
                     .unwrap_or_else(|| ModelError("a quote is never closed".into()));
                 return Err(line_error(index, lines.len() > 1, error));
@@ -379,7 +379,7 @@ pub(crate) fn explain_block_refusal(
         if is_blank(line) || is_comment(line) {
             continue;
         }
-        let Err(error) = parse_line(line) else {
+        let Err(error) = parse_line(line, None) else {
             continue;
         };
         if super::setter::is_setter(line) {
@@ -420,12 +420,14 @@ pub(crate) fn block_source_error(text: &str, index: usize, error: ModelError) ->
     line_error(typed, source.len() > 1, error)
 }
 
-/// One line that isn't a comment: a setter where it opens as one, else a message.
-fn parse_line(line: &str) -> ModelResult<MessageLine> {
+/// One line that isn't a comment: a setter where it opens as one, else a message. `row` says what a
+/// script's row lends it, for a line of one.
+pub(super) fn parse_line(line: &str, row: Option<RowReads>) -> ModelResult<MessageLine> {
     if super::setter::is_setter(line) {
-        return Setter::parse(line).map(|setter| MessageLine::Setter(Box::new(setter)));
+        return Setter::parse_for(line, row).map(|setter| MessageLine::Setter(Box::new(setter)));
     }
-    parse_message(line).map(|(path, arguments)| MessageLine::Message(Message { path, arguments }))
+    super::message::parse_message_for(line, row)
+        .map(|(path, arguments)| MessageLine::Message(Message { path, arguments }))
 }
 
 fn is_blank(line: &str) -> bool {

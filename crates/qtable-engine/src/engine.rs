@@ -577,6 +577,42 @@ impl Engine {
         self.scheduler.row_fires()
     }
 
+    /// The edits to clips' scripts that have come in since the last call: each clip, and its text, which
+    /// plays from now if the clip does. Each is told once, so one client asks.
+    pub fn scripts_begun(&self) -> Vec<(crate::model::ClipId, String)> {
+        let mut log = self.log.lock().unwrap_or_else(|e| e.into_inner());
+        log.take_scripts_begun()
+    }
+
+    /// Have the scheduler note what `clip`'s script sends, for `script_hits`, and no other's: with None, or for
+    /// any other clip, a hit costs it one load. A set just loaded starts with none, so a client says it again
+    /// at each look.
+    pub fn light_script(&self, clip: Option<crate::model::ClipId>) {
+        self.scheduler.light_script(clip);
+    }
+
+    /// What the clip of `light_script` has sent since the last call, the oldest first. Each is told once, so one
+    /// client asks; one that asks seldom is told of the newest.
+    pub fn script_hits(&self) -> Vec<crate::activity::ScriptHit> {
+        self.scheduler.script_hits()
+    }
+
+    /// Where the rows of `clip` stand at `now`, in step with the output that hears them first. None where the
+    /// clip, or its script, isn't playing.
+    pub fn script_place(
+        &self,
+        clip: crate::model::ClipId,
+        now: Instant,
+    ) -> Option<scheduler::ScriptPlace> {
+        let delay = |track| {
+            let outputs = self.project.sending_outputs(track);
+            let first = outputs.map(|output| self.project.send_delay_ms(track, output.id));
+            let first = first.reduce(f64::min);
+            first.unwrap_or_else(|| self.project.effective_delay_ms(track))
+        };
+        lock_published(&self.published).script_place(clip, delay, now)
+    }
+
     /// The session the generator thread should write views for: the current one while a
     /// `watch_points` is alive, else 0.
     fn points_wanted(&self) -> u64 {

@@ -209,6 +209,14 @@ impl Planner {
         if self.stops.contains_key(&voice.track) {
             return Ok(());
         }
+        // So does a clip that a scene's follow action, carried out ahead of its beat, has queued for that
+        // beat or later: an edit or a change of speed since has brought this one before it, too late to
+        // go first. The clip plays on until the scene's starts.
+        let scenes = |followed: Followed| followed.by == By::Scene && followed.beat >= beat;
+        let mut own = self.voices.iter().filter(|v| v.track == voice.track);
+        if own.any(|v| v.followed.is_some_and(scenes)) {
+            return Ok(());
+        }
         // A clamped timer is spent; only relaunching arms another follow action.
         if launch_beat > beat {
             return Ok(());

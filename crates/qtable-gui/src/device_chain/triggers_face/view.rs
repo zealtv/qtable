@@ -598,7 +598,7 @@ fn message_stack<'a>(
             let whole = value.clone();
             // The block with this line as it is typed.
             let block = move |typed: &str| crate::block_lines::replaced(&whole, at, typed);
-            let keyed = block.clone();
+            let (keyed, asked) = (block.clone(), block.clone());
             let line_subject = if stacked {
                 Subject::BlockLine(Box::new(subject.clone()), at)
             } else {
@@ -625,7 +625,17 @@ fn message_stack<'a>(
                         msg(Action::Lines(draft, text, line))
                     })
                 },
-                crate::completion::of_app(app, track),
+                crate::completion::of_app(app, track).map(|completing| {
+                    completing.asking(move |typed, caret| {
+                        msg(Action::Ask(crate::browser::reference::Asked {
+                            key: draft,
+                            text: asked(typed),
+                            line: at,
+                            caret,
+                            single: false,
+                        }))
+                    })
+                }),
             )
         })
         .collect();

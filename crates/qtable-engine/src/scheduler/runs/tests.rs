@@ -16,7 +16,7 @@ const LIST: DeviceId = DeviceId(90);
 const SURFACE: DeviceId = DeviceId(1);
 
 /// The Surface's Gain, which the lines write.
-fn gain() -> ArgumentRef {
+pub fn gain() -> ArgumentRef {
     ArgumentRef {
         device: DeviceRef::Chain(SURFACE),
         parameter: ParameterKey("gain".into()),

@@ -72,7 +72,8 @@ impl Watch {
             PlannedAction::RetireVoice => planner.voice(event.voice)?.cutoff?,
             PlannedAction::Send { .. }
             | PlannedAction::Automate { .. }
-            | PlannedAction::Run { .. } => return None,
+            | PlannedAction::Run { .. }
+            | PlannedAction::Script { .. } => return None,
         };
         // A clip that would start on the beat has played nothing.
         Some(self.moment(planner, (beat, beat), |voice| voice.launch < beat))

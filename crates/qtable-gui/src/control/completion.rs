@@ -1,5 +1,5 @@
 //! The list of what may be typed at a field's caret (built 2026-12-27), over the window by the word being
-//! typed: `text_field` opens it as an edit gives it something to offer. What is on offer, and what
+//! typed: `text_field` and `tall_text` open it as an edit gives it something to offer. What is on offer, and what
 //! each row types, is the engine's answer (`Track::completion`); this draws it and answers its keys.
 //!
 //! Down and Up move the lit row and stop at the ends; Return and Tab take it; Escape closes the list
@@ -20,7 +20,6 @@ use iced::advanced::text::{self, Renderer as _};
 use iced::advanced::widget::text::Wrapping;
 use iced::advanced::{Clipboard, Layout, Renderer as _, Shell, layout, overlay, renderer};
 use iced::keyboard::{self, Key, key::Named};
-use iced::widget::text_input;
 use iced::{Color, Event, Pixels, Point, Rectangle, Renderer, Size, alignment, mouse, touch};
 use qtable_engine::model::{Completion, OfferKind, Reference};
 use std::ops::Range;
@@ -52,6 +51,10 @@ pub(crate) trait Offers<M> {
     fn held(&self, reference: &Reference) -> Option<Held>;
     /// Says which offer is lit in `line`; None once the list closes.
     fn lit(&self, source: Source, lit: Option<(&str, &Completion, usize)>) -> M;
+    /// Says where in `line` the caret is, for whoever tells its words.
+    fn word(&self, _source: Source, _line: &str, _caret: usize) -> Option<M> {
+        None
+    }
 }
 
 /// A Surface value a row reads or writes.
@@ -71,14 +74,29 @@ pub(crate) struct Held {
 pub(crate) struct Completing<'a, M> {
     offers: Box<dyn Offers<M> + 'a>,
     theme: Theme,
+    ask: Option<Box<Ask<'a, M>>>,
 }
+
+/// What ⌘? sends, given the line and its caret, as a byte.
+type Ask<'a, M> = dyn Fn(&str, usize) -> M + 'a;
 
 impl<'a, M> Completing<'a, M> {
     pub(crate) fn new(offers: impl Offers<M> + 'a, theme: Theme) -> Self {
         Self {
             offers: Box::new(offers),
             theme,
+            ask: None,
         }
+    }
+
+    /// ⌘? in the field asks for the word at the caret.
+    pub(crate) fn asking(mut self, ask: impl Fn(&str, usize) -> M + 'a) -> Self {
+        self.ask = Some(Box::new(ask));
+        self
+    }
+
+    pub(super) fn ask(&self, line: &str, caret: usize) -> Option<M> {
+        self.ask.as_ref().map(|ask| ask(line, caret))
     }
 }
 
@@ -91,6 +109,8 @@ pub(super) struct State {
     /// Whether a lit row is told, and whether that is out of date.
     told: bool,
     moved: bool,
+    /// The line and the caret last told of while it is closed.
+    word: Option<(String, usize)>,
     /// Whether a row went in that the field's input hasn't been given.
     ahead: bool,
 }
@@ -394,6 +414,33 @@ impl State {
         shell.publish(completing.offers.lit(source, lit));
     }
 
+    /// Tells who listens of the word at the caret, None without the keyboard, where that is news. An open list tells of
+    /// its lit row, and as it closes the word is told again.
+    pub(super) fn tell_word<M>(
+        &mut self,
+        completing: &Completing<'_, M>,
+        at: Option<(&str, usize)>,
+        shell: &mut Shell<'_, M>,
+    ) {
+        if self.is_open() {
+            self.word = None;
+            return;
+        }
+        let was = self.word.as_ref().map(|(line, caret)| (&**line, *caret));
+        if was == at {
+            return;
+        }
+        let source = *self.source.get_or_insert_with(Source::new);
+        let said = match at {
+            Some((line, caret)) => completing.offers.word(source, line, caret),
+            None => Some(completing.offers.lit(source, None)),
+        };
+        self.word = at.map(|(line, caret)| (line.to_owned(), caret));
+        if let Some(said) = said {
+            shell.publish(said);
+        }
+    }
+
     fn light(&mut self, index: usize) {
         if let Some(open) = &mut self.open
             && open.lit != index
@@ -404,34 +451,28 @@ impl State {
     }
 }
 
-type Input = text_input::State<<Renderer as text::Renderer>::Paragraph>;
-
-/// What an offer is typed with: the field's own parts.
-pub(super) struct Line<'b, 'a, M> {
-    pub completing: &'b Completing<'a, M>,
-    pub input: &'b mut Input,
-    pub value: &'b mut text_input::Value,
-    pub on_input: &'b (dyn Fn(String) -> M + 'a),
+/// What an offer is typed into: a field, or a page of text at the line its caret is on.
+pub(super) trait Host<'a, M> {
+    fn completing(&self) -> &Completing<'a, M>;
+    /// The line typed in now; None without the keyboard.
+    fn line(&self) -> Option<String>;
+    /// Puts `line` in its place, with the caret at the byte `caret`, and tells the app if it is another.
+    fn put(&mut self, line: &str, caret: usize, shell: &mut Shell<'_, M>);
 }
 
 impl State {
     /// Types the offer at `index` in place of the word, and looks at what comes next.
-    fn take<M>(&mut self, index: usize, field: &mut Line<'_, '_, M>, shell: &mut Shell<'_, M>) {
+    fn take<M>(&mut self, index: usize, host: &mut dyn Host<'_, M>, shell: &mut Shell<'_, M>) {
         let Some(open) = &self.open else {
             return;
         };
         let Some((line, caret)) = open.completion.take(&open.line, index) else {
             return;
         };
-        if line != open.line {
-            shell.publish((field.on_input)(line.clone()));
-        }
-        *field.value = text_input::Value::new(&line);
+        host.put(&line, caret, shell);
         self.ahead = true;
-        let before = text_input::Value::new(&line[..caret]).len();
-        field.input.move_cursor_to(before);
         self.close();
-        self.follow(field.completing, &line, Some(caret), true);
+        self.follow(host.completing(), &line, Some(caret), true);
         // What was taken is a name whole: a longer one is there to type, not to offer.
         if let Some(open) = &self.open
             && open.completion.is_typed(&line, open.lit)
@@ -449,11 +490,11 @@ impl State {
     pub(super) fn press<M>(
         &mut self,
         (key, modifiers): (&Key, keyboard::Modifiers),
-        field: &mut Line<'_, '_, M>,
+        host: &mut dyn Host<'_, M>,
         shell: &mut Shell<'_, M>,
     ) -> bool {
         let chord = modifiers.control() || modifiers.alt() || modifiers.logo();
-        if chord || !self.key(key, modifiers, field, shell) {
+        if chord || !self.key(key, modifiers, host, shell) {
             return false;
         }
         super::picker::keep_key(key);
@@ -468,7 +509,7 @@ impl State {
         &mut self,
         key: &Key,
         modifiers: keyboard::Modifiers,
-        field: &mut Line<'_, '_, M>,
+        host: &mut dyn Host<'_, M>,
         shell: &mut Shell<'_, M>,
     ) -> bool {
         let Some(open) = &self.open else {
@@ -490,7 +531,7 @@ impl State {
                 self.close();
                 return false;
             }
-            Key::Named(Named::Enter | Named::Tab) => self.take(lit, field, shell),
+            Key::Named(Named::Enter | Named::Tab) => self.take(lit, host, shell),
             Key::Named(named @ (Named::ArrowUp | Named::ArrowDown)) if !modifiers.shift() => {
                 let offers = open.completion.offers.len();
                 if let Some(next) = step(offers, Some(lit), named == Named::ArrowDown) {
@@ -503,36 +544,22 @@ impl State {
     }
 }
 
-/// What a field lends its open list.
-pub(super) struct Field<'b, 'a, M> {
-    pub line: Line<'b, 'a, M>,
-    /// The field, and where its text starts and ends, in the window.
-    pub bounds: Rectangle,
-    pub text: Rectangle,
-    pub face: Face,
-}
-
-/// The open list over the window, if `state` has one for what the field holds.
+/// The open list over the window, if `state` has one for the line `host` holds. `place` says where in the window
+/// the word being typed starts, as tall as its line: it is given the list's line, and the bytes of it that the
+/// word and the caret stand at.
 pub(super) fn overlay<'b, 'a: 'b, M: 'b>(
     state: &'b mut State,
-    field: Field<'b, 'a, M>,
+    host: impl Host<'a, M> + 'b,
+    place: impl FnOnce(&str, usize, usize) -> Option<Rectangle>,
 ) -> Option<overlay::Element<'b, M, iced::Theme, Renderer>> {
     let open = state.open.as_ref()?;
-    if !field.line.input.is_focused() || open.line != field.line.value.to_string() {
+    if host.line()? != open.line {
         return None;
     }
-    // Where the word stands: the field scrolls its text to keep the caret in sight.
-    let to = |end: usize| super::measure::width(&open.line[..end], field.face);
-    let scrolled = (to(open.caret) + 5.0 - field.text.width).max(0.0);
-    let x = field.text.x + to(open.completion.word) - scrolled;
-    let word = Rectangle {
-        x: x.max(field.bounds.x),
-        width: 0.0,
-        ..field.bounds
-    };
+    let word = place(&open.line, open.completion.word, open.caret)?;
     Some(overlay::Element::new(Box::new(List {
         state,
-        field,
+        host: Box::new(host),
         word,
         passed: false,
     })))
@@ -540,7 +567,7 @@ pub(super) fn overlay<'b, 'a: 'b, M: 'b>(
 
 struct List<'b, 'a, M> {
     state: &'b mut State,
-    field: Field<'b, 'a, M>,
+    host: Box<dyn Host<'a, M> + 'b>,
     /// The start of the word being typed, as tall as the field.
     word: Rectangle,
     /// Whether a key of this frame went to the field. iced gives the list every event of a frame before
@@ -572,9 +599,9 @@ impl<M> overlay::Overlay<M, iced::Theme, Renderer> for List<'_, '_, M> {
     ) {
         if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event {
             if !self.passed {
-                let line = &mut self.field.line;
-                self.passed = !self.state.press((key, *modifiers), line, shell);
-                self.state.tell(self.field.line.completing, shell);
+                let host = &mut *self.host;
+                self.passed = !self.state.press((key, *modifiers), host, shell);
+                self.state.tell(self.host.completing(), shell);
             }
             return;
         }
@@ -591,7 +618,7 @@ impl<M> overlay::Overlay<M, iced::Theme, Renderer> for List<'_, '_, M> {
                 Some(at) => {
                     // A press on a heading, the foot or a row that can't be typed does nothing.
                     if let Some(index) = open.hit(bounds, at) {
-                        self.state.take(index, &mut self.field.line, shell);
+                        self.state.take(index, &mut *self.host, shell);
                     }
                     shell.capture_event();
                 }
@@ -613,7 +640,7 @@ impl<M> overlay::Overlay<M, iced::Theme, Renderer> for List<'_, '_, M> {
             }
             _ => {}
         }
-        self.state.tell(self.field.line.completing, shell);
+        self.state.tell(self.host.completing(), shell);
     }
 
     fn mouse_interaction(
@@ -644,7 +671,7 @@ impl<M> overlay::Overlay<M, iced::Theme, Renderer> for List<'_, '_, M> {
     ) {
         if let Some(open) = &self.state.open {
             renderer.with_layer(layout.bounds(), |renderer| {
-                open.draw(renderer, layout.bounds(), self.field.line.completing);
+                open.draw(renderer, layout.bounds(), self.host.completing());
             });
         }
     }

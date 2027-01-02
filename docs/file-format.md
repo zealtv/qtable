@@ -4,7 +4,7 @@ A set (a project) saves as RON text, by convention with the `.qtable` extension.
 
 ```ron
 (
-    version: 34,
+    version: 35,
     project: ( ... ),
 )
 ```
@@ -13,7 +13,7 @@ A set (a project) saves as RON text, by convention with the `.qtable` extension.
 
 ## What a build reads and writes
 
-- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, format 30 (release 4.7.0) read formats 24 to 29, format 31 (release 4.10.0) read formats 24 to 30, format 32 (release 4.12.0) read formats 24 to 31, format 33 (release 4.14.0) read formats 24 to 32, and format 34 reads formats 24 to 33 through frozen readers (`file/v24.rs` to `file/v33.rs`) as well as its own format 34. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 33 as a set it then saves as format 34. A later format that must open older sets brings a frozen reader for each format it reads.
+- A build reads the formats its release notes say it reads. Up to format 16 every release read every older format, through a frozen reader per format that walked a set forward one format at a time. Format 24 read only itself (formats 17 to 23 existed only in development builds, and no set in production use needed carrying forward, decided 2026-12-06). From 2026-12-15 a release carries a public format forward: format 25 read format 24 through a frozen reader, format 26 (release 4.3.0) read formats 24 and 25, format 27 (release 4.4.0) read formats 24, 25 and 26, format 28 (release 4.5.0) read formats 24 to 27, format 29 (release 4.6.0) read formats 24 to 28, format 30 (release 4.7.0) read formats 24 to 29, format 31 (release 4.10.0) read formats 24 to 30, format 32 (release 4.12.0) read formats 24 to 31, format 33 (release 4.14.0) read formats 24 to 32, format 34 (release 4.15.0) read formats 24 to 33, and format 35 reads formats 24 to 34 through frozen readers (`file/v24.rs` to `file/v34.rs`) as well as its own format 35. It refuses a set from format 23 or earlier with "unsupported project format version N", and reads a set from format 24 to 34 as a set it then saves as format 35. A later format that must open older sets brings a frozen reader for each format it reads.
 - No build reads a newer format than its own `FORMAT_VERSION`.
 - No build writes an older format. Saving a set always writes the current one. Keep a copy first if you may want to open it with an older build.
 - Format 12 was the first public format.
@@ -466,6 +466,34 @@ Format 33 gave a Triggers row a field, so this reader and the format-29 and form
 **The rule:** a field added to a live type later must still be refused by the v33 reader, and by the older ones. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v33.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
 
 `crates/qtable-engine/tests/fixtures/format-33/` holds sets the format-33 writer saved (the `version: 33` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, and give each frozen reader a set that holds an LFO, which it refuses. `v34-lfo.ron`, beside that directory, holds one, and the current writer saves it byte for byte.
+
+## The frozen format-34 reader
+
+`file/v34.rs` reads exactly what format 34 holds, on the same terms as the format-33 reader. Format 34 shipped in release 4.15.0. Its copies follow the one chain format 35 changed: the file, `Project`, a track, a slot and a clip. The format-31, format-32 and format-33 readers, whose clips were the same, read theirs through the same copies. What has no copy, a device, a definition, a lane or a mapping among them, it reads through the live model, and the first change to one of those types brings its copy here.
+
+**The rule:** a field added to a live type later must still be refused by the v34 reader, and by the older ones. So before adding a field to a stored type, removing one or reshaping one, copy its present shape into `file/v34.rs` (and into each older reader that reads the type through the live model), with every type between it and the root that isn't copied yet, then change the live type.
+
+A parameter's `send_mode` is a value of a type every reader reads through the live model, so a check refuses Off in a set of format 24 to 34 (`v34::refuse_send_mode_off`).
+
+`crates/qtable-engine/tests/fixtures/format-34/` holds sets the format-34 writer saved (the `version: 34` line stays as it is). Tests load each through the frozen reader, compare it with the same text read as the current format, check that it saves with only its header changed, plant an unknown field in each copied type, and give each older format a parameter on Off, which it refuses. `v35-send-mode-off.ron`, beside that directory, holds one, and the current writer saves it byte for byte. They do the same with a clip's `script` and `v35-clip-script.ron`.
+
+## Send Mode Off (format 35)
+
+A parameter's `send_mode`, in its definition, is `Continuous`, `OnRelease`, `Stream` (Every Frame) or, from format 35, `Off`. A parameter on Off holds its values, takes envelopes, mappings and an LFO's rows, and is read by `{surface.key}`; it sends nothing. Its `path` is kept and checked as any other's.
+
+## A clip's script (format 35)
+
+A clip may hold a `script`, a text beside its `events` and `lanes`:
+
+```ron
+script: "-- hats\nx.x. /hat {surface.place}\nx... /kick 1",
+```
+
+- It is kept word for word, blank lines and comments included, and a clip with none leaves it out. An empty text is none.
+- Any text is a valid one. A set whose script has a mistake in it, or is in a language the build doesn't play, opens and saves with the text as it was.
+- No field says which language it is in: the text does. A first line of `lua` (or `-- lua`) makes it Lua, and a text that names no language is rows, qtable's own notation.
+
+Format 35 stores the text. A build that plays none of it keeps it.
 
 ## The LFO (format 34)
 

@@ -236,6 +236,9 @@ pub(super) const ALL: &[Scene] = &[
     ("settings-display", || {
         settings(crate::settings_pane::Tab::Display)
     }),
+    ("settings-launch", || {
+        settings(crate::settings_pane::Tab::Launch)
+    }),
     ("menu-slot", menu_slot),
     ("menu-header", menu_header),
     ("menu-sections", menu_sections),
@@ -286,7 +289,7 @@ fn clip_tracks(app: &App) -> Vec<TrackId> {
     app.project().clip_tracks().map(|track| track.id).collect()
 }
 
-fn first_clip(app: &App) -> (TrackId, usize) {
+pub(super) fn first_clip(app: &App) -> (TrackId, usize) {
     let slot = |track: &qtable_engine::model::Track| {
         let at = track.slots.iter().position(|slot| slot.clip.is_some())?;
         Some((track.id, at))
@@ -521,10 +524,10 @@ fn main_column() -> Window {
     shown(app)
 }
 
-const LANES: &str = "tests/fixtures/lanes.ron";
+pub(super) const LANES: &str = "tests/fixtures/lanes.ron";
 
 /// The first clip of `fixture`, open in a tall Detail View.
-fn clip_of(fixture: &str) -> App {
+pub(super) fn clip_of(fixture: &str) -> App {
     let mut app = boxes::load(fixture);
     let (track, slot) = first_clip(&app);
     act(&mut app, Grid::OpenClip(track, slot));

@@ -164,6 +164,8 @@ tokens! {
         pub alert_ink: Color,
         /// The notice yellow as text and as the load bar of an Output that is deferring sends.
         pub notice_ink: Color,
+        /// The mark of an edit not applied yet, and the frame of the button that waits to apply it.
+        pub edit_ink: Color,
         /// The meters' orange as text: a Monitor's line whose arguments have just changed.
         pub activity_ink: Color,
         /// The selection where it is a word, a thin edge or a small mark on a panel, not a fill.
@@ -174,6 +176,8 @@ tokens! {
         pub match_ink: Color,
         /// What is written on a pad while `pad_hit` fills it.
         pub pad_hit_ink: Color,
+        /// Over the field's ground under the step a playing row has reached.
+        pub step_wash: Color,
         /// A cell of the load bar that is not lit: the quiet end, near the strip it stands on.
         pub load_well: Color,
         /// The line that shows where a dragged track will land, across headers, slots and strips.
@@ -411,11 +415,16 @@ pub(crate) const LIVE_DARK: Theme = Theme {
     value_box: rgb(36, 36, 36),
     alert_ink: rgb(231, 105, 66),
     notice_ink: rgb(236, 202, 109),
+    edit_ink: rgb(255, 173, 86),
     activity_ink: rgb(255, 165, 25),
     selection_ink: rgb(176, 221, 235),
     value_ink: rgb(3, 195, 213),
     match_ink: rgb(0, 211, 141),
     pad_hit_ink: rgb(7, 7, 7),
+    step_wash: Color {
+        a: 0x24 as f32 / 255.0,
+        ..Color::WHITE
+    },
     load_well: rgb(24, 24, 24),
     chrome_pressed: rgb(145, 145, 145),
     drop_line: rgb(145, 145, 145),
@@ -521,11 +530,16 @@ pub(crate) const LIVE_LIGHT: Theme = Theme {
     value_box: rgb(207, 207, 207),
     alert_ink: rgb(156, 38, 10),
     notice_ink: rgb(98, 70, 0),
+    edit_ink: rgb(122, 74, 0),
     activity_ink: rgb(106, 37, 0),
     selection_ink: rgb(0, 92, 110),
     value_ink: rgb(0, 110, 124),
     match_ink: rgb(0, 117, 76),
     pad_hit_ink: rgb(255, 255, 255),
+    step_wash: Color {
+        a: 0x24 as f32 / 255.0,
+        ..Color::BLACK
+    },
     load_well: rgb(138, 138, 138),
     chrome_pressed: rgb(223, 223, 223),
     drop_line: rgb(18, 18, 18),
@@ -826,11 +840,13 @@ mod tests {
         ("mark_frame", [0.0, 0.0, 0.0, 0.0]),
         ("alert_ink", [0.90588236, 0.4117647, 0.25882354, 1.0]),
         ("notice_ink", [0.9254902, 0.7921569, 0.42745098, 1.0]),
+        ("edit_ink", [1.0, 0.6784314, 0.3372549, 1.0]),
         ("activity_ink", [1.0, 0.64705884, 0.09803922, 1.0]),
         ("selection_ink", [0.6901961, 0.8666667, 0.92156863, 1.0]),
         ("value_ink", [0.011764706, 0.7647059, 0.8352941, 1.0]),
         ("match_ink", [0.0, 0.827451, 0.5529412, 1.0]),
         ("pad_hit_ink", [0.02745098, 0.02745098, 0.02745098, 1.0]),
+        ("step_wash", [1.0, 1.0, 1.0, 0.14117648]),
         ("load_well", [0.09411765, 0.09411765, 0.09411765, 1.0]),
         ("chrome_pressed", [0.5686275, 0.5686275, 0.5686275, 1.0]),
         ("automation_ink", [1.0, 0.3019608, 0.2784314, 1.0]),

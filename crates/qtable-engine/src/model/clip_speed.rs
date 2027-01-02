@@ -133,6 +133,8 @@ impl Clip {
             launch_mode: _,
             legato: _,
             active: _,
+            // Its text stays as typed, as a message's does, and goes on counting real beats.
+            script: _,
         } = &mut scaled;
         // Its time counts set beats from the launch, and no content.
         let ClipFollowActions {

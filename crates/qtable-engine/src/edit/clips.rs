@@ -2,6 +2,7 @@
 use super::{
     Carried, EditReport, ProjectEdit, apply_inner, get_slot, get_track, paste_clip, rehome,
 };
+use crate::clip_script::plays_nothing;
 use crate::model::{
     BeatTime, Clip, ClipFollowActions, Colour, Event, HitRef, LaunchQuantisation, ModelError,
     PathValue, Project, SpeedChange, TrackId, VariableKey,
@@ -25,6 +26,26 @@ pub(super) fn create(
     length: BeatTime,
 ) -> Result<(), ModelError> {
     let clip = new_clip(project, track, "Clip", length)?;
+    fill(project, track, slot, clip)
+}
+
+/// Puts a new clip of one bar in an empty slot, holding `script`. Loop is on, unlike in any other new clip: a pattern
+/// dropped in a slot is meant to go on, and with Loop off it would stop after its one bar.
+pub(super) fn create_scripted(
+    project: &mut Project,
+    track: TrackId,
+    slot: usize,
+    name: &str,
+    script: String,
+) -> Result<(), ModelError> {
+    let length = project.time_signature.bar_length();
+    let mut clip = new_clip(project, track, name, length)?;
+    clip.script = script;
+    clip.looping = true;
+    fill(project, track, slot, clip)
+}
+
+fn fill(project: &mut Project, track: TrackId, slot: usize, clip: Clip) -> Result<(), ModelError> {
     let target = get_slot(project, track, slot)?;
     if target.clip.is_some() {
         return Err(err("slot already contains a clip"));
@@ -35,7 +56,7 @@ pub(super) fn create(
 
 /// A clip a user makes on `track`: a fresh id, the track's colour, Loop off. Every edit that
 /// makes a new clip (rather than copying one) builds it here, so a later `Clip` field takes the
-/// same default for all of them.
+/// same default for all of them. `create_scripted` turns Loop on, and so does a first script (`set_script`).
 pub(super) fn new_clip(
     project: &mut Project,
     track: TrackId,
@@ -301,6 +322,27 @@ pub(super) fn rename(
     name: String,
 ) -> Result<(), ModelError> {
     get_clip(project, track, slot)?.name = name;
+    Ok(())
+}
+
+/// Leaves a clip that already has the script untouched, so its track stays shared with the undo
+/// history. The first script that plays turns Loop on where there are no lanes, as `create_scripted` has it from the
+/// start (decided 2027-01-02): lanes may be meant to play once, and a later script leaves Loop as the user has it.
+pub(super) fn set_script(
+    project: &mut Project,
+    track: TrackId,
+    slot: usize,
+    script: String,
+) -> Result<(), ModelError> {
+    let held = project.clip(track, slot);
+    let held = held.ok_or_else(|| err("slot is empty"))?;
+    if held.script == script {
+        return Ok(());
+    }
+    let first = !held.has_lanes() && plays_nothing(&held.script) && !plays_nothing(&script);
+    let clip = get_clip(project, track, slot)?;
+    clip.looping |= first;
+    clip.script = script;
     Ok(())
 }
 

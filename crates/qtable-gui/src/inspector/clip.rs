@@ -1,4 +1,4 @@
-//! Clip properties beside the clip editor: its Events | Envelopes | Overview tabs over the lanes,
+//! Clip properties beside the clip editor: its Events | Envelopes | Overview | Script tabs over the lanes or the text,
 //! and one shared footer for the selected hit or point below.
 use super::Message;
 use super::lane_model::RowKind;
@@ -17,14 +17,17 @@ mod footer;
 /// The widget id of the Events and Overview lane list, for capture hooks that scroll it.
 pub(crate) const LANE_SCROLL: &str = "clip-editor-lane-list";
 
+/// Text by the field it stands in: what is typed and not yet committed, or what the engine said of it.
+type Typed = HashMap<DraftKey, String>;
+
 pub fn view<'a>(
     project: &'a Project,
     selected: Option<(TrackId, usize)>,
-    drafts: &'a HashMap<DraftKey, String>,
-    errors: &'a HashMap<DraftKey, String>,
+    (drafts, errors): (&'a Typed, &'a Typed),
     states: (&'a super::clip_panels::State, &'a detail_layout::State),
     controls: crate::drafts::Controls<'a>,
     other_envelopes: bool,
+    scripts: crate::script_tab::Shown<'a>,
 ) -> Layout<'a, Message> {
     let theme = controls.theme();
     let (state, layout_state) = states;
@@ -64,6 +67,34 @@ pub fn view<'a>(
         controls,
         automation: &state.editor.automation,
     };
+    let side_panels = || {
+        super::clip_panels::sections(
+            project,
+            clip,
+            (track, slot),
+            drafts,
+            errors,
+            (state, layout_state),
+            controls,
+        )
+    };
+    let tabs = super::lane_view::tab_bar(&controls, (track, slot), &choice);
+    if choice.tab == EditorTab::Script {
+        let tools = crate::script_tab::tools(&controls, project, (track, slot), scripts, clip.id);
+        let here = crate::info::Here::of(project, track, &state.editor.automation);
+        let mut layout = side_panels();
+        layout.content = Some(
+            column![
+                row![tabs, tools].spacing(detail::CONTROL_GAP),
+                crate::script_tab::body(&controls, here, scripts, clip.id),
+            ]
+            .spacing(detail::CONTROL_GAP)
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+        );
+        return layout;
+    }
     // Grid keeps Live's far right; Envelopes' choosers and markers live below the lane.
     let tools = row![Space::new().width(Length::Fill)]
         .push(
@@ -180,7 +211,8 @@ pub fn view<'a>(
         .width(Length::Fill)
         .height(Length::Fill)
         .into(),
-        (EditorTab::Events | EditorTab::Overview, _) => {
+        // Script has left above: it has no lanes.
+        (EditorTab::Events | EditorTab::Overview | EditorTab::Script, _) => {
             let empty = model.rows.is_empty().then(|| empty_hint(choice.tab));
             let timing = (
                 state.editor.grid,
@@ -257,11 +289,7 @@ pub fn view<'a>(
             }
         }
     };
-    let toolbar = row![
-        super::lane_view::tab_bar(&controls, (track, slot), &choice),
-        tools.width(Length::Fill)
-    ]
-    .spacing(detail::CONTROL_GAP);
+    let toolbar = row![tabs, tools.width(Length::Fill)].spacing(detail::CONTROL_GAP);
     let editor = column![
         toolbar,
         body,
@@ -294,15 +322,7 @@ pub fn view<'a>(
     .spacing(detail::CONTROL_GAP)
     .width(Length::Fill)
     .height(Length::Fill);
-    let mut layout = super::clip_panels::sections(
-        project,
-        clip,
-        (track, slot),
-        drafts,
-        errors,
-        (state, layout_state),
-        controls,
-    );
+    let mut layout = side_panels();
     layout.content = Some(editor.into());
     layout
 }

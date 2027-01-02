@@ -1,0 +1,4 @@
+-- Five even hits against seven, meeting on the first beat of each bar.
+-- Change the numbers after the stars first.
+x*5   in 4   /wood 1
+x*7   in 4   /bell 1

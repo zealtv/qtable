@@ -31,6 +31,15 @@ pub enum PlannedAction {
         /// beats still to run are rehearsed for it (`carry::rehearse`).
         rehearsed: bool,
     },
+    /// One of the messages of a clip's script: `cursor` is its number among those the voice has been
+    /// given (`scripts`), and it is built as it is sent. After a hit at the same instant, and no hit waits
+    /// for it.
+    Script {
+        /// None for the setters of its row, which run once at its own beat whatever the outputs.
+        output: Option<TrackId>,
+        /// Which of its ramp's sends, after the first.
+        ramp: Option<scripts::RampSend>,
+    },
     /// The hits of one beat that hold a setter line, for no output: `cursor` holds the beat.
     /// Carried out once, on the beat (`runs`); after an exact jump there, before its sends.
     Run {
@@ -161,9 +170,17 @@ pub(super) struct Voice {
     /// row (`lane_hash`) and its place from 1: the report goes once per launch (`SkippedSend`).
     pub(super) reported_skip: Vec<(u64, usize)>,
     pub(super) silent_deadline: Option<Instant>,
+    /// Its clip's script; None for a clip without one.
+    pub(super) script: Option<Arc<scripts::VoiceScript>>,
 }
 
 impl Voice {
+    /// Whether its cutoff has come by `beat`, though a second Stop has rewound the clock to before it: it
+    /// never sounds again.
+    pub(super) fn is_cut(&self, beat: BeatTime) -> bool {
+        self.cutoff_deadline.is_some() || self.cutoff.is_some_and(|end| beat >= end)
+    }
+
     /// Unlinked envelopes start at their own Start at each launch/retrigger; on a legato
     /// take-over they take the clip's phase, as if launched with it at its Start (Live 12).
     /// Their natural end holds a value, while the voice's end still cuts them off.
@@ -271,6 +288,7 @@ impl Candidates {
             PlannedAction::Send { .. }
                 | PlannedAction::Automate { .. }
                 | PlannedAction::Run { .. }
+                | PlannedAction::Script { .. }
                 | PlannedAction::TrackSilent(_)
         ) {
             *self = Self::new(planner, clock, now);
@@ -293,6 +311,14 @@ impl Candidates {
 #[derive(Clone)]
 pub struct Planner {
     pub(super) project: Arc<Project>,
+    /// The project's scripts, as they were read.
+    pub(super) programs: scripts::Programs,
+    /// The clips whose scripts were edited, until the edit has come in.
+    pub(super) scripts_edited: Vec<ClipId>,
+    /// The readings that edits replaced, until nothing that plays holds them.
+    pub(super) scripts_replaced: Vec<Arc<scripts::Playable>>,
+    /// Where every output's frame grid counts from, for the ramps of the scripts.
+    pub(super) frames_from: Instant,
     /// The project's rows that fire when their track stops.
     pub(super) on_stop: on_stop::Rows,
     pub(super) voices: Vec<Voice>,
@@ -379,6 +405,10 @@ impl Planner {
             session: crate::model::session_seed(),
             on_stop: on_stop::rows(&project),
             project: Arc::new(project),
+            programs: scripts::Programs::default(),
+            scripts_edited: Vec::new(),
+            scripts_replaced: Vec::new(),
+            frames_from: Instant::now(),
             voices: Vec::new(),
             resume_clips: Vec::new(),
             serial: 0,
@@ -416,6 +446,7 @@ impl Planner {
             .chain(self.next_end(voice, clock, now))
             .chain(self.next_jump(voice, clock))
             .chain(self.next_run(voice, clock))
+            .chain(self.next_script(voice, clock, now))
             .min_by_key(|event| (event.at, scene_follow::priority(event)))
             .map(|mut event| {
                 if let PlannedAction::Run { hits } = &mut event.action {
@@ -453,16 +484,21 @@ impl Planner {
                 cursor: voice.cursor,
             })
         });
-        let packet = packet
-            .into_iter()
-            .chain(follow)
-            .min_by_key(|e| (e.at, !matches!(e.action, PlannedAction::Follow { .. })));
+        let packet = packet.into_iter().chain(follow).min_by_key(|e| {
+            let follows = matches!(e.action, PlannedAction::Follow { .. });
+            (e.at, !e.ends_ramp(), !follows)
+        });
         match (packet, retirement) {
-            (Some(packet), Some(retirement)) => Some(if retirement.at <= packet.at {
-                retirement
-            } else {
-                packet
-            }),
+            (Some(packet), Some(retirement)) => {
+                // The two are worked out apart, and after a change of tempo may differ by a rounding.
+                let last =
+                    packet.ends_ramp() && packet.at <= retirement.at + Duration::from_micros(1);
+                Some(if retirement.at <= packet.at && !last {
+                    retirement
+                } else {
+                    packet
+                })
+            }
             (packet, retirement) => packet.or(retirement),
         }
     }
@@ -586,6 +622,7 @@ impl Planner {
     /// Record the instants of sends, jumps, cutoffs and silences whose musical time has passed
     /// by `now`, while `clock` can still map their beats.
     fn retain_elapsed(&mut self, clock: &impl TempoClock, now: Instant) {
+        self.leave_tempo(clock, now, false);
         let mut copy = self.clone();
         let positive = self
             .project
@@ -655,6 +692,13 @@ impl Planner {
     }
 
     pub(super) fn consume_action(&mut self, event: &DueEvent) -> io::Result<()> {
+        if let PlannedAction::Script { output, ramp } = event.action {
+            // Only a voice that has ended, kept for what a late output has still to send, can be over.
+            if self.consume_script(event, (output, ramp)) {
+                self.retire_finished();
+            }
+            return Ok(());
+        }
         let result = match event.action {
             PlannedAction::SceneFollow {
                 scene,
@@ -735,7 +779,13 @@ impl Planner {
                 Ok(())
             }
         };
-        // Spending a stale follow can release an ended voice retained for its timer.
+        self.retire_finished();
+        result
+    }
+
+    /// Let go of the voices whose clips have ended and have nothing more to send. Spending a stale follow
+    /// can release one retained for its timer.
+    pub(super) fn retire_finished(&mut self) {
         let finished: Vec<_> = self
             .voices
             .iter()
@@ -749,11 +799,11 @@ impl Planner {
                     && v.follow_done
                     && self.jumps_finished(v)
                     && self.runs_finished(v)
+                    && self.script_finished(v)
             })
             .map(|v| v.id)
             .collect();
         self.voices.retain(|v| !finished.contains(&v.id));
         self.clean_deadlines();
-        result
     }
 }

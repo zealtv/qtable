@@ -202,3 +202,32 @@ fn envelope_index_cost_probe() {
         );
     }
 }
+
+/// What a sync, a hand's move and a frame do for the clips' scripts in a set without one: nothing is held for
+/// them, and looking for them allocates nothing.
+#[test]
+fn a_set_without_a_script_holds_nothing_for_one() {
+    let (planner, clock, at, fields) = driven(4, Arm::Slider);
+    let looked = crate::scheduler::plan_cost_tests::allocations(|| {
+        assert!(scripted::sets(&planner).is_empty());
+    });
+    assert_eq!(looked, 0);
+    let mut automation = Automation::default();
+    automation.sync(&planner, &clock, at);
+    automation.update_parameters(&planner.project, at, &fields);
+    assert_eq!(automation.sets.capacity(), 0);
+    let state = automation.history.last().unwrap();
+    assert!(state.fields.len() >= 4);
+    assert!(
+        state
+            .fields
+            .values()
+            .all(|field| field.scripts.capacity() == 0)
+    );
+    let positions = state
+        .parameters
+        .values()
+        .flat_map(|driven| driven.positions.iter());
+    assert!(positions.clone().count() >= 4);
+    assert!(positions.clone().all(|position| !position.scripted));
+}

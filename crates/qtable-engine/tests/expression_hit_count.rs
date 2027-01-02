@@ -35,6 +35,7 @@ fn at(count: u64) -> Draw {
         tie: 0,
         count,
         time: Default::default(),
+        row: Default::default(),
     }
 }
 

@@ -85,6 +85,10 @@ fn a_clip_names_its_track_clip_and_slot_and_an_output_names_no_track() {
     assert_eq!(clip.device(), None);
     assert_eq!(clip.track(), Some(TrackId(2)));
     assert_eq!(Source::Output(TrackId(201)).track(), None);
+    // A script's message is its clip's, and says which row and which mark of it.
+    let script = Source::script((TrackId(2), ClipId(5), 3), 7, 1);
+    assert_eq!((script.track(), script.device()), (Some(TrackId(2)), None));
+    assert_ne!(script, Source::script((TrackId(2), ClipId(5), 3), 7, 2));
     assert_ne!(clip, Source::clip(TrackId(2), ClipId(5), 4));
 }
 

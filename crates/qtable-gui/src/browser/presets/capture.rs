@@ -115,7 +115,7 @@ fn fill(root: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(surfaces.join("Resolume"))?;
     std::fs::write(
         surfaces.join(format!("{}.{}", BROKEN[0], library::EXTENSION)),
-        "(\n    version: 34,\n    project: (",
+        "(\n    version: 35,\n    project: (",
     )
 }
 
@@ -146,14 +146,14 @@ fn capture_save(app: &mut App, root: &Path, done: bool) {
         let written = library::save(root, &preset).map_err(|error| error.to_string());
         let _ = saved(app, "Particles", NewDevice::Particles, written);
     }
-    scanned(app, library::scan(Some(root)), &[]);
+    scanned(app, library::scan(Some(root)), &Changed::default());
     let _ = show_saved(app);
 }
 
 /// What the task that reads a row's file does, without a runtime to run it in.
 fn read_now(app: &App, place: &Place) -> Option<Read> {
     let file = app.presets.preset(place)?.clone();
-    Some(Read::of(place.kind, file))
+    Some(read_file(place.kind, file))
 }
 
 /// Load the preset at `place` on the first track that takes it.
@@ -189,7 +189,7 @@ pub(crate) fn apply(app: &mut App) {
     crate::sidebar::show(app, crate::sidebar::ColumnView::Browser);
     app.chrome.info_open = true;
     app.focus = crate::focus::Focus::Browser;
-    scanned(app, library::scan(Some(&root)), &[]);
+    scanned(app, library::scan(Some(&root)), &Changed::default());
     if step == "folded" {
         return;
     }

@@ -35,7 +35,7 @@ pub(in crate::scheduler) fn stream_clear(
 }
 
 /// The earliest overdue planned action in `pending` (in time order) that may sync automation at
-/// its beat: anything but a send or a run (a clip launching or stopping on its boundary, a follow action).
+/// its beat: anything but a send, a script's or a run (a clip launching or stopping on its boundary, a follow action).
 /// Streams stamp nothing due at or after it until it has gone, since it may turn a Device On off
 /// there (decided 2026-12-11).
 pub(in crate::scheduler) fn held_beat(
@@ -51,6 +51,7 @@ pub(in crate::scheduler) fn held_beat(
                 PlannedAction::Send { .. }
                     | PlannedAction::Automate { .. }
                     | PlannedAction::Run { .. }
+                    | PlannedAction::Script { .. }
             )
         })
         .map(|event| event.at)
@@ -106,6 +107,10 @@ impl Worker {
                     .backlogs
                     .index(&self.pending, Instant::now())
                     .unwrap_or(0);
+                let Some(index) = self.script_turn(index, Instant::now()) else {
+                    std::hint::spin_loop();
+                    continue;
+                };
                 // It may have fallen due since the look at the frames above.
                 if self.follows_start(index) {
                     continue;
@@ -180,6 +185,7 @@ impl Worker {
     /// the beat, so a change of the lane it replaces, due after the beat, must wait for it
     /// (decided 2026-12-20; a late pass used to apply it first and stamp blocks after the beat).
     pub(super) fn open_pass(&mut self, now: Instant) {
+        self.receive_scripts(now);
         self.plan(now);
         let held = self.held_beat(now);
         if self.streams.turn(self.stages.values(), held.unwrap_or(now)) {
@@ -231,13 +237,15 @@ impl Worker {
         // plan before every remaining packet cost ~40 us each (cross-output scheduling,
         // pair-v2).
         let in_flight = self.stages.sending() || self.streams.ready(now);
-        if plans(
-            visibility,
-            self.pending.is_empty(),
-            in_flight,
-            self.quiet_until,
-            now,
-        ) {
+        if self.scripts_want_plan(in_flight, now)
+            || plans(
+                visibility,
+                self.pending.is_empty(),
+                in_flight,
+                self.quiet_until,
+                now,
+            )
+        {
             // A held bundle can't gain a member from this plan: every event the last
             // plan found has gone, and so has any at the bundle's instant. Send it now
             // rather than after planning (an empty plan and replan delayed it ~85 us,
@@ -266,6 +274,9 @@ impl Worker {
             let (planned, until) = self.planner.plan_until(&self.clock, now);
             self.pending = planned.into();
             self.horizon = until;
+            if let Some(scripts) = &mut self.scripts {
+                scripts.planned();
+            }
             self.quiet_until = self
                 .pending
                 .is_empty()
@@ -291,7 +302,6 @@ impl Worker {
                 now,
             )
         });
-        let next = self.pending.front();
         let next_send = next_send(&self.pending)
             .into_iter()
             .chain(self.oneshots.deadline())
@@ -349,6 +359,10 @@ impl Worker {
                 self.automation_published = now;
             }
         }
+        if !send_due {
+            self.ask_scripts(now);
+        }
+        let next = self.pending.front();
         // What a full control queue refused goes on a quiet pass.
         if !send_due && self.generators.owed() {
             self.generators.flush();
@@ -373,7 +387,9 @@ impl Worker {
             event.at > now
                 || (matches!(
                     event.action,
-                    PlannedAction::Send { .. } | PlannedAction::Automate { .. }
+                    PlannedAction::Send { .. }
+                        | PlannedAction::Automate { .. }
+                        | PlannedAction::Script { .. }
                 ) && !self
                     .late_sends
                     .is_stale(now.saturating_duration_since(event.at)))

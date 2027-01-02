@@ -287,17 +287,7 @@ pub(crate) fn view<'a>(
         // Only Clip View resizes, by its top edge, as in Live; Device View alone keeps its height.
         main = main.push(dividers::handle(theme, Divider::Detail, clip.is_some()));
         let band_height = detail_height.map_or(Length::FillPortion(2), Length::Fixed);
-        let info = app.chrome.info_open.then(|| {
-            info::view(
-                theme,
-                &app.info,
-                app.project(),
-                &app.snapshot.automation,
-                &info::moved_lines(app),
-                &app.receivers,
-                &app.presets,
-            )
-        });
+        let info = app.chrome.info_open.then(|| info_view(app));
         let clip = clip.map(|clip| detail_pane(app, clip, crate::detail_switch::View::Clip));
         let devices =
             devices.map(|devices| detail_pane(app, devices, crate::detail_switch::View::Devices));
@@ -346,16 +336,7 @@ pub(crate) fn view<'a>(
         // With the Detail View collapsed the Info View keeps its own strip.
         content = content.push(
             row![
-                container(info::view(
-                    theme,
-                    &app.info,
-                    app.project(),
-                    &app.snapshot.automation,
-                    &info::moved_lines(app),
-                    &app.receivers,
-                    &app.presets,
-                ))
-                .height(Length::Fixed(120.0)),
+                container(info_view(app)).height(Length::Fixed(120.0)),
                 Space::new().width(Length::Fill)
             ]
             .spacing(4),
@@ -491,5 +472,21 @@ fn detail_surface(theme: &crate::control::Theme) -> container::Style {
 
 #[cfg(test)]
 mod bar_fit_tests;
+/// The Info View: a word of a script, where one is asked about, or what the last hover reported.
+fn info_view(app: &App) -> Element<'_, Message> {
+    if let Some(told) = crate::script_tab::told(app) {
+        return info::told(app.theme, told);
+    }
+    info::view(
+        app.theme,
+        &app.info,
+        app.project(),
+        &app.snapshot.automation,
+        &info::moved_lines(app),
+        &app.receivers,
+        &app.presets,
+    )
+}
+
 #[cfg(test)]
 mod tests;

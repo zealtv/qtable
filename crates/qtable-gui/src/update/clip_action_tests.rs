@@ -57,6 +57,46 @@ fn cut_clears_the_slot_and_paste_restores_it_elsewhere() {
     assert_eq!(clip_name(&app, 1).as_deref(), Some("Clip"));
 }
 
+/// The grid's clipboard holds whole clips, one or a block, and whole tracks: a clip's script goes with
+/// each (decided 2027-01-01).
+#[test]
+fn a_script_goes_with_its_clip_through_copy_cut_and_duplicate() {
+    const TEXT: &str = "x.x. qq /hat\n\n-- \"as typed\" ";
+    let (mut app, track) = app_with_clip();
+    let edit = qtable_engine::edit::ProjectEdit::SetClipScript {
+        track,
+        slot: 0,
+        script: TEXT.into(),
+    };
+    let command = qtable_engine::engine::Command::Edit(edit);
+    assert!(crate::edit_actions::run_edit(&mut app, command));
+    let scripts = |app: &App| {
+        let slots = |t: &qtable_engine::model::Track| {
+            let clips = t.slots.iter().map(|slot| slot.clip.as_ref());
+            clips
+                .map(|clip| clip.is_some_and(|c| c.script == TEXT))
+                .collect::<Vec<_>>()
+        };
+        app.project().tracks.iter().map(slots).collect::<Vec<_>>()
+    };
+    send(&mut app, EditMessage::CopySelectedClip);
+    select(&mut app, track, 2);
+    send(&mut app, EditMessage::PasteClip);
+    assert_eq!(scripts(&app), [[true, false, true]]);
+    send(&mut app, EditMessage::CutSelectedClip);
+    select(&mut app, track, 1);
+    send(&mut app, EditMessage::PasteClip);
+    assert_eq!(scripts(&app), [[true, true, false]]);
+    send(&mut app, EditMessage::DuplicateSelectedClip);
+    assert_eq!(scripts(&app), [[true, true, true]]);
+    let _ = update(
+        &mut app,
+        Message::Grid(grid::Action::SelectTrack(track, false)),
+    );
+    crate::track_clipboard::duplicate(&mut app);
+    assert_eq!(scripts(&app), [[true; 3], [true; 3]]);
+}
+
 #[test]
 fn paste_with_an_empty_clipboard_changes_nothing() {
     let (mut app, track) = app_with_clip();

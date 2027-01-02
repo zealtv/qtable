@@ -18,9 +18,12 @@
 //! Save Preset, on a device's title bar, writes a new file at the top of its device's folder and
 //! shows it here. That, or asking to see a folder that isn't there yet, is the only time qtable
 //! makes the library's folders.
+//!
+//! The scripts' tree (`scripts.rs`) is listed by the same scan, and has its rows, its menu and its errors from here.
+use super::files::{self, Files, Stamp};
 use super::landing::{self, Onto};
 use super::tree_row::{self, TreeRow};
-use super::{Action as BrowserAction, Item};
+use super::{Action as BrowserAction, Item, scripts};
 use crate::app::App;
 use crate::context_menu::{Entry, MenuTarget, OpenMenu, command};
 use crate::info::{Id, Subject};
@@ -33,7 +36,6 @@ use qtable_engine::library::{self, Library, PresetFile, PresetFolder, PresetSour
 use qtable_engine::model::{ChainGap, DeviceId, DeviceKind, NewDevice, OscAddress};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::SystemTime;
 
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(crate) mod capture;
@@ -80,27 +82,20 @@ impl Place {
     }
 }
 
-/// What a file held when it was last read, and the file's date and size then.
-#[derive(Clone, Debug)]
-pub(crate) struct Read {
-    source: PresetSource,
-    stamp: Stamp,
-    held: Result<Arc<Preset>, String>,
-}
+type Read = files::Read<Arc<Preset>>;
 
 pub(crate) struct State {
     /// The user's library folder. None until `main` names it, so nothing a test builds can reach
     /// the real one.
-    root: Option<PathBuf>,
-    library: Library,
+    pub(super) root: Option<PathBuf>,
+    pub(super) library: Library,
     /// The device rows and folders that are open.
     open: Vec<Place>,
-    read: Vec<(Place, Read)>,
-    /// The files being read, for the rows that asked.
-    reading: Vec<Place>,
+    files: Files<Place, Arc<Preset>>,
+    pub(super) scripts: scripts::State,
     /// The latest scan asked for: an earlier one's answer is dropped, and so is that of a file
     /// asked for before it.
-    serial: u64,
+    pub(super) serial: u64,
     /// A preset just saved, to show once a scan has found it.
     saved: Option<Place>,
 }
@@ -111,8 +106,8 @@ impl Default for State {
             root: None,
             library: library::scan(None),
             open: Vec::new(),
-            read: Vec::new(),
-            reading: Vec::new(),
+            files: Files::default(),
+            scripts: scripts::State::default(),
             serial: 0,
             saved: None,
         }
@@ -121,12 +116,12 @@ impl Default for State {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
-    /// The triangle on a device's row or a folder.
+    /// The triangle on a device's row or a folder, of the presets or the scripts.
     Toggle(Item),
     /// The window came forward: its files may have changed.
     Rescan,
     /// What it found, and the files read before it that have changed since.
-    Scanned(u64, Library, Vec<(Place, Stamp)>),
+    Scanned(u64, Library, Changed),
     /// What a file held, for the row that asked.
     Read(Place, u64, Read),
     /// What a load's file held.
@@ -142,11 +137,20 @@ pub(crate) enum Action {
     Save(DeviceId),
     /// The device's name and kind, and the file written.
     Saved(String, NewDevice, Result<PathBuf, String>),
+    /// What is done with a script, not a device.
+    Script(scripts::Action),
+}
+
+/// The files read before a scan that have changed since.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Changed {
+    presets: Vec<(Place, Stamp)>,
+    pub(super) scripts: Vec<(scripts::Place, Stamp)>,
 }
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
     match action {
-        Action::Toggle(item) => expand(app, &item, None),
+        Action::Toggle(item) => super::expand(app, &item, None),
         Action::Rescan => {
             if crate::sidebar::open_on(app, crate::sidebar::ColumnView::Browser) {
                 return rescan(app);
@@ -154,7 +158,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         }
         Action::Scanned(serial, library, changed) if serial == app.presets.serial => {
             scanned(app, library, &changed);
-            return show_saved(app);
+            return Task::batch([show_saved(app), scripts::show_saved(app)]);
         }
         Action::Scanned(..) => {}
         Action::Read(place, serial, held) => read(app, place, serial, held),
@@ -177,11 +181,12 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         Action::Shown(Err(why)) => app.status.show_error(why),
         Action::Save(device) => return save(app, device),
         Action::Saved(name, kind, written) => return saved(app, &name, kind, written),
+        Action::Script(action) => return scripts::update(app, action),
     }
     Task::none()
 }
 
-const NO_LIBRARY: &str = "There is no library folder: no home folder is known";
+pub(super) const NO_LIBRARY: &str = "There is no library folder: no home folder is known";
 
 impl State {
     /// Keep the library at `root` from now on.
@@ -190,38 +195,26 @@ impl State {
     }
 
     fn top(&self, kind: NewDevice) -> Option<&PresetFolder> {
-        self.library
-            .devices
-            .iter()
-            .find(|(known, _)| *known == kind)
-            .map(|(_, folder)| folder)
+        self.library.device(kind)
     }
 
     fn folder(&self, place: &Place) -> Option<&PresetFolder> {
-        place
-            .path
-            .iter()
-            .try_fold(self.top(place.kind)?, |at, name| {
-                at.folders.iter().find(|folder| folder.name == *name)
-            })
+        files::folder(self.top(place.kind)?, &place.path)
     }
 
     fn preset(&self, place: &Place) -> Option<&PresetFile> {
-        let (name, above) = place.path.split_last()?;
-        let folder = self.folder(&Place {
-            kind: place.kind,
-            path: above.to_vec(),
-        })?;
-        folder.presets.iter().find(|preset| preset.name == *name)
+        files::file(self.top(place.kind)?, &place.path)
     }
 
-    /// Whether `item`, a device or something under one, is in the tree.
+    /// Whether `item`, a device or something under one, or a row of the scripts, is in its tree.
     pub(crate) fn holds(&self, item: &Item) -> bool {
         match item {
             Item::Device(kind) => self.top(*kind).is_some(),
             Item::Folder(place) => self.folder(place).is_some(),
             Item::Preset(place) => self.preset(place).is_some(),
-            Item::Node(_) | Item::App(_) => false,
+            Item::ScriptFolder(place) => place.folder(&self.library).is_some(),
+            Item::Script(place) => place.file(&self.library).is_some(),
+            Item::Node(_) | Item::App(_) | Item::Reference(_) => false,
         }
     }
 
@@ -231,7 +224,7 @@ impl State {
         let place = match item {
             Item::Device(kind) => Place::top(*kind),
             Item::Folder(place) => place.clone(),
-            Item::Preset(_) | Item::Node(_) | Item::App(_) => return None,
+            _ => return None,
         };
         // A folder always has its ▶, so an empty one still reads as a folder.
         self.folder(&place)
@@ -246,42 +239,37 @@ impl State {
     /// The rows shown under a device, top to bottom: folders first, then presets.
     pub(super) fn rows(&self, kind: NewDevice) -> Vec<Item> {
         let mut rows = Vec::new();
-        if let Some(folder) = self.top(kind) {
-            self.rows_under(folder, &Place::top(kind), &mut rows);
+        if let Some(top) = self.top(kind) {
+            let open = |path: &[String]| {
+                let mut open = self.open.iter();
+                open.any(|place| place.kind == kind && place.path == path)
+            };
+            files::walk(top, &[], &open, &mut |path, folder| {
+                let place = Place { kind, path };
+                rows.push(match folder {
+                    true => Item::Folder(place),
+                    false => Item::Preset(place),
+                });
+            });
         }
         rows
-    }
-
-    fn rows_under(&self, folder: &PresetFolder, at: &Place, rows: &mut Vec<Item>) {
-        if !self.is_open(at) {
-            return;
-        }
-        for folder in &folder.folders {
-            let place = at.child(&folder.name);
-            rows.push(Item::Folder(place.clone()));
-            self.rows_under(folder, &place, rows);
-        }
-        for preset in &folder.presets {
-            rows.push(Item::Preset(at.child(&preset.name)));
-        }
     }
 
     /// What the preset at `place` holds, or why it can't load; None until its file has been read
     /// (`read_wanted`).
     fn known(&self, place: &Place) -> Option<&Result<Arc<Preset>, String>> {
-        let (_, read) = self.read.iter().find(|(known, _)| known == place)?;
-        Some(&read.held)
+        self.files.known(place)
     }
 
     /// Keep what a file held, asked for when the latest scan was `serial`, unless the tree has
     /// been listed again since or has another file there now.
     fn keep(&mut self, place: Place, serial: u64, read: Read) {
-        let listed = self.preset(&place).map(|file| &file.source);
-        if serial != self.serial || listed != Some(&read.source) {
-            return;
+        if serial == self.serial
+            && let Some(top) = self.library.device(place.kind)
+        {
+            let listed = files::file(top, &place.path);
+            self.files.keep(place, read, listed);
         }
-        self.read.retain(|(known, _)| *known != place);
-        self.read.push((place, read));
     }
 
     /// The file or folder a row stands for on disk; None for one that only ships inside qtable.
@@ -297,43 +285,28 @@ impl State {
                 PresetSource::User(path) => Some(Shown::item(path.clone())),
                 PresetSource::Shipped(_) => None,
             },
-            Item::Node(_) | Item::App(_) => None,
+            Item::ScriptFolder(place) => place.folder(&self.library)?.path.clone().map(Shown::item),
+            Item::Script(place) => match &place.file(&self.library)?.source {
+                PresetSource::User(path) => Some(Shown::item(path.clone())),
+                PresetSource::Shipped(_) => None,
+            },
+            Item::Node(_) | Item::App(_) | Item::Reference(_) => None,
         }
     }
 }
 
-type Stamp = Option<(SystemTime, u64)>;
-
-/// A file's date and size. It asks the disk, so only a task may call it.
-fn stamp(source: &PresetSource) -> Stamp {
-    let PresetSource::User(path) = source else {
-        return None;
-    };
-    let about = std::fs::metadata(path).ok()?;
-    Some((about.modified().ok()?, about.len()))
-}
-
-impl Read {
-    /// Read `file`, listed in the folder of `kind`. It asks the disk, so only a task may call it.
-    fn of(kind: NewDevice, file: PresetFile) -> Self {
-        // Before the text, so a file written meanwhile reads as changed at the next scan.
-        let stamp = stamp(&file.source);
-        let held = file.read().map_err(|error| error.to_string());
-        let held = held.and_then(|preset| {
-            let holds = preset.device.kind.default_name();
-            if holds == kind.name() {
-                return Ok(Arc::new(preset));
-            }
-            Err(format!(
-                "it holds a {holds} device, so it belongs in the {holds} folder"
-            ))
-        });
-        Self {
-            source: file.source,
-            stamp,
-            held,
+/// Read `file`, listed in the folder of `kind`. It asks the disk, so only a task may call it.
+fn read_file(kind: NewDevice, file: PresetFile) -> Read {
+    Read::of(file, |file| {
+        let preset = file.read().map_err(|error| error.to_string())?;
+        let holds = preset.device.kind.default_name();
+        if holds == kind.name() {
+            return Ok(Arc::new(preset));
         }
-    }
+        Err(format!(
+            "it holds a {holds} device, so it belongs in the {holds} folder"
+        ))
+    })
 }
 
 /// After every message: read, on a thread of its own, the file of the chosen row and of the one
@@ -348,33 +321,30 @@ pub(crate) fn read_wanted(app: &mut App) -> Option<Task<Message>> {
         Some(Subject::Preset(place)) if app.chrome.info_open => Some(place),
         _ => None,
     };
-    let mut wanted: Vec<Place> = Vec::new();
-    for place in chosen.into_iter().chain(told) {
-        let asked = app.presets.reading.contains(place) || wanted.contains(place);
-        if !asked && app.presets.known(place).is_none() {
-            wanted.push(place.clone());
-        }
-    }
+    let rows: Vec<Place> = chosen.into_iter().chain(told).cloned().collect();
     let serial = app.presets.serial;
     let mut reads = Vec::new();
-    for place in wanted {
+    for place in rows {
         let Some(file) = app.presets.preset(&place).cloned() else {
             continue;
         };
-        app.presets.reading.push(place.clone());
+        if !app.presets.files.wants(&place) {
+            continue;
+        }
         let kind = place.kind;
         reads.push(Task::perform(
-            async move { Read::of(kind, file) },
+            async move { read_file(kind, file) },
             move |read| Message::Presets(Action::Read(place.clone(), serial, read)),
         ));
     }
+    reads.extend(scripts::read_wanted(app));
     (!reads.is_empty()).then(|| Task::batch(reads))
 }
 
 /// Take a file's answer.
 fn read(app: &mut App, place: Place, serial: u64, read: Read) {
     if serial == app.presets.serial {
-        app.presets.reading.retain(|known| *known != place);
+        app.presets.files.answered(&place);
     }
     let held = (app.device_drag.as_ref()).is_some_and(|drag| match &drag.item {
         Item::Preset(dragged) => *dragged == place,
@@ -467,17 +437,14 @@ pub(crate) fn rescan(app: &mut App) -> Task<Message> {
         return Task::none();
     };
     state.serial += 1;
-    state.reading.clear();
     let serial = state.serial;
-    let read: Vec<_> = (state.read.iter())
-        .map(|(place, read)| (place.clone(), read.source.clone(), read.stamp))
-        .collect();
+    let read = state.files.look_again();
+    let scripts = state.scripts.files.look_again();
     let scan = async move {
-        let changed = read
-            .into_iter()
-            .filter(|(_, source, was)| stamp(source) != *was)
-            .map(|(place, _, was)| (place, was))
-            .collect();
+        let changed = Changed {
+            presets: files::changed(read),
+            scripts: files::changed(scripts),
+        };
         (library::scan(Some(&root)), changed)
     };
     Task::perform(scan, move |(library, changed)| {
@@ -486,7 +453,7 @@ pub(crate) fn rescan(app: &mut App) -> Task<Message> {
 }
 
 /// Take a scan's answer: forget what a changed file held, and let go of anything that has gone.
-fn scanned(app: &mut App, library: Library, changed: &[(Place, Stamp)]) {
+pub(super) fn scanned(app: &mut App, library: Library, changed: &Changed) {
     let state = &mut app.presets;
     let newly_unreadable = library
         .unreadable
@@ -494,30 +461,34 @@ fn scanned(app: &mut App, library: Library, changed: &[(Place, Stamp)]) {
         .find(|found| !state.library.unreadable.contains(found))
         .map(|(path, why)| format!("Can't read {}: {why}", path.display()));
     state.library = library;
-    let mut read = std::mem::take(&mut state.read);
-    read.retain(|(place, read)| {
-        // A load may have read a changed file again since the scan looked at it.
-        !(changed.iter()).any(|(changed, was)| changed == place && *was == read.stamp)
-            && (state.preset(place)).is_some_and(|file| file.source == read.source)
-    });
-    state.read = read;
+    let listed = |place: &Place| files::file(state.library.device(place.kind)?, &place.path);
+    state.files.forget(&changed.presets, listed);
     let mut open = std::mem::take(&mut state.open);
     open.retain(|place| state.folder(place).is_some());
     state.open = open;
+    state.scripts.follow(&state.library, &changed.scripts);
     if let Some(why) = newly_unreadable {
         app.status.show_error(why);
     }
-    // A preset that has gone leaves its device's row chosen, and nothing in the hand.
-    let gone = |item: &Item| match item {
-        Item::Folder(place) | Item::Preset(place) if !app.presets.holds(item) => Some(place.kind),
-        _ => None,
+    // A preset that has gone leaves its device's row chosen, and a script none; and nothing is left in the hand.
+    let gone = |item: &Item| {
+        let listed = matches!(
+            item,
+            Item::Folder(_) | Item::Preset(_) | Item::ScriptFolder(_) | Item::Script(_)
+        );
+        listed && !app.presets.holds(item)
     };
-    let selected = app.browser.selected.as_ref().and_then(gone);
-    let dragged = app.device_drag.as_ref().and_then(|drag| gone(&drag.item));
-    if let Some(kind) = selected {
-        app.browser.selected = Some(Item::Device(kind));
+    let dragged = app
+        .device_drag
+        .as_ref()
+        .is_some_and(|drag| gone(&drag.item));
+    if app.browser.selected.as_ref().is_some_and(gone) {
+        app.browser.selected = match &app.browser.selected {
+            Some(Item::Folder(place) | Item::Preset(place)) => Some(Item::Device(place.kind)),
+            _ => None,
+        };
     }
-    if dragged.is_some() {
+    if dragged {
         super::cancel(app);
     }
 }
@@ -552,7 +523,10 @@ pub(super) fn refusal(app: &App, place: &Place) -> Option<String> {
     }
 }
 
-const UNLISTED: &str = "it isn't in the library any more";
+pub(super) const UNLISTED: &str = "it isn't in the library any more";
+
+/// Why a load went nowhere.
+pub(super) const GONE: &str = "the place it was dropped on has gone";
 
 fn cannot_load(place: &Place, why: &str) -> String {
     format!("Can't load {}: {why}", place.label())
@@ -589,7 +563,7 @@ pub(super) fn load(app: &mut App, place: &Place, onto: Onto) -> Task<Message> {
     };
     let load = Load::new(app, place, onto);
     let kind = place.kind;
-    Task::perform(async move { Read::of(kind, file) }, move |read| {
+    Task::perform(async move { read_file(kind, file) }, move |read| {
         Message::Presets(Action::Loaded(load.clone(), read))
     })
 }
@@ -623,8 +597,7 @@ fn loaded(app: &mut App, load: Load, read: Read) {
         }),
     };
     if !there {
-        let why = "the place it was dropped on has gone";
-        app.status.show_error(cannot_load(&place, why));
+        app.status.show_error(cannot_load(&place, GONE));
         return;
     }
     if let Ok(said) = put(app, place.name(), &place.label(), &preset, onto) {
@@ -696,7 +669,7 @@ pub(crate) fn put(
     Ok(text)
 }
 
-fn plural(n: usize, one: &str, many: &str) -> String {
+pub(super) fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
@@ -850,7 +823,7 @@ pub(super) fn view(app: &App, kind: NewDevice) -> Element<'_, Message> {
     iced::widget::column(std::iter::once(device).chain(under)).into()
 }
 
-fn row(app: &App, item: Item, depth: usize) -> Element<'_, Message> {
+pub(super) fn row(app: &App, item: Item, depth: usize) -> Element<'_, Message> {
     use crate::control::help::Help;
     let (name, about) = match &item {
         Item::Device(kind) => (format!("▣ {}", kind.name()), None),
@@ -862,25 +835,40 @@ fn row(app: &App, item: Item, depth: usize) -> Element<'_, Message> {
             place.name().to_owned(),
             Some((Id::Preset, Subject::Preset(place.clone()))),
         ),
-        Item::Node(_) | Item::App(_) => unreachable!("a receiver's row is its section's"),
+        Item::ScriptFolder(place) => (
+            place.name().to_owned(),
+            Some((Id::ScriptFolder, Subject::ScriptFolder(place.clone()))),
+        ),
+        Item::Script(place) => (
+            place.name().to_owned(),
+            Some((Id::ScriptPreset, Subject::Script(place.clone()))),
+        ),
+        Item::Node(_) | Item::App(_) | Item::Reference(_) => {
+            unreachable!("a row of another section is that section's")
+        }
     };
     let dim = match &item {
         Item::Preset(place) => matches!(app.presets.known(place), Some(Err(_))),
-        Item::Folder(place) => app.presets.unreadable(place).is_some(),
+        Item::Folder(place) => app.presets.unreadable(app.presets.folder(place)).is_some(),
+        Item::ScriptFolder(place) => {
+            let folder = place.folder(&app.presets.library);
+            app.presets.unreadable(folder).is_some()
+        }
+        Item::Script(place) => matches!(app.presets.scripts.files.known(place), Some(Err(_))),
         _ => false,
     };
-    let opens = app.presets.opens(&item).map(|place| {
-        (
-            app.presets.is_open(&place),
-            Message::Presets(Action::Toggle(item.clone())),
-        )
-    });
+    let open = match &item {
+        Item::ScriptFolder(place) => Some(app.presets.scripts.is_open(place)),
+        _ => (app.presets.opens(&item)).map(|place| app.presets.is_open(&place)),
+    };
+    let opens = open.map(|open| (open, Message::Presets(Action::Toggle(item.clone()))));
     let drawn = tree_row::view(
         app,
         TreeRow {
             depth,
             opens,
             name,
+            words: None,
             aside: None,
             chosen: app.browser.selected.as_ref() == Some(&item),
             dim,
@@ -900,9 +888,9 @@ fn row(app: &App, item: Item, depth: usize) -> Element<'_, Message> {
 // ---- The Info View ----------------------------------------------------------------------------
 
 impl State {
-    /// Why the user's folder at `place` couldn't be read.
-    fn unreadable(&self, place: &Place) -> Option<&str> {
-        let path = self.folder(place)?.path.as_ref()?;
+    /// Why `folder`, one of the user's, couldn't be read.
+    fn unreadable(&self, folder: Option<&PresetFolder>) -> Option<&str> {
+        let path = folder?.path.as_ref()?;
         self.library
             .unreadable
             .iter()
@@ -918,6 +906,15 @@ impl State {
             .and_then(|root| path.strip_prefix(root).ok());
         format!("In your library: {}", below.unwrap_or(path).display())
     }
+
+    /// Where `file` is, as the last of its lines.
+    fn whose(&self, file: &PresetFile) -> (String, bool) {
+        let said = match &file.source {
+            PresetSource::User(path) => self.in_library(path),
+            PresetSource::Shipped(_) => SHIPPED.to_owned(),
+        };
+        (said, true)
+    }
 }
 
 const SHIPPED: &str = "Shipped with qtable";
@@ -925,24 +922,8 @@ const SHIPPED: &str = "Shipped with qtable";
 /// What the Info View adds for a folder or a preset, line by line, each with whether it reads dim.
 pub(crate) fn info_lines(state: &State, subject: &Subject) -> Vec<(String, bool)> {
     match subject {
-        Subject::PresetFolder(place) => {
-            let Some(folder) = state.folder(place) else {
-                return Vec::new();
-            };
-            let holds = format!(
-                "{}, {}",
-                plural(folder.folders.len(), "folder", "folders"),
-                plural(folder.presets.len(), "preset", "presets"),
-            );
-            let whose = match &folder.path {
-                Some(path) => state.in_library(path),
-                None => SHIPPED.to_owned(),
-            };
-            match state.unreadable(place) {
-                Some(why) => vec![(format!("Can't read it: {why}"), false), (whose, true)],
-                None => vec![(holds, false), (whose, true)],
-            }
-        }
+        Subject::PresetFolder(place) => folder_lines(state, state.folder(place)),
+        Subject::ScriptFolder(place) => folder_lines(state, place.folder(&state.library)),
         Subject::Preset(place) => {
             let Some(file) = state.preset(place) else {
                 return Vec::new();
@@ -952,16 +933,37 @@ pub(crate) fn info_lines(state: &State, subject: &Subject) -> Vec<(String, bool)
                 Some(Err(why)) => vec![(format!("Can't load it: {why}"), false)],
                 None => Vec::new(),
             };
-            lines.push((
-                match &file.source {
-                    PresetSource::User(path) => state.in_library(path),
-                    PresetSource::Shipped(_) => SHIPPED.to_owned(),
-                },
-                true,
-            ));
+            lines.push(state.whose(file));
+            lines
+        }
+        Subject::Script(place) => {
+            let Some(file) = place.file(&state.library) else {
+                return Vec::new();
+            };
+            let mut lines = state.scripts.about(place);
+            lines.push(state.whose(file));
             lines
         }
         _ => Vec::new(),
+    }
+}
+
+fn folder_lines(state: &State, folder: Option<&PresetFolder>) -> Vec<(String, bool)> {
+    let Some(folder) = folder else {
+        return Vec::new();
+    };
+    let holds = format!(
+        "{}, {}",
+        plural(folder.folders.len(), "folder", "folders"),
+        plural(folder.presets.len(), "preset", "presets"),
+    );
+    let whose = match &folder.path {
+        Some(path) => state.in_library(path),
+        None => SHIPPED.to_owned(),
+    };
+    match state.unreadable(Some(folder)) {
+        Some(why) => vec![(format!("Can't read it: {why}"), false), (whose, true)],
+        None => vec![(holds, false), (whose, true)],
     }
 }
 

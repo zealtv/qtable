@@ -191,6 +191,39 @@ impl State {
         settings::save(path, &self.settings)
     }
 
+    /// Whether a clip's script is lit as it plays (Highlight in the Script tab; the settings file's Display
+    /// section).
+    pub fn highlight_script(&self) -> bool {
+        self.settings.display.highlight_script
+    }
+
+    /// Light scripts as they play, or don't, and save the choice for this computer. Like `set_meter`, the
+    /// choice holds for the session even when the file cannot be written; the error says so.
+    pub fn set_highlight_script(&mut self, light: bool) -> Result<(), String> {
+        self.settings.display.highlight_script = light;
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or("Settings could not be loaded; changes apply for this session only")?;
+        settings::save(path, &self.settings)
+    }
+
+    /// Whether launching a clip, a group's slot or a scene also selects it (Settings, Launch).
+    pub fn select_on_launch(&self) -> bool {
+        self.settings.launch.select_on_launch
+    }
+
+    /// Choose whether a launch selects, and save it for this computer. Like `set_meter`, the choice
+    /// holds for the session even when the file cannot be written; the error says so.
+    pub fn set_select_on_launch(&mut self, select: bool) -> Result<(), String> {
+        self.settings.launch.select_on_launch = select;
+        let path = self
+            .settings_path
+            .as_deref()
+            .ok_or("Settings could not be loaded; changes apply for this session only")?;
+        settings::save(path, &self.settings)
+    }
+
     /// A capture shows or hides the other envelopes without saving the choice.
     #[cfg(any(test, feature = "dev-hooks"))]
     pub(crate) fn hold_other_envelopes(&mut self, show: bool) {

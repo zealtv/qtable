@@ -425,6 +425,9 @@ pub(super) enum Node {
     /// `hit.n` (decided 2026-12-21): the count of its lane's hits since the launch, from 0, or of a
     /// fired row's fires, as `shuffle` and `step` count ([`Draw::count`]).
     HitCount,
+    /// A read only a script's row has (decided 2027-01-01): `hit.note`, `hit.value`, `hit.length` or
+    /// `hit.level`, from [`Draw::row`], with what the row's marks say of it.
+    Row(RowRead, RowReads),
     /// A time read (decided 2026-12-21): `clip.phase`, `clip.beat`, `set.beat` or `set.tempo`,
     /// from where the send falls ([`Draw::time`]).
     Time(TimeRead),
@@ -597,6 +600,7 @@ impl Node {
             }
             Self::Apply(apply) => apply.eval(at),
             Self::HitCount => Some(Value::Int(i32::try_from(at.draw.count).unwrap_or(i32::MAX))),
+            Self::Row(read, reads) => Some(read.value(*reads, &at.draw.row)),
             Self::Time(read) => finite(read.value(&at.draw.time)?),
             Self::Read { index, .. } => at.value(*index),
         }
@@ -623,6 +627,7 @@ impl Node {
             | Self::Bool(_)
             | Self::Name(_)
             | Self::HitCount
+            | Self::Row(..)
             | Self::Time(_) => Some(self.ty()),
         }
     }
@@ -630,7 +635,7 @@ impl Node {
     /// Whether nothing in it draws, counts hits or reads the time.
     pub(super) fn reads_alone(&self) -> bool {
         let mut alone = match self {
-            Self::Call(_) | Self::HitCount | Self::Time(_) => false,
+            Self::Call(_) | Self::HitCount | Self::Row(..) | Self::Time(_) => false,
             Self::Apply(apply) => !apply.maths.reads_tempo(),
             _ => true,
         };
@@ -648,24 +653,10 @@ impl Node {
             | Self::Bool(_)
             | Self::Name(_)
             | Self::HitCount
+            | Self::Row(..)
             | Self::Time(_)
             | Self::Read { .. } => {}
-            Self::Call(call) => match &call.body {
-                Body::Set { items, .. } => {
-                    for item in items {
-                        match item {
-                            Item::Expr(node) => visit(node),
-                            Item::Whole(..) | Item::Float(_) | Item::Name(_) | Item::Bool(_) => {}
-                        }
-                    }
-                }
-                Body::Between(between) => {
-                    visit(&between.low);
-                    visit(&between.high);
-                }
-                Body::Chance(percent) => visit(percent),
-                Body::WholeRange(..) | Body::FloatRange(..) => {}
-            },
+            Self::Call(call) => call.each_child(visit),
             Self::Binary(binary) => {
                 visit(&binary.left);
                 visit(&binary.right);
@@ -679,6 +670,13 @@ impl Node {
         let mut needs = self.own_needs();
         self.each_child(&mut |child| needs = needs.with(child.needs()));
         needs
+    }
+
+    /// Whether `read` stands anywhere in it.
+    pub(super) fn reads_row(&self, read: RowRead) -> bool {
+        let mut found = matches!(self, Self::Row(own, _) if *own == read);
+        self.each_child(&mut |child| found |= child.reads_row(read));
+        found
     }
 
     /// What it takes from the send itself, whatever its parts take.
@@ -704,6 +702,7 @@ impl Node {
                 count: true,
                 ..none
             },
+            Self::Row(..) => Needs { send: true, ..none },
             Self::Time(read) => Needs {
                 send: true,
                 clip: read.reads_clip(),
@@ -733,6 +732,7 @@ impl Node {
             | Self::Bool(_)
             | Self::Name(_)
             | Self::HitCount
+            | Self::Row(..)
             | Self::Time(_)
             | Self::Read { .. } => true,
             Self::Call(call) => match &call.body {
@@ -778,6 +778,7 @@ impl Node {
             ),
             Self::Apply(apply) => apply.span(),
             Self::HitCount => Span::Int(0, i64::from(i32::MAX)),
+            Self::Row(read, reads) => read.span(*reads),
             Self::Time(read) => time_span(*read),
             // Nothing bounds a parameter's value but its type (decided 2026-12-22): its own range
             // may be edited later, under a message already typed. A path variable's values bound
@@ -806,6 +807,7 @@ impl Node {
             Self::Binary(binary) => binary.ty,
             Self::Apply(apply) => apply.ty,
             Self::HitCount => Type::Int,
+            Self::Row(read, reads) => read.ty(*reads),
             Self::Time(_) => Type::Float,
             Self::Read { ty, .. } => *ty,
         }
@@ -1207,6 +1209,33 @@ fn tan_branch(span: Span) -> Option<(f64, f64)> {
 }
 
 impl Call {
+    /// The nodes straight inside it ([`Node::each_child`]).
+    fn each_child<'a>(&'a self, visit: &mut dyn FnMut(&'a Node)) {
+        match &self.body {
+            Body::Set { items, .. } => {
+                for item in items {
+                    match item {
+                        Item::Expr(node) => visit(node),
+                        Item::Whole(..) | Item::Float(_) | Item::Name(_) | Item::Bool(_) => {}
+                    }
+                }
+            }
+            Body::Between(between) => {
+                visit(&between.low);
+                visit(&between.high);
+            }
+            Body::Chance(percent) => visit(percent),
+            Body::WholeRange(..) | Body::FloatRange(..) => {}
+        }
+    }
+
+    /// Whether `read` stands anywhere in it.
+    pub(super) fn reads_row(&self, read: RowRead) -> bool {
+        let mut found = false;
+        self.each_child(&mut |child| found |= child.reads_row(read));
+        found
+    }
+
     pub(super) fn eval<'a>(&'a self, at: &Reading<'a>) -> Option<Value<'a>> {
         let draw = at.draw;
         Some(match &self.body {
@@ -1740,6 +1769,8 @@ pub(super) struct Reader<'a> {
     types: ReadTypes<'a>,
     /// No track says what the reads are: what an address needs of them is left to its check.
     lenient: bool,
+    /// What the row it stands in says of its hits, in a script: what opens the reads only a row has.
+    row: Option<RowReads>,
 }
 
 /// Where a node's value goes: straight out (to the place the expression is parsed for, as the
@@ -1770,7 +1801,23 @@ impl<'a> Reader<'a> {
             reads: Vec::new(),
             types,
             lenient: false,
+            row: None,
         }
+    }
+
+    /// The same reader, for a message the row `row` sends where it is one's.
+    pub(super) fn in_row(self, row: Option<RowReads>) -> Self {
+        Self { row, ..self }
+    }
+
+    /// The read `text` is, where its message may take it: [`hit_read`], or in a script one of its
+    /// row's.
+    fn read(&self, text: &str) -> Option<Node> {
+        let of_row = |row| {
+            let read = RowRead::ALL.into_iter().find(|read| read.text() == text)?;
+            Some(Node::Row(read, row))
+        };
+        hit_read(text).or_else(|| self.row.and_then(of_row))
     }
 
     /// Whether what an address needs of `node` waits for the track that says what it reads.
@@ -2366,12 +2413,12 @@ impl<'a> Reader<'a> {
             Kind::Bool(value) => (Node::Bool(*value), Type::Bool),
             Kind::Name { value, .. } => (Node::Name(value.clone().into_owned()), Type::String),
             Kind::Range(..) => return refuse(format!("a range sits in a set: pick({})", raw.text)),
-            Kind::Read => match hit_read(raw.text) {
+            Kind::Read => match self.read(raw.text) {
                 Some(node) => {
                     let ty = node.ty();
                     (node, ty)
                 }
-                None => return refuse(read_here(raw.text, ctx, true)),
+                None => return refuse(read_here(raw.text, ctx, true, self.row.is_some())),
             },
             Kind::Surface(index) => {
                 let (ty, whole) = match (self.types)(&self.reads[*index]) {
@@ -2581,14 +2628,16 @@ impl<'a> Reader<'a> {
                     }
                     Item::Name(value.clone().into_owned())
                 }
-                Kind::Read => match hit_read(shown) {
+                Kind::Read => match self.read(shown) {
                     Some(node) => {
                         if out {
                             self.item_reach(&node, node.ty(), shown)?;
                         }
                         Item::Expr(node)
                     }
-                    None => return refuse(read_here(shown, Ctx::Out, false)),
+                    None => {
+                        return refuse(read_here(shown, Ctx::Out, false, self.row.is_some()));
+                    }
                 },
                 Kind::Group(_) => unreachable!("an item is taken without its brackets"),
                 Kind::Call { .. } | Kind::Apply { .. } | Kind::Binary(..) | Kind::Surface(_) => {
@@ -2676,14 +2725,20 @@ fn reads_of(scope: &str) -> Option<&'static str> {
 /// `whole` where the read is all its braces hold, outside arithmetic. The hint offers only a
 /// spelling that works there: in a set a quoted name, alone the text without braces, and in
 /// arithmetic none, since text takes no part in it.
-fn read_here(text: &str, ctx: Ctx, whole: bool) -> String {
+/// In a script's row (`in_row`) `hit` has the row's reads too, and a slip in one is told without a
+/// way to send it as text, which nobody types there.
+fn read_here(text: &str, ctx: Ctx, whole: bool, in_row: bool) -> String {
     let scope = &text[..text.find('.').unwrap_or(text.len())];
+    let of_row = RowRead::ALL.map(RowRead::text);
     if let Some((read, rest)) = std::iter::once("hit.n")
         .chain(TimeRead::ALL.map(TimeRead::text))
+        .chain(of_row.into_iter().filter(|_| in_row))
         .find_map(|read| Some((read, text.strip_prefix(read)?.strip_prefix('-')?)))
         .filter(|(_, rest)| !rest.is_empty())
     {
         format!("{text} isn't a read; to subtract, write {read} - {rest}")
+    } else if in_row && scope == "hit" {
+        format!("{text} isn't a read; {}", row::ROW_READS)
     } else {
         let kept = match reads_of(scope) {
             Some(reads) => format!("{text} isn't a read; {reads}"),
@@ -2776,6 +2831,7 @@ impl Reader<'_> {
         };
         let fixed = Reader {
             lenient: self.lenient,
+            row: self.row,
             ..Reader::typed(&fix, Place::Address, self.types)
         };
         if fixed.expression().is_ok() {

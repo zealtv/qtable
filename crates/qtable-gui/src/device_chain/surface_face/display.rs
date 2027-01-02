@@ -54,7 +54,7 @@ pub(super) struct Piece {
     /// The control over several arguments that takes this one.
     pub(super) joined: Option<Joined>,
     /// Its place in the address; None for an argument.
-    ownership: Option<Ownership>,
+    pub(super) ownership: Option<Ownership>,
     /// It is a value, in a box.
     boxed: bool,
 }
@@ -133,9 +133,12 @@ pub(super) fn shown(app: &App, id: DeviceId) -> Option<Shown> {
     let found = entry(surface, &key)?;
     let line = super::message::of_entry(app, track.id, surface, &key)?;
     let typed = |field| app.drafts.values.get(&DraftKey::Surface(id, field));
+    let off = matches!(found, super::Entry::Parameter(p) if !p.send_mode.sends());
     let mut pieces = Vec::new();
     let mut push = |part, text: String, caption: String, ownership, room: Option<Room>| {
         let boxed = room.is_some();
+        // The address of a parameter that sends nothing is all dim, as on its line (`Line::unsent`).
+        let ownership = if off { Ownership::Inherited } else { ownership };
         pieces.push(Piece {
             part,
             text,

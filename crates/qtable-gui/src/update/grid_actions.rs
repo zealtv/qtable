@@ -14,9 +14,14 @@ use qtable_engine::model::{Region, TrackId};
 /// (recorded in Live 12, 2026-11-06). A click on an empty slot's stop square keeps the selection,
 /// as it did in the same recording. Like the arrow keys, the click cancels a pending "Move clip…"
 /// rather than dropping the clip on the launched slot.
+///
+/// With Select on Launch off the click selects nothing. It still cancels the pending move: that waits for
+/// one click to say where the clip goes, and left waiting it would take a later click, made to select.
 fn select_launched(app: &mut App, selection: grid::Action) {
     app.selection.move_clip = false;
-    update(app, selection);
+    if app.remote.select_on_launch() {
+        update(app, selection);
+    }
 }
 
 pub(crate) fn update(app: &mut App, action: grid::Action) {

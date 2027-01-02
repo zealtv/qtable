@@ -417,6 +417,10 @@ pub(super) fn apply(
             let followed = previous.follow_actions_enabled;
             marks::mark("update.begin");
             let updated = planner.update_validated_project(project, clock, effective);
+            if updated.is_ok() && !planner.programs.same(controls.programs()) {
+                let programs = controls.programs().clone();
+                reaper.retire(planner.take_programs(programs, clock, effective));
+            }
             marks::mark("update.planner");
             if updated.is_ok() {
                 // An undo or a redo brings the switch in the set.
@@ -522,6 +526,7 @@ pub(super) fn apply(
     );
     if !was_playing && clock.is_playing() {
         stages.start(effective);
+        planner.frames_from = stages.frames_from();
         marks::mark("start.end");
     }
     if was_playing && !clock.is_playing() {

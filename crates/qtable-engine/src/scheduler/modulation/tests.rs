@@ -811,6 +811,68 @@ fn a_lane_on_a_depth_asks_for_a_frame_of_its_own_row() {
     assert_eq!([next(&fields[0]), next(&fields[2])], [None; 2]);
 }
 
+/// A scene that changes the signature changes how long a bar-long turn is, from its beat on. Each output has looked
+/// for the wave's next edge before then, by the old bar, and looks again at the change.
+#[test]
+fn a_square_s_edges_follow_a_scene_s_signature_on_every_output() {
+    let mut p = set(|lfo| {
+        lfo.wave = LfoWave::Square;
+        lfo.sync = LfoSync::Clip;
+        lfo.rate = LfoRate::Bar;
+    });
+    p.outputs[1].delay_ms = 200.0;
+    p.global_quantisation = GlobalQuantisation::Value(QuantisationValue::Bars(1));
+    p.tracks[0].slots[0].clip.as_mut().unwrap().quantisation = LaunchQuantisation::None;
+    p.tracks[0].slots[1] = Slot {
+        clip: None,
+        has_stop_button: false,
+    };
+    p.scenes[1].time_signature = Some(TimeSignature::new(3, 4).unwrap());
+    let mut sim = Sim::new(p, MS(20), MS(3));
+    sim.record_values = true;
+    let mut sim = sim.launched();
+    // Half a beat in, so that no edge falls on the bar: of four beats they fall on 2.5 and 4.5.
+    sim.run_until(sim.start + MS(250));
+    sim.command(SchedulerCommand::Launch(CLIPS, 0));
+    sim.run_until(sim.start + MS(1000));
+    sim.command(SchedulerCommand::LaunchScene(SceneId(2)));
+    sim.run_until(sim.start + MS(4300));
+    let edges = |output, late: f64| {
+        let frames = sim.frames.iter().zip(&sim.values);
+        let of = frames.filter(|(frame, _)| frame.output == output);
+        let mut edges: Vec<(f32, f64)> = Vec::new();
+        for (frame, values) in of {
+            let Some(due) = frame.tick.checked_duration_since(sim.start) else {
+                continue;
+            };
+            let level = values.iter().rfind(|(to, _)| to.ends_with("/level"));
+            if let Some((_, value)) = level
+                && edges.last().is_none_or(|(last, _)| last != value)
+            {
+                edges.push((*value, due.as_secs_f64() * 1000.0 - late));
+            }
+        }
+        edges.retain(|(_, at)| (1000.0..4000.0).contains(at));
+        edges
+    };
+    for (output, late) in [(A, 0.0), (B, 200.0)] {
+        // On the bar, 3.5 beats in, a turn of three beats has begun again; the next edges are 4.5 and 6 in.
+        let (edges, expected) = (
+            edges(output, late),
+            [1250.0, 2000.0, 2500.0, 3250.0, 4000.0],
+        );
+        assert!(edges.len() >= 4, "{late}: {edges:?}");
+        for ((value, at), (n, beat)) in edges.iter().zip(expected.iter().enumerate()) {
+            assert_eq!(
+                *value,
+                if n % 2 == 0 { 0.25 } else { 0.75 },
+                "{late}: {edges:?}"
+            );
+            assert!((0.0..35.0).contains(&(at - beat)), "{late}: {edges:?}");
+        }
+    }
+}
+
 /// A late output goes on with a clip that has ended, and a Play that comes meanwhile begins the beats again: the
 /// clip's launch was on the old ones, and starts no wave on these.
 #[test]

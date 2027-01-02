@@ -1,0 +1,5 @@
+-- Four chords, a bar each, and a bass that follows them.
+-- Change the chords first: the bass counts from the one that is sounding.
+key d minor
+changes = Dm7 Bb F A7   in 16   /chord {hit.note} {ms(hit.length)}
+1 . 1 5   in 4   over changes   octave 1   /bass {hit.note} {ms(hit.length)}

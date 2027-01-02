@@ -56,6 +56,10 @@ impl MessagePath {
     /// Read the expressions in `address`. A brace that doesn't open a valid expression is
     /// refused, so every value an expression could give makes a valid address part.
     pub fn parse(address: OscAddress) -> ModelResult<Self> {
+        Self::parse_for(address, None)
+    }
+
+    fn parse_for(address: OscAddress, row: Option<RowReads>) -> ModelResult<Self> {
         let text = address.text();
         if !text.contains(['{', '}']) {
             return Ok(Self::literal(address));
@@ -69,9 +73,10 @@ impl MessagePath {
             let close = expression_end(&text[open + 1..])
                 .map(|i| open + 1 + i)
                 .ok_or_else(|| unclosed(&text[open + 1..]))?;
-            parts.push(PathPart::Expression(Expression::parse(
+            parts.push(PathPart::Expression(parse_expression(
                 &text[open + 1..close],
                 Place::Address,
+                row,
             )?));
             at = close + 1;
         }
@@ -110,11 +115,12 @@ impl MessagePath {
         if !changed {
             return Ok(None);
         }
-        Self::parse(match self.address {
+        let row = self.expressions().find_map(Expression::row);
+        let address = match self.address {
             OscAddress::Relative(_) => OscAddress::Relative(address),
             OscAddress::Absolute(_) => OscAddress::Absolute(address),
-        })
-        .map(Some)
+        };
+        Self::parse_for(address, row).map(Some)
     }
 
     /// `address` as literal text: a brace in it stays text, which validation refuses. The
@@ -455,6 +461,26 @@ pub(super) fn quoted(value: &str) -> String {
 /// type-tag tokens have no special meaning. `abs` opts out of inherited paths. Braces hold an
 /// expression, in the address or as a whole argument: `/{pick(0..48)}/id {rand(0.2, 0.8)}`.
 pub fn parse_message(text: &str) -> ModelResult<(MessagePath, Vec<MessageArgument>)> {
+    parse_message_for(text, None)
+}
+
+/// The expression `text` holds, for a message of a script's row where `row` says it is one's.
+pub(super) fn parse_expression(
+    text: &str,
+    place: Place,
+    row: Option<RowReads>,
+) -> ModelResult<Expression> {
+    match row {
+        Some(row) => Expression::parse_in_row(text, place, row),
+        None => Expression::parse(text, place),
+    }
+}
+
+/// [`parse_message`], for a message of a script's row where `row` says it is one's.
+pub(super) fn parse_message_for(
+    text: &str,
+    row: Option<RowReads>,
+) -> ModelResult<(MessagePath, Vec<MessageArgument>)> {
     let mut rest = text.trim_start();
     let first = address_word(&mut rest)?;
     let absolute = first == "abs";
@@ -472,7 +498,7 @@ pub fn parse_message(text: &str) -> ModelResult<(MessagePath, Vec<MessageArgumen
     } else {
         OscAddress::Relative(address.into())
     };
-    let path = MessagePath::parse(path)?;
+    let path = MessagePath::parse_for(path, row)?;
     require(
         !path.literals().any(|l| l.contains('"')),
         "put a space before a quoted argument",
@@ -517,7 +543,7 @@ pub fn parse_message(text: &str) -> ModelResult<(MessagePath, Vec<MessageArgumen
             MessageArgument::String(value)
         } else if let Some(group) = rest.strip_prefix('{') {
             let close = expression_end(group).ok_or_else(|| unclosed(group))?;
-            let expression = Expression::parse(&group[..close], Place::Argument)?;
+            let expression = parse_expression(&group[..close], Place::Argument, row)?;
             rest = &group[close + 1..];
             if rest.starts_with('}') {
                 return Err(stray_close());

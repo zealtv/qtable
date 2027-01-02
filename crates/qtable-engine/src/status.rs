@@ -2,7 +2,7 @@
 use std::collections::VecDeque;
 
 use crate::generator::Fault;
-use crate::model::TrackId;
+use crate::model::{ClipId, TrackId};
 use crate::scheduler::SchedulerEvent;
 
 const RECENT_ERRORS: usize = 8;
@@ -37,9 +37,15 @@ pub(crate) struct StatusLog {
     errors: VecDeque<String>,
     warnings: VecDeque<String>,
     silenced: VecDeque<TrackId>,
+    scripts_begun: VecDeque<(ClipId, String)>,
 }
 
 impl StatusLog {
+    /// Each told once.
+    pub(crate) fn take_scripts_begun(&mut self) -> Vec<(ClipId, String)> {
+        std::mem::take(&mut self.scripts_begun).into()
+    }
+
     pub(crate) fn record(&mut self, event: SchedulerEvent) {
         match event {
             SchedulerEvent::Error(error) => {
@@ -85,6 +91,17 @@ impl StatusLog {
             }
             SchedulerEvent::EventsDropped { count } => {
                 self.status.dropped_events = self.status.dropped_events.saturating_add(count);
+            }
+            SchedulerEvent::Script(note) => {
+                self.status.warning_count = self.status.warning_count.saturating_add(1);
+                let message = note.text();
+                self.status.last_warning = Some(message.clone());
+                push_bounded(&mut self.warnings, message, RECENT_ERRORS);
+            }
+            SchedulerEvent::ScriptBegan { clip, text } => {
+                // Only the last of a clip's matters, and a client that never asks holds one for each.
+                self.scripts_begun.retain(|(begun, _)| *begun != clip);
+                self.scripts_begun.push_back((clip, text));
             }
             SchedulerEvent::DroppedLateSends { count } => {
                 self.status.dropped_late_sends =

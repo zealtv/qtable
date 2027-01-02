@@ -1,0 +1,3 @@
+-- Four chords that each keep close to the one before.
+-- Change a digit first: each is the semitones up to the next note.
+c.754 f.435 e.534 d.543   in 16   /chord {hit.note} {ms(hit.length)}

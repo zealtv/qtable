@@ -463,6 +463,10 @@ impl Planner {
             silent: false,
             reported_skip: Vec::new(),
             silent_deadline: None,
+            script: self.programs.get(clip_id).map(|read| {
+                let script = scripts::VoiceScript::launched(read, origin, launch);
+                Arc::new(script)
+            }),
         });
         self.mark_early();
         Ok(())
@@ -550,6 +554,10 @@ impl Planner {
             voice.cursor = cursor;
             voice.output_cursors.clear();
             voice.kept.clear();
+            // Its rows come in where its hits do, unless an early output has begun them.
+            if let Some(script) = voice.script.as_mut().filter(|script| !script.has_sent()) {
+                *script = Arc::new(script.moved(origin, launch));
+            }
         }
     }
 

@@ -42,6 +42,7 @@ mod frame_cost;
 mod ink_tests;
 mod meter_tests;
 mod scenes;
+mod scripts;
 mod selected_tests;
 mod swap_tests;
 
@@ -130,6 +131,11 @@ impl Picture {
     }
 }
 
+/// Every scene there is a picture of.
+fn scenes() -> impl Iterator<Item = &'static scenes::Scene> {
+    scenes::ALL.iter().chain(scripts::ALL)
+}
+
 /// The renderer the app draws its window with, drawing off screen.
 fn gpu() -> iced::Renderer {
     use iced::advanced::renderer::Headless;
@@ -180,7 +186,7 @@ fn write() {
         let mut drawn = vec![];
         loop {
             let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some((name, scene)) = scenes::ALL.get(at) else {
+            let Some((name, scene)) = scenes().nth(at) else {
                 return drawn;
             };
             if !only

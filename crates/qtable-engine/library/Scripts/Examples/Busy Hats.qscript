@@ -1,0 +1,6 @@
+-- Hats that come and go over a steady kick.
+-- Change busy first: press Add controls and turn it, from no hats to all.
+control busy 70 0..100
+
+x... x... x... x...   /kick 1
+xxxx xxxx xxxx xxxx   chance {surface.busy}   /hat {hit.level}

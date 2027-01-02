@@ -198,6 +198,8 @@ struct Field {
     overridden: Option<Override>,
     held: Option<f64>,
     drivers: Vec<Driver>,
+    /// The clips' scripts that set it; none on most.
+    scripts: Vec<Scripted>,
 }
 impl Field {
     fn value(&self, ticks: f64) -> Option<(f64, AutomationState)> {
@@ -209,6 +211,9 @@ impl Field {
         ticks: f64,
         last: &mut LastRead<'a>,
     ) -> Option<(f64, AutomationState)> {
+        if !self.scripts.is_empty() {
+            return self.standing_scripted(None, |_| None, ticks, last);
+        }
         let driver = self
             .drivers
             .iter()
@@ -234,12 +239,10 @@ impl Field {
 
     /// Whether a hand's own value is what stands at `ticks`, with a clip playing under it or not.
     fn by_hand(&self, ticks: f64) -> bool {
-        let driver = self.drivers.iter().rev();
-        let mut driver = driver.filter(|d| d.launch.0 as f64 <= ticks);
-        let driver = driver.next();
+        let voice = self.owned_by(ticks);
         self.overridden.as_ref().is_some_and(|by| {
             by.state != AutomationState::Written
-                && driver.is_none_or(|d| by.voices.contains(&d.voice))
+                && voice.is_none_or(|voice| by.voices.contains(&voice))
         })
     }
 }
@@ -269,6 +272,8 @@ pub(super) struct Position {
     pub driven: bool,
     /// Whether a modulator moves it.
     pub moved: bool,
+    /// Whether a clip's script sets it.
+    scripted: bool,
     /// Its number in the write log, where a setter line may write it.
     target: Option<u32>,
 }
@@ -339,6 +344,12 @@ impl State {
     fn held_value(&self, field: &FieldRef, at: Instant) -> Option<f64> {
         let ticks = self.clock.fractional_ticks_at(at)?;
         let field = self.fields.get(field)?;
+        if !field.scripts.is_empty() && field.untouched() {
+            return None;
+        }
+        if !field.scripts.is_empty() && !field.in_a_lane(ticks) {
+            return field.value(ticks).map(|(value, _)| value);
+        }
         if let Some((value, state)) = field.value(ticks)
             && field.overridden.is_some()
             && state != AutomationState::Following
@@ -452,6 +463,8 @@ pub(super) struct Automation {
     project: Option<Arc<Project>>,
     /// What the latest sync built its drivers from.
     sources: Vec<Source>,
+    /// What it gave the scripts to set.
+    sets: Vec<scripted::Sets>,
     /// Recomputed on structural syncs; value edits cannot change output delays.
     history_delay: Duration,
     /// The modulators as the latest sync found them.
@@ -484,8 +497,12 @@ impl Automation {
         let live = |sources: &[Source]| -> Vec<Source> {
             sources.iter().filter(|s| s.live(ticks)).cloned().collect()
         };
+        let live_sets = |sets: &[scripted::Sets]| -> Vec<scripted::Sets> {
+            sets.iter().filter(|s| s.live(ticks)).cloned().collect()
+        };
         let last = self.history.last();
         live(&self.sources) != live(&sources(planner))
+            || live_sets(&self.sets) != live_sets(&scripted::sets(planner))
             || last.is_some_and(|state| state.launches.changed(planner, ticks, at))
     }
     /// Take up what a command or a voice transition changed, never on a frame or spin iteration.
@@ -531,17 +548,17 @@ impl Automation {
             let before = old.as_ref().and_then(|old| old.played);
             clock.instant_at(BeatTime::ZERO).or(before).unwrap_or(at)
         });
-        let launches = Self::launches(
-            self.modulators.all(),
-            planner,
-            clock,
-            old.as_deref(),
-            played,
-            at,
+        // What `launches` rests on: a run of the transport begins only after a stop that was synced.
+        debug_assert!(
+            played.is_none()
+                || (old.as_ref()).is_none_or(|old| old.played == played || old.launches.is_empty()),
+            "a Play found launches of the run before it"
         );
-        let sources = sources(planner);
+        let launches = Self::launches(self.modulators.all(), planner, clock, old.as_deref(), at);
+        let (sources, sets) = (sources(planner), scripted::sets(planner));
         let kept = old.as_ref().filter(|old| {
-            self.keeps(old, project, clock, &sources, &changed)
+            self.sets == sets
+                && self.keeps(old, project, clock, &sources, &changed)
                 && old.played == played
                 && !old.launches.differ(&launches, clock, at)
         });
@@ -557,11 +574,18 @@ impl Automation {
                 runs: Self::runs(self.modulators.all(), project, old.as_deref(), played, at),
                 launches: Arc::new(launches),
                 played,
-                ..self.built(project, clock, at, old.as_deref(), &sources, unchanged)
+                ..self.built(
+                    project,
+                    clock,
+                    at,
+                    old.as_deref(),
+                    (&sources, &sets),
+                    unchanged,
+                )
             },
         };
         let at = state.at;
-        self.sources = sources;
+        (self.sources, self.sets) = (sources, sets);
         #[cfg(test)]
         {
             self.kept += usize::from(keeps);
@@ -584,7 +608,6 @@ impl Automation {
         let keep = self.history.partition_point(|state| state.at < at);
         self.history.truncate(keep);
         self.history.push(Arc::new(state));
-        self.let_off();
         self.restate();
         let largest = project
             .tracks
@@ -658,7 +681,7 @@ impl Automation {
     }
 
     /// The state of a sync at `at`, built anew: what the envelopes and the hands leave from `old`, a
-    /// driver for each of `sources`, and an index of all they and the modulators move. It starts at
+    /// driver for each of `sources`, a hold for each script in `sets`, and an index of all they and the modulators move. It starts at
     /// `State::at`, a little before `at` where a launch does.
     fn built(
         &self,
@@ -666,7 +689,7 @@ impl Automation {
         clock: &InternalClock,
         at: Instant,
         old: Option<&State>,
-        sources: &[Source],
+        (sources, sets): (&[Source], &[scripted::Sets]),
         unchanged: bool,
     ) -> State {
         let mut fields: HashMap<FieldRef, Arc<Field>> = HashMap::new();
@@ -715,6 +738,7 @@ impl Automation {
                                     overridden
                                 }),
                             drivers: vec![],
+                            scripts: vec![],
                         }),
                     );
                 }
@@ -793,6 +817,8 @@ impl Automation {
         for field in fields.values_mut() {
             Arc::make_mut(field).drivers.sort_by_key(|d| d.launch);
         }
+        let previous = self.project.as_ref().filter(|_| !unchanged);
+        scripted::hold(&mut fields, sets, (previous, project), old);
         marks::mark("sync.drivers");
         let targets: Option<HashMap<&FieldRef, u32>> =
             (!self.log.targets().is_empty()).then(|| self.log.targets().iter().zip(0..).collect());
@@ -823,6 +849,7 @@ impl Automation {
                         Position {
                             driven: fields.contains_key(&key),
                             moved: rows.iter().any(|row| row.moves(position)),
+                            scripted: fields.get(&key).is_some_and(|f| !f.scripts.is_empty()),
                             target: targets.as_ref().and_then(|t| t.get(&key).copied()),
                             key,
                         }
@@ -981,6 +1008,9 @@ impl Automation {
             let Some(base) = state.project.field(key) else {
                 continue;
             };
+            for script in &mut field.scripts {
+                script.base = base.value;
+            }
             match field.value(ticks) {
                 Some((
                     _,
@@ -991,12 +1021,7 @@ impl Automation {
                     field.overridden = Some(Override {
                         value: base.value,
                         state: AutomationState::Overridden,
-                        voices: field
-                            .drivers
-                            .iter()
-                            .filter(|d| d.launch.0 as f64 <= ticks)
-                            .map(|d| d.voice)
-                            .collect(),
+                        voices: field.voices_by(ticks),
                     });
                 }
                 Some((_, AutomationState::Held)) => {
@@ -1004,12 +1029,7 @@ impl Automation {
                     field.overridden = Some(Override {
                         value: base.value,
                         state: AutomationState::Held,
-                        voices: field
-                            .drivers
-                            .iter()
-                            .filter(|d| d.launch.0 as f64 <= ticks)
-                            .map(|d| d.voice)
-                            .collect(),
+                        voices: field.voices_by(ticks),
                     });
                 }
                 _ => {}
@@ -1071,7 +1091,7 @@ impl Automation {
                     state: status,
                     clip: status
                         .overridden()
-                        .then(|| state.playing(field, at))
+                        .then(|| self.playing(state, field, at))
                         .flatten(),
                 })
             })
@@ -1160,7 +1180,13 @@ impl Automation {
         }
         let ticks = state.clock.fractional_ticks_at(at)?;
         let write = self.log.newest_of(field, state.folded, at);
-        Field::standing(state.fields.get(field).map(|f| &**f), write, ticks)
+        let held = state.fields.get(field).map(|f| &**f);
+        if let Some(held) = held.filter(|held| !held.scripts.is_empty()) {
+            let number = self.log.number(field);
+            let said = |script: &Scripted| self.said(number?, script, state.folded, at);
+            return held.standing_scripted(write, said, ticks, &mut None);
+        }
+        Field::standing(held, write, ticks)
     }
 
     /// What sets each of `target`'s arguments at the musical instant `musical`: the newest write
@@ -1195,8 +1221,9 @@ impl Automation {
             let write = position
                 .target
                 .filter(|_| logged)
-                .and_then(|target| self.log.newest(target, state.folded, musical));
+                .and_then(|target| self.log.newest(target, None, state.folded, musical));
             let set = match write {
+                _ if position.scripted => self.standing(state, &position.key, musical),
                 Some(write) => Field::standing(
                     state.fields.get(&position.key).map(|f| &**f),
                     Some(write),
@@ -1329,15 +1356,19 @@ impl Automation {
 mod colour_tests;
 #[cfg(test)]
 mod cost_tests;
+mod log;
 mod offsets;
 #[cfg(test)]
 mod path_tests;
+mod scripted;
 #[cfg(test)]
 mod tests;
 mod wake;
 mod writes;
 #[cfg(test)]
 mod writes_tests;
+use log::Log;
 pub use offsets::{ModulatedValues, WavePlace};
 pub(super) use offsets::{Motion, Offset, When};
-use writes::Log;
+pub use scripted::ScriptHold;
+use scripted::Scripted;

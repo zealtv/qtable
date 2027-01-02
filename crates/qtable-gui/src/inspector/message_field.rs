@@ -144,7 +144,7 @@ fn field<'a>(
             let whole = value.clone();
             // The block with this line as it is typed.
             let block = move |typed: &str| crate::block_lines::replaced(&whole, at, typed);
-            let (submitted, keyed) = (block.clone(), block.clone());
+            let (submitted, keyed, asked) = (block.clone(), block.clone(), block.clone());
             let subject = source.clone().map(|source| {
                 let subject = Subject::Line(source);
                 if stacked {
@@ -185,7 +185,19 @@ fn field<'a>(
                         Message::Lines(draft, text, line)
                     })
                 },
-                crate::completion::on(here, fields.controls.theme(), Message::Info),
+                crate::completion::on(here, fields.controls.theme(), Message::Info).map(
+                    |completing| {
+                        completing.asking(move |typed, caret| {
+                            Message::Ask(crate::browser::reference::Asked {
+                                key: draft,
+                                text: asked(typed),
+                                line: at,
+                                caret,
+                                single: false,
+                            })
+                        })
+                    },
+                ),
             )
         })
         .collect();

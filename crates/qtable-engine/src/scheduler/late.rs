@@ -93,6 +93,16 @@ impl LateSends {
         true
     }
 
+    /// Count `count` messages of a script dropped as too late, which their sender consumes.
+    pub(super) fn count(&mut self, count: u64) {
+        self.dropped = self.dropped.saturating_add(count);
+    }
+
+    #[cfg(test)]
+    pub(super) fn dropped(&self) -> u64 {
+        self.dropped
+    }
+
     /// Flush once catch-up reaches a fresh send, a future deadline or a command.
     /// Keep accumulating across overdue follow/stop/silence transitions.
     pub(super) fn report(&mut self, events: &mut EventSink) {

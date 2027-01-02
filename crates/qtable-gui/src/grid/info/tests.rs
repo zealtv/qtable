@@ -124,6 +124,7 @@ fn main_canvas_routes_scene_launch_labels_and_stop_all() {
         moved: Default::default(),
         revision: 0,
         focused: None,
+        select_on_launch: true,
     };
     let y = HEADER_H + 4.0;
     assert_eq!(master.info_at(Point::new(4.0, y)), Some(Id::SceneLaunch));

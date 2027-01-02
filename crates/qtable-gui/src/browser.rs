@@ -1,6 +1,6 @@
-//! Built-in devices with their presets, the Receivers section, and one window-level drag from the
+//! Built-in devices with their presets, the scripts, the Receivers section, and one window-level drag from the
 //! Browser to the grid or a device chain: a device kind adds that device, a preset loads a copy of its own,
-//! a receiver's node imports it as a Surface, and an app that only takes OSC gets an Output. What each place
+//! a script goes in a clip or makes one, a receiver's node imports it as a Surface, and an app that only takes OSC gets an Output. What each place
 //! means for each is `landing`'s to say.
 use crate::control::device_layout::section_heading;
 use crate::sidebar::{self, ColumnView};
@@ -11,12 +11,16 @@ use iced::{Element, Length, Padding, Point, Rectangle, Size};
 use qtable_engine::edit::{NewTrackLoad, ProjectEdit};
 use qtable_engine::engine::Command;
 use qtable_engine::model::{DeviceId, DeviceKind, DeviceRole, NewDevice, Track, TrackId};
+use qtable_engine::script::reference::Entry;
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Instant};
 
+mod files;
 pub(crate) mod landing;
 pub(crate) mod presets;
 pub(crate) mod receivers;
+pub(crate) mod reference;
 mod region;
+pub(crate) mod scripts;
 #[cfg(test)]
 pub(crate) mod tests;
 mod tree_row;
@@ -72,15 +76,18 @@ impl std::ops::DerefMut for DropZones {
     }
 }
 
-/// What a Browser row stands for: a built-in device kind, a folder or a preset under one, a
-/// node of a receiver's namespace, or an app that takes OSC and serves none.
+/// What a Browser row stands for: a built-in device kind, a folder or a preset under one, a folder or a
+/// file of the scripts, a node of a receiver's namespace, or an app that takes OSC and serves none.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Item {
     Device(NewDevice),
     Folder(presets::Place),
     Preset(presets::Place),
+    ScriptFolder(scripts::Place),
+    Script(scripts::Place),
     Node(receivers::NodeRef),
     App(receivers::apps::AppRef),
+    Reference(reference::Row),
 }
 
 impl From<NewDevice> for Item {
@@ -90,13 +97,15 @@ impl From<NewDevice> for Item {
 }
 
 impl Item {
-    /// The kind of device it adds: a node imports as a Surface, and an app adds none.
+    /// The kind of device it adds: a node imports as a Surface, and a script and an app add none.
     fn kind(&self) -> Option<DeviceKind> {
         Some(match self {
             Item::Device(kind) => kind.kind(),
             Item::Folder(place) | Item::Preset(place) => place.kind.kind(),
             Item::Node(_) => NewDevice::Surface.kind(),
-            Item::App(_) => return None,
+            Item::ScriptFolder(_) | Item::Script(_) | Item::App(_) | Item::Reference(_) => {
+                return None;
+            }
         })
     }
 }
@@ -104,6 +113,7 @@ impl Item {
 pub(crate) struct State {
     pub selected: Option<Item>,
     last_press: Option<(Item, Point, Instant)>,
+    reference: reference::State,
     pub geometry: Geometry,
     /// The device the Track tab scrolls to.
     reveal: Option<(DeviceId, Reveal)>,
@@ -116,6 +126,7 @@ impl Default for State {
         Self {
             selected: NewDevice::ALL.first().copied().map(Item::Device),
             last_press: None,
+            reference: Default::default(),
             geometry: Default::default(),
             reveal: None,
             reveal_column: None,
@@ -167,6 +178,11 @@ pub(crate) enum DropTarget {
         track: TrackId,
         before: Option<DeviceId>,
     },
+    /// A slot of a clip track, which only a script lands on.
+    Slot {
+        track: TrackId,
+        slot: usize,
+    },
     /// The empty space right of the last track.
     Empty,
     /// The Outputs' part of the grid, apart from the Outputs in it.
@@ -177,7 +193,9 @@ impl DropTarget {
     /// The track a drop here lands on; None where there is none.
     pub(crate) fn track(self) -> Option<TrackId> {
         match self {
-            DropTarget::Column(track) | DropTarget::Chain { track, .. } => Some(track),
+            DropTarget::Column(track)
+            | DropTarget::Chain { track, .. }
+            | DropTarget::Slot { track, .. } => Some(track),
             DropTarget::Empty | DropTarget::Outputs => None,
         }
     }
@@ -186,6 +204,13 @@ impl DropTarget {
 #[derive(Debug, Clone)]
 pub(crate) enum Action {
     Press(Item),
+    /// A press on a folder's triangle, in the Reference.
+    Toggle(Item),
+    /// A right press on a row of the Reference.
+    Menu(&'static Entry),
+    /// Types it into the script that shows.
+    Insert(&'static Entry),
+    CopyExample(&'static Entry),
     Load,
     Release,
     Cancel,
@@ -198,14 +223,26 @@ fn role(item: NewDevice) -> DeviceRole {
     item.role()
 }
 
-/// What the Browser lists, top to bottom: the device kinds, each with what is open under it, then
-/// the Receivers rows shown.
+/// What the Browser lists, top to bottom.
 fn rows(app: &App) -> Vec<Item> {
-    listed()
-        .into_iter()
-        .flat_map(|kind| std::iter::once(Item::Device(kind)).chain(app.presets.rows(kind)))
-        .chain(app.receivers.rows().into_iter().map(Item::Node))
-        .chain(app.receivers.apps().map(|osc| Item::App(osc.id.clone())))
+    sections(app).into_iter().flatten().collect()
+}
+
+/// The rows of each section, as the list has them: the device kinds by role, each with what is open under it, then
+/// the scripts, then the reference, then the receivers.
+fn sections(app: &App) -> Vec<Vec<Item>> {
+    let under = |kind| std::iter::once(Item::Device(kind)).chain(app.presets.rows(kind));
+    let devices = groups(NewDevice::ALL.iter().map(|&item| (role(item), item)));
+    let devices =
+        (devices.into_iter()).map(|(_, kinds)| kinds.into_iter().flat_map(under).collect());
+    let nodes = app.receivers.rows().into_iter().map(Item::Node);
+    let apps = app.receivers.apps().map(|osc| Item::App(osc.id.clone()));
+    devices
+        .chain([
+            scripts::rows(app),
+            reference::rows(app),
+            nodes.chain(apps).collect(),
+        ])
         .collect()
 }
 
@@ -226,14 +263,6 @@ fn groups(
     groups
 }
 
-/// The kinds in the order the list shows them, top to bottom.
-fn listed() -> Vec<NewDevice> {
-    groups(NewDevice::ALL.iter().map(|&item| (role(item), item)))
-        .into_iter()
-        .flat_map(|(_, items)| items)
-        .collect()
-}
-
 /// The Browser's list, under the left column's header (`sidebar::view`).
 pub(crate) fn content(app: &App) -> Element<'_, Message> {
     let theme = app.theme;
@@ -249,13 +278,20 @@ pub(crate) fn content(app: &App) -> Element<'_, Message> {
                 column![Space::new().height(detail::DEVICE_HEADING_ROW), section].into()
             }
         })
-        .chain(std::iter::once(
-            column![
-                Space::new().height(detail::DEVICE_HEADING_ROW),
-                section_heading(theme, "Receivers", receivers::view(app))
+        .chain(
+            [
+                ("Scripts", scripts::view(app)),
+                ("Reference", reference::view(app)),
+                ("Receivers", receivers::view(app)),
             ]
-            .into(),
-        ));
+            .map(|(name, rows)| {
+                column![
+                    Space::new().height(detail::DEVICE_HEADING_ROW),
+                    section_heading(theme, name, rows)
+                ]
+                .into()
+            }),
+        );
     // The Receivers rows carry words at their right edge: the bar keeps its own gutter.
     crate::control::viewport::scrolled(
         theme.pixels,
@@ -279,16 +315,29 @@ pub(crate) fn list_id() -> iced::widget::Id {
     iced::widget::Id::new("browser-list")
 }
 
-/// Scroll the list just far enough to show `item`, a row of its first section.
+/// Scroll the list just far enough to show `item`, a device's, a preset's or a script's row.
 fn reveal_row(app: &App, item: &Item) -> iced::Task<Message> {
-    let Some(index) = rows(app).iter().position(|row| row == item) else {
+    let Some(top) = row_top(app, item) else {
         return iced::Task::none();
     };
     iced::advanced::widget::operate(crate::control::viewport::reveal_vertical(
         list_id(),
-        detail::DEVICE_HEADING + index as f32 * tree_row::HEIGHT,
+        top,
         tree_row::HEIGHT,
     ))
+}
+
+/// How far down the list the row of `item` starts.
+fn row_top(app: &App, item: &Item) -> Option<f32> {
+    let mut top = detail::DEVICE_HEADING;
+    for rows in sections(app) {
+        if let Some(index) = rows.iter().position(|row| row == item) {
+            return Some(top + index as f32 * tree_row::HEIGHT);
+        }
+        let below = detail::DEVICE_HEADING_ROW + detail::DEVICE_HEADING;
+        top += rows.len() as f32 * tree_row::HEIGHT + below;
+    }
+    None
 }
 
 /// Act on the Browser's pointer and keys. The task is a drop's: a preset's file to read, or an
@@ -321,9 +370,25 @@ pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
                 }
                 return load_selected(app);
             }
-            // A folder holds nothing to drop.
-            app.device_drag =
-                (!matches!(item, Item::Folder(_))).then(|| Drag::new(item, app.cursor));
+            // A folder holds nothing to drop, and what can be typed is typed from the list.
+            let stays = matches!(
+                item,
+                Item::Folder(_) | Item::ScriptFolder(_) | Item::Reference(_)
+            );
+            app.device_drag = (!stays).then(|| Drag::new(item, app.cursor));
+        }
+        Action::Toggle(item) => {
+            app.focus = Focus::Browser;
+            expand(app, &item, None);
+        }
+        Action::Menu(entry) => reference::menu(app, entry),
+        Action::Insert(entry) => {
+            app.close_overlay();
+            return reference::insert(app, entry);
+        }
+        Action::CopyExample(entry) => {
+            app.close_overlay();
+            return reference::copy(app, entry);
         }
         Action::Load => {
             app.device_drag = None;
@@ -335,12 +400,12 @@ pub(crate) fn update(app: &mut App, action: Action) -> iced::Task<Message> {
                 && drag.moved
             {
                 app.browser.last_press = None;
-                match hit(&app.browser.geometry, app.cursor) {
+                match hit(&app.browser.geometry, &drag.item, app.cursor) {
                     Some(target) => match landing::landing(app, &drag.item, target) {
                         Ok(landing) => return land(app, &drag.item, landing),
                         Err(refused) => app.status.show_error(refused),
                     },
-                    None if !over_browser(app) => app.status.show_error(NOWHERE),
+                    None if !over_browser(app) => app.status.show_error(nowhere(&drag.item)),
                     None => {}
                 }
             }
@@ -363,8 +428,15 @@ fn load_selected(app: &mut App) -> iced::Task<Message> {
     let Some(item) = app.browser.selected.clone() else {
         return iced::Task::none();
     };
-    if let Item::Folder(_) = item {
-        presets::expand(app, &item, None);
+    if let Item::Folder(_) | Item::ScriptFolder(_) = item {
+        expand(app, &item, None);
+        return iced::Task::none();
+    }
+    if let Item::Reference(row) = item {
+        if let reference::Row::Entry(entry) = row {
+            return reference::insert(app, entry);
+        }
+        expand(app, &item, None);
         return iced::Task::none();
     }
     // Return on a receiver's own row does what a double-click there does.
@@ -377,8 +449,24 @@ fn load_selected(app: &mut App) -> iced::Task<Message> {
     load_chosen(app, &item)
 }
 
-/// Load `item` onto the selected track; an app, which goes on no track, gets its Output.
+/// Open or close the row of a device or a folder (`open` None: whichever it isn't).
+fn expand(app: &mut App, item: &Item, open: Option<bool>) {
+    match item {
+        Item::ScriptFolder(place) => scripts::expand(app, place, open),
+        Item::Reference(row) => reference::expand(app, *row, open),
+        _ => presets::expand(app, item, open),
+    }
+}
+
+/// Load `item` onto the selected track, or a script onto the selected slot; an app, which goes on no track, gets its
+/// Output.
 pub(crate) fn load_chosen(app: &mut App, item: &Item) -> iced::Task<Message> {
+    if let Item::Script(_) = item {
+        return match scripts::selected_slot(app) {
+            Some(target) => load(app, item, target),
+            None => iced::Task::none(),
+        };
+    }
     if let Item::App(id) = item {
         return receivers::apps::add_output(app, id);
     }
@@ -457,7 +545,7 @@ fn import(
 fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
     let landing = match item {
         // Its file is read again, whatever was wrong with it the last time.
-        Item::Preset(_) => landing::table(app, item, target),
+        Item::Preset(_) | Item::Script(_) => landing::table(app, item, target),
         _ => landing::landing(app, item, target),
     };
     match landing {
@@ -469,14 +557,17 @@ fn load(app: &mut App, item: &Item, target: DropTarget) -> iced::Task<Message> {
     }
 }
 
-/// Do what `landing` says with `item`: a device goes in at once; a preset once its file has been read, which
-/// is its task; a receiver's node by `receivers::import`, whose task asks the receiver again when its
+/// Do what `landing` says with `item`: a device goes in at once; a preset or a script once its file has been read,
+/// which is its task; a receiver's node by `receivers::import`, whose task asks the receiver again when its
 /// tree is old; an app's Output is routed to or gone to, and so is a receiver's, which is asked first
 /// when it isn't fetched.
 fn land(app: &mut App, item: &Item, landing: Landing) -> iced::Task<Message> {
     match (item, landing) {
         (Item::Device(kind), Landing::Load(onto)) => load_device(app, *kind, onto),
         (Item::Preset(place), Landing::Load(onto)) => return presets::load(app, place, onto),
+        (Item::Script(place), Landing::Script { track, slot }) => {
+            return scripts::load(app, place, track, slot);
+        }
         (Item::Node(node), Landing::Load(onto)) => {
             return receivers::import(app, node, onto, receivers::ImportKind::Absolute);
         }
@@ -557,7 +648,7 @@ pub(crate) fn keyboard(
     match key {
         Key::Named(Named::ArrowUp | Named::ArrowDown) => {
             step(app, matches!(key, Key::Named(Named::ArrowDown)));
-            Some(iced::Task::none())
+            Some(reference::follow(app))
         }
         // Held down on a receiver's row, it would open and close it, asking again each time.
         Key::Named(Named::Enter)
@@ -574,8 +665,11 @@ pub(crate) fn keyboard(
             let node = match app.browser.selected.clone()? {
                 Item::Node(node) => node,
                 item => {
-                    presets::expand(app, &item, Some(open));
-                    return Some(iced::Task::none());
+                    expand(app, &item, Some(open));
+                    return Some(match item {
+                        Item::Reference(_) => reference::follow(app),
+                        _ => iced::Task::none(),
+                    });
                 }
             };
             match app.receivers.node(&node) {
@@ -586,6 +680,12 @@ pub(crate) fn keyboard(
                 _ => app.receivers.expand(&node, Some(open)),
             }
             Some(iced::Task::none())
+        }
+        // From the Reference, back to the text it was asked from.
+        Key::Named(Named::Escape)
+            if !repeat && matches!(app.browser.selected, Some(Item::Reference(_))) =>
+        {
+            reference::leave(app)
         }
         _ => None,
     }
@@ -610,7 +710,12 @@ fn step(app: &mut App, down: bool) {
 
 /// What a drop outside every drop zone says (the Browser itself excepted: dropping back there
 /// just lets go).
-const NOWHERE: &str = "Drop on a track or its device chain";
+fn nowhere(item: &Item) -> &'static str {
+    match item {
+        Item::Script(_) => scripts::NOWHERE,
+        _ => "Drop on a track or its device chain",
+    }
+}
 
 /// Whether the pointer is over the Browser's panel, at the window's left, where letting go of a
 /// drag just drops it.
@@ -626,17 +731,15 @@ pub(crate) fn follow(app: &mut App) {
 }
 
 pub(crate) fn cursor(app: &mut App, cursor: Point) {
-    let target = hit(&app.browser.geometry, cursor);
+    let Some(item) = app.device_drag.as_ref().map(|drag| &drag.item) else {
+        return;
+    };
+    let target = hit(&app.browser.geometry, item, cursor);
     let outside = target.is_none() && !over_browser(app);
-    let landing = app
-        .device_drag
-        .as_ref()
-        .zip(target)
-        .map(|(drag, target)| landing::landing(app, &drag.item, target));
-    let (landing, refused) = match landing {
+    let (landing, refused) = match target.map(|target| landing::landing(app, item, target)) {
         Some(Ok(landing)) => (Some(landing), None),
         Some(Err(refused)) => (None, Some(refused)),
-        None => (None, outside.then(|| NOWHERE.to_owned())),
+        None => (None, outside.then(|| nowhere(item).to_owned())),
     };
     if let Some(drag) = &mut app.device_drag {
         drag.cursor = cursor;
@@ -651,20 +754,26 @@ pub(crate) fn cursor(app: &mut App, cursor: Point) {
         }
     }
 }
-fn hit(geometry: &Geometry, cursor: Point) -> Option<DropTarget> {
-    geometry
-        .borrow()
-        .values()
-        .flatten()
-        .find(|(bounds, _)| bounds.contains(cursor))
-        .map(|(_, target)| *target)
+
+/// The place under the pointer that `item` can be told of. A slot stands over its track's column, and is there for a
+/// script alone.
+fn hit(geometry: &Geometry, item: &Item, cursor: Point) -> Option<DropTarget> {
+    let geometry = geometry.borrow();
+    let under = || {
+        let zones = geometry.values().flatten();
+        zones.filter(|(bounds, _)| bounds.contains(cursor))
+    };
+    let is_slot = |target: &DropTarget| matches!(target, DropTarget::Slot { .. });
+    let slot = (under()).find(|(_, target)| is_slot(target) && matches!(item, Item::Script(_)));
+    let found = slot.or_else(|| under().find(|(_, target)| !is_slot(target)))?;
+    Some(found.1)
 }
 
 pub(crate) fn columns<'a, M: 'a>(
     content: Element<'a, M>,
     key: &'static str,
     geometry: Option<Geometry>,
-    columns: &[crate::grid::layout::Column],
+    layout: &[crate::grid::layout::Column],
     xs: &[f32],
     drag: Option<&'a Drag>,
     theme: crate::control::Theme,
@@ -687,13 +796,20 @@ pub(crate) fn columns<'a, M: 'a>(
     let Some(geometry) = geometry else {
         return content;
     };
-    let columns: Vec<_> = columns
+    let columns: Vec<_> = layout
         .iter()
         .zip(xs)
         .map(|(col, x)| {
             let crate::grid::layout::ColumnKey::Track(track) = col.key;
             (*x, col.width, track, col.title(*x))
         })
+        .collect();
+    // While a script is held, each slot is a place of its own. A row past the last scene is none, which
+    // `scripts::landing` says.
+    let scripted = drag.is_some_and(|drag| matches!(drag.item, Item::Script(_)));
+    let slotted: Vec<_> = (layout.iter().zip(xs))
+        .filter(|(col, _)| scripted && col.caps.holds_clips)
+        .map(|(col, x)| (col.clone(), *x))
         .collect();
     let outputs = matches!(key, "outputs" | "outputs-header");
     let tracks = matches!(key, "tracks" | "tracks-header");
@@ -722,6 +838,14 @@ pub(crate) fn columns<'a, M: 'a>(
             };
             let half = crate::style::detail::INSERT_MARKER_HALF;
             let bar = end.min(size.width - 2.0 * half).max(0.0);
+            for (column, x) in &slotted {
+                let crate::grid::layout::ColumnKey::Track(track) = column.key;
+                zones.extend(
+                    (column.slots(*x, size.height).enumerate()).map(|(slot, (place, cell))| {
+                        (place, DropTarget::Slot { track, slot }, cell)
+                    }),
+                );
+            }
             zones.push((
                 Rectangle::new(
                     Point::new(end, 0.0),
@@ -816,8 +940,10 @@ pub(crate) fn ghost<'a>(app: &'a App, content: Element<'a, Message>) -> Element<
     let name = || match &drag.item {
         Item::Device(kind) => name(*kind).to_owned(),
         Item::Folder(place) | Item::Preset(place) => place.label(),
+        Item::ScriptFolder(place) | Item::Script(place) => place.label(),
         Item::Node(node) => receivers::label(app, node),
         Item::App(id) => receivers::apps::label(app, id),
+        Item::Reference(row) => row.title().to_owned(),
     };
     let (words, dim) = match (&drag.refused, drag.landing) {
         (Some(why), _) => (why.clone(), true),

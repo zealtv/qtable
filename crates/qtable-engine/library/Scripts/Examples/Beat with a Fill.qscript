@@ -1,0 +1,8 @@
+-- A beat with a fill in its fourth bar.
+-- Change the snare first: beat is its usual bar, fill is the last one.
+beat = .... x... .... x...
+fill = .... x... ..x. xxxx
+
+x... x... x... x...            /kick 1
+beat beat beat fill   in 16    /snare 1
+XoxoXoxo   in 4   swing 1/3    /hat {hit.level}

@@ -441,7 +441,7 @@ fn the_tree_is_listed_again_when_the_browser_opens_and_when_the_window_comes_for
     let serial = app.presets.serial - 1;
     send(
         &mut app,
-        Message::Presets(Action::Scanned(serial, old, Vec::new())),
+        Message::Presets(Action::Scanned(serial, old, Changed::default())),
     );
     assert!(names(&app).is_empty());
 }
@@ -504,10 +504,16 @@ fn no_preset_file_is_read_until_a_task_reads_it() {
     fs::write(&torn, "torn").unwrap();
     let same = app.presets.library.clone();
     let serial = app.presets.serial;
-    let answer = |changed| Message::Presets(Action::Scanned(serial, same.clone(), changed));
+    let answer = |presets| {
+        let changed = Changed {
+            presets,
+            ..Changed::default()
+        };
+        Message::Presets(Action::Scanned(serial, same.clone(), changed))
+    };
     let _ = crate::update::update(&mut app, answer(Vec::new()));
     assert!(matches!(app.presets.known(&at), Some(Ok(_))));
-    let was = app.presets.read[0].1.stamp;
+    let was = app.presets.files.read[0].1.stamp;
     let again = crate::update::update(&mut app, answer(vec![(at.clone(), was)]));
     assert!(app.presets.known(&at).is_none());
     drive(&mut app, again, true);

@@ -385,7 +385,12 @@ pub(crate) fn subject_track(
         | Subject::Sent(_)
         | Subject::PresetFolder(_)
         | Subject::Preset(_)
-        | Subject::Monitor(_) => None,
+        | Subject::ScriptFolder(_)
+        | Subject::Script(_)
+        | Subject::Monitor(_)
+        | Subject::Word(..)
+        | Subject::InMessage(..)
+        | Subject::Entry(_) => None,
     }
 }
 

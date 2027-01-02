@@ -1,6 +1,66 @@
 # Changelog
 
-One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 read formats 24 to 32; format 33 read formats 24 to 33; format 34 reads formats 24 to 34. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 read formats 24 to 32; format 33 read formats 24 to 33; format 34 read formats 24 to 34; format 35 reads formats 24 to 35. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
+
+## v4.16.0 (2027-01-02) — format 35
+
+Scripts: a clip can hold a page of text that plays, a line for each rhythm with the message it sends.
+
+![The Script tab of a playing clip: a beat and a fill by name, then rows for a kick, a snare and a hat, each with the message it sends, and the step each row has reached lit](https://raw.githubusercontent.com/zealtv/qtable/v4.16.0/docs/images/beat-script.png)
+
+### What's new
+
+- **Write a rhythm as text.** In a clip's new **Script** tab, `x... x... /kick 1` plays. Rows take accents, chance, swing, notes, chords, scales and fades, and light up as they play.
+- **Help where you type.** The Info View tells the word at the cursor. Command-? (Ctrl-? on Linux) opens a Reference of everything you can type, in scripts and in messages.
+- **Scripts in the Browser.** Eight come with qtable. Drag one onto a clip or an empty slot, and save your own beside them.
+- **Scripts and controls work together.** A script can read a track's controls and move them, and **Add controls** makes the ones it asks for.
+- **Send Mode Off** keeps a control to yourself: it moves, and scripts and messages can read it, but it sends nothing.
+- **Select on Launch** can be switched off in Settings, so launching a clip leaves your selection alone.
+- **A guide and an example set**: docs/scripts.md and examples/scripts.qtable.
+
+### Fixed
+
+- In a set with a track that sends early, a clip sped up or shortened just before a scene's follow action no longer takes the place of that scene's clip.
+
+### Before you upgrade
+
+- Sets saved here are format 35, which v4.15.0 and older can't open. Keep a copy of any set you may need there. Sets from format 24 on open here as before.
+
+### Details
+
+### Added
+
+- **Script**, a fourth tab of the clip editor: a page of text where a clip's rows are written, `x... x... /kick 1`, coloured by kind of word.
+  - A clip that holds only a script opens on this tab, until you choose another for it.
+  - Return makes a line; **Apply**, or Command-Return, puts the text in the set as one undo step. A bar marks each line that isn't applied. A mistake is found when you apply: its line is outlined, its word underlined, and the status bar says what is wrong.
+  - The first script applied in a clip with no events or envelopes turns its Loop on, in the same undo step. A clip that has them keeps its Loop, and so does any later Apply.
+  - An edit that isn't applied stays with its clip until you quit, and isn't saved. Save says so, and Quit, New and Open ask first, naming the clips. Revert to Applied, in the right-click menu, puts the applied text back.
+  - **Add controls** makes the controls that the script's `control` lines name and the track lacks, at Send Mode Off, on its first Surface or a new one. It changes none that is there.
+  - Inside a message, and in the braces after `chance`, the names that can be read there are offered as you type. An expression among the marks is refused with where it goes. Command-/ turns lines into comments and back.
+  - A script reads a control as the track's Surface would send it, moved by envelopes and LFOs too. Where the track lacks the control, has two of the name, or has one of another kind (a switch for a number), the script plays on with the default in its `control` line; a control on another scale is used as it is. The status bar says so once, for all but a control the track simply lacks. One removed while the clip plays gives its default from the clip's next launch quantisation, and the status bar says that too.
+  - A row sets a control with the line a message does, `surface.gain += 0.1`. It automates the control, as an envelope of the clip would: a hand holds it until Re-Enable Automation or the next launch while the script counts on unheard, an envelope of the same clip goes before it, and an LFO adds to it. So a hand doesn't reset a script's count, as it does a message's.
+  - While the clip plays, its text lights up in step with what is heard, track delay included: the step each row has reached, each hit, and each message as it goes. A line you have changed stays dark until it sounds. **Highlight**, beside Add controls, switches this off for every clip, and is kept on this computer. While it is off, v4.15.0 and older can't read this computer's settings file, as with Select on Launch below.
+- **The Info View tells the script's words.** Point at a mark, a word or a name in a script, or move the cursor to it, and the Info View says what it does, with a line that uses it. Of a control it says the value it has on the track, and of a row's name, the line that names it.
+- **Reference** in the Browser, after Scripts: everything that can be typed in a script, in folders. Command-? in the text goes to the word at the cursor (Ctrl-? on Linux), and **Show in Reference** in its right-click menu to the word under the pointer. Return or a double-click types the row: an example on a line of its own, or a name at the cursor. Its right-click menu has **Insert at Cursor** and **Copy Example** (Command-C). Escape goes back to the text. What a script doesn't do yet is dim.
+- **The same in a message.** In the Message field and a Triggers row, the Info View says what the word at the cursor does, and Command-? opens the Reference at it. Return there types the row into the message, half typed as it is. What only a script's rows take is dim.
+- **Scripts** in the Browser, after the devices: scripts kept as plain text files, `.qscript`, in `Scripts` in your library, in folders of your own.
+  - Drag one onto a clip to replace its script and nothing else (an empty clip's Loop goes on, as with Apply), or onto an empty slot to make a clip with its name, one bar long with Loop on. In a clip that is playing, the new script comes in on the clip's launch quantisation. Return and a double-click use the selected slot. Each is one undo step and sends nothing. The Script tab opens on it, and the status bar names the controls the track lacks.
+  - If the clip's Script tab holds an edit that isn't applied, Undo brings that back along with the old script.
+  - **Save as Preset**, in the right-click menu of the script's text, saves it under the clip's name, once any edit is applied.
+- **Eight scripts** come with qtable, in `Examples` under Scripts: Beat with a Fill, Build-up, Busy Hats, Chords and Bass, Filter Sweep, Five Against Seven, Melody and Moving Chords. Each opens with what to change first.
+- A guide to scripts, docs/scripts.md, and an example set, examples/scripts.qtable.
+- In the grid, three short lines mark a clip that holds a script. They stand on an orange square where the script doesn't play.
+- Select on Launch, in Settings under a new Launch tab, on at first as qtable has always been. Switch it off and launching a clip, a group's slot or a scene, from the grid, by a key or by MIDI, leaves the selection and the Detail View as they were. A click on a launch square still takes the keyboard from a field you are typing in. The mapped Scene Launch still moves on to the next scene. While it is off, v4.15.0 and older can't read this computer's settings file: they leave it as it is and start with default settings, MIDI Remote off.
+- **Send Mode Off**, beside Continuous, On Release and Every Frame: the control holds its value, takes envelopes, mappings and LFOs, and messages can read it (`{surface.gain}`), but it sends nothing itself, not when moved, at Play or at Refresh. Its path stays, dimmed. Taken off Off while playing, it sends its value once.
+
+### Changed
+
+- Inside an address, `ms(` and `sec(` are no longer offered as you type: no address takes them, since they may have no value.
+- Sets are saved as format 35, which v4.15.0 and older can't open. Sets from format 24 on open here as before.
+
+### Fixed
+
+- In a set with a track that sends early, a clip sped up or shortened just before a scene's follow action no longer takes the place of that scene's clip on its track. Its own follow action, brought to before the scene's, now does nothing there.
 
 ## v4.15.0 (2027-01-01) — format 34
 

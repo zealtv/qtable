@@ -246,6 +246,64 @@ fn send_mode_stands_in_the_first_row_of_a_parameter_alone() {
     assert!(mode.x > name.x + name.width);
 }
 
+/// Off keeps the address and dims all of it, on the display, in the list and on the line at the foot,
+/// which then doesn't say `sends`. What the parameter holds stays bright.
+#[test]
+fn a_parameter_on_off_keeps_its_address_and_dims_it() {
+    use crate::control::path_field::Ownership;
+    use crate::control::path_readout::Sends;
+    use qtable_engine::model::SendMode;
+    let (mut app, id) = voice();
+    act(&mut app, Action::Add(id, true));
+    let key = selected(&app, id).unwrap();
+    let touched = crate::device_chain::foot_line::Touched::Entry(key.clone());
+    crate::device_chain::foot_line::touch(&mut app, id, touched);
+    let inks = |app: &App| {
+        let on_display = super::display::shown(app, id).unwrap().pieces;
+        let on_display: Vec<_> = on_display.iter().filter_map(|p| p.ownership).collect();
+        let (track, view) = surface(app, id).unwrap();
+        let listed = overview::line(app, track.id, view, &key).unwrap();
+        let (foot, boxed) = super::message::line(app, id).unwrap();
+        assert_eq!(listed.addresses()[0].address, foot.addresses()[0].address);
+        let on = |line: &crate::inspector::message_line::Line| -> Vec<_> {
+            line.segments().iter().map(|s| s.ownership).collect()
+        };
+        assert!(
+            listed
+                .arguments
+                .iter()
+                .all(|a| { a.ink == crate::inspector::message_line::ArgumentInk::Text })
+        );
+        let address = foot.addresses()[0].address.clone();
+        (address, [on_display, on(&listed), on(&foot)], boxed.sends)
+    };
+    let set = |app: &mut App, mode| {
+        let edit = DefinitionEdit::SetParameterSendMode {
+            key: key.clone(),
+            mode,
+        };
+        act(app, Action::Definition(id, edit));
+    };
+    let (address, sent, leads) = inks(&app);
+    assert!(
+        sent.iter().all(|inks| inks.contains(&Ownership::Own)),
+        "{sent:?}"
+    );
+    assert_eq!(leads, Sends::Always);
+    set(&mut app, SendMode::Off);
+    let (kept, off, leads) = inks(&app);
+    assert_eq!(kept, address);
+    for inks in off {
+        assert!(
+            !inks.is_empty() && inks.iter().all(|i| *i == Ownership::Inherited),
+            "{inks:?}"
+        );
+    }
+    assert_eq!(leads, Sends::Never);
+    set(&mut app, SendMode::Continuous);
+    assert_eq!(inks(&app).1, sent);
+}
+
 #[test]
 fn the_open_device_is_as_wide_as_the_rail_the_panel_and_the_face() {
     let (mut app, id) = super::message_tests::track_preset();

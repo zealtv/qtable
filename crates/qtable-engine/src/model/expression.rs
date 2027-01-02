@@ -35,7 +35,9 @@
 //! `hit.n` (decided 2026-12-21, built 2026-12-22) reads the count `shuffle` and `step` use: an Int,
 //! this lane's hits since the launch from 0, or a fired row's fires. It is worked out from the
 //! [`Draw`] alone, so it may sit in arithmetic and in an address (`/{hit.n % 8}/on`), and a lane
-//! that reads it counts its hits as a lane that steps does. `hit` has no other read.
+//! that reads it counts its hits as a lane that steps does. `hit` has no other read,
+//! except in a message a script's row sends, which may also read what the row says of the hit
+//! ([`row`]).
 //!
 //! `chance(percent)` (decided 2026-12-21, built 2026-12-22) gives a Bool, `true` that often: the
 //! percentage is any number, held between 0 and 100, and the Bool counts as 1 or 0 in arithmetic
@@ -94,11 +96,16 @@ use std::fmt::Write as _;
 mod completion;
 mod grammar;
 mod names;
+mod row;
 mod summary;
+mod typed;
 pub use completion::{Completion, Offer, OfferKind};
 use grammar::{Body, Call, Function, Node, Reader, Reading, Type, Value, scale};
-pub use names::{NAMES, Name};
+pub use names::{NAMES, Name, NameGroup, ROW_NAMES};
+pub(crate) use row::row_key;
+pub use row::{RowHit, RowRead, RowReads, RowValue};
 pub use summary::Summary;
+pub(crate) use typed::{AtCursor, Typed, name_at, opens_read, typed_at};
 
 /// The most values `shuffle` takes; `pick` takes any number.
 pub const SHUFFLE_MAX: u64 = 1024;
@@ -530,6 +537,8 @@ pub struct Expression {
     /// The Surface values it reads among other things, once each; empty for a read that stands
     /// alone, which its root holds.
     reads: Box<[Reference]>,
+    /// What the row it was typed in says of its hits; None anywhere but in a script.
+    row: Option<RowReads>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -565,6 +574,10 @@ pub enum Reach {
 impl Expression {
     /// Parse the text between an expression's braces, for `place`.
     pub fn parse(text: &str, place: Place) -> ModelResult<Self> {
+        Self::parse_for(text, place, None)
+    }
+
+    fn parse_for(text: &str, place: Place, row: Option<RowReads>) -> ModelResult<Self> {
         let inner = text.trim();
         if let Some(fixed) = nested_braces(inner) {
             return Err(ModelError(format!(
@@ -632,7 +645,7 @@ impl Expression {
             // A set with no function round it, as Fill spells one.
             return Err(ModelError(grammar::bare(inner)));
         }
-        let (node, ty, reads) = Reader::new(inner, place).expression()?;
+        let (node, ty, reads) = Reader::new(inner, place).in_row(row).expression()?;
         if let (Node::Read { index, .. }, Place::Argument) = (&node, place) {
             // `{(surface.opacity)}`: a read alone, in brackets.
             return Ok(Self::lone(text, reads[*index].clone()));
@@ -662,6 +675,7 @@ impl Expression {
             gives,
             key,
             reads: reads.into(),
+            row,
         })
     }
 
@@ -682,6 +696,7 @@ impl Expression {
             root: Root::Reference(reference),
             gives: Gives::Surface,
             reads: Box::default(),
+            row: None,
         }
     }
 
@@ -715,7 +730,8 @@ impl Expression {
             let inner = self.text.trim();
             let lead = self.text.len() - self.text.trim_start().len();
             let mut text = self.text.clone();
-            for spot in Reader::new(inner, self.place()).read_spots()?.iter().rev() {
+            let reader = Reader::new(inner, self.place()).in_row(self.row);
+            for spot in reader.read_spots()?.iter().rev() {
                 // Read on its own: `references` holds one spelling of each.
                 let read = Self::parse(&inner[spot.clone()], Place::Argument)?;
                 if let Some(held) = read.reference()
@@ -728,7 +744,7 @@ impl Expression {
                     text.replace_range(lead + spot.start..lead + spot.end, &new.text());
                 }
             }
-            Self::parse(&text, self.place())
+            Self::parse_for(&text, self.place(), self.row)
         };
         Some(rewritten())
     }
@@ -762,7 +778,9 @@ impl Expression {
                 .and_then(|index| types.get(index))
                 .map(|ty| -> ReadType { (*ty).into() })
         };
-        let (node, ty, _) = Reader::typed(self.text.trim(), self.place(), &types).expression()?;
+        let (node, ty, _) = Reader::typed(self.text.trim(), self.place(), &types)
+            .in_row(self.row)
+            .expression()?;
         Ok((node, ty))
     }
 
@@ -1263,6 +1281,8 @@ pub struct Draw {
     pub count: u64,
     /// Where the send falls in time, for the time reads; no part of any draw's key.
     pub time: SendTime,
+    /// What a script's row says of the hit, for the reads only it has; no part of any draw's key.
+    pub row: RowHit,
 }
 
 impl Draw {
@@ -1281,6 +1301,7 @@ impl Draw {
             tie: 0,
             count,
             time: SendTime::default(),
+            row: RowHit::default(),
         }
     }
 
@@ -1540,6 +1561,7 @@ impl SendAt<'_> {
             tie,
             count: self.lane_before.saturating_add(tie),
             time: self.time,
+            row: RowHit::default(),
         }
     }
 }

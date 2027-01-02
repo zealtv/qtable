@@ -83,6 +83,14 @@ pub enum SchedulerEvent {
     /// A clip hit was skipped because its message reads a Surface value its track doesn't have
     /// (decided 2026-12-20): sent once per launch of the clip, the report built when planned.
     SkippedSend(std::sync::Arc<super::SkippedSend>),
+    /// What went wrong with a clip's script as it played: sent once per launch of the clip.
+    Script(super::ScriptNote),
+    /// An edit to a clip's script has come in: `text`, as the set has it, is what plays from now if the clip
+    /// does. Sent once for each edit that can be read, but where one replaces another that still waited.
+    ScriptBegan {
+        clip: crate::model::ClipId,
+        text: String,
+    },
     /// Transport anchor, also useful for measuring intended deadlines in tests.
     Playing(Instant),
     Error(io::Error),
@@ -229,6 +237,9 @@ pub struct SchedulerHandle {
     /// The send controls last handed to the scheduler, which the next prepared project's are
     /// built from: each strip's are built again only where what they read changed.
     controls: parameter_controls::Controls,
+    /// Where the scripts' thread is left for the scheduler, and whether it was.
+    scripts: ScriptsSlot,
+    scripts_hosted: bool,
 }
 
 impl SchedulerHandle {
@@ -241,6 +252,12 @@ impl SchedulerHandle {
         quiet: bool,
     ) -> SchedulerCommand {
         let prepared = self.controls.prepare(project);
+        if !self.scripts_hosted && !self.controls.programs().is_empty() {
+            // Where it can't be started the scheduler tries again, and says why not.
+            let scripts = super::scripts::Scripts::spawn().ok();
+            *self.scripts.lock().unwrap_or_else(|e| e.into_inner()) = scripts;
+            self.scripts_hosted = true;
+        }
         SchedulerCommand::UpdateValidatedProject(if quiet { prepared.quiet() } else { prepared })
     }
 
@@ -347,6 +364,16 @@ impl SchedulerHandle {
         self.activity.row_fires()
     }
 
+    /// Have the hits of this clip's script set down for `script_hits`, and no other's.
+    pub fn light_script(&self, clip: Option<crate::model::ClipId>) {
+        self.activity.lights.watch(clip);
+    }
+
+    /// What the watched clip's script has sent since the last call.
+    pub fn script_hits(&self) -> Vec<crate::activity::ScriptHit> {
+        self.activity.lights.hits()
+    }
+
     /// A token this scheduler's generator thread holds while it runs: it can't be upgraded once
     /// the thread has ended.
     #[cfg(test)]
@@ -419,6 +446,14 @@ mod late_event_tests;
 mod on_stop_tests;
 mod playback;
 #[cfg(test)]
+mod script_control_tests;
+#[cfg(test)]
+mod script_read_tests;
+pub(super) mod script_rows;
+#[cfg(test)]
+mod script_tests;
+mod scripts;
+#[cfg(test)]
 mod setter_tests;
 mod setters;
 #[cfg(test)]
@@ -445,6 +480,10 @@ struct Worker {
     streams: streams::Streams,
     /// The generator thread, and what it is owed.
     generators: generators::Generators,
+    /// The thread the clips' scripts run on; None until the set has one.
+    scripts: Option<super::scripts::Scripts>,
+    /// Where that thread is left for the worker, started off this one.
+    scripts_slot: ScriptsSlot,
     report_gate: ReportGate,
     late_sends: late::LateSends,
     publisher: publish::Publisher,
@@ -458,12 +497,16 @@ struct Worker {
     horizon: Instant,
 }
 
+/// The scripts' thread, started where a set's first script is read and not yet taken by the worker.
+type ScriptsSlot = Arc<Mutex<Option<super::scripts::Scripts>>>;
+
 /// The scheduler's ends of the generator thread: its block queue, the thread's control, and the
 /// queue spent blocks go back by.
 struct Hosting {
     blocks: Receiver<crate::generator::Block>,
     generators: generators::Generators,
     returns: mpsc::SyncSender<streams::Spent>,
+    scripts: ScriptsSlot,
 }
 
 struct WorkerIo {
@@ -479,7 +522,7 @@ struct WorkerIo {
 
 impl Worker {
     fn new(
-        planner: Planner,
+        mut planner: Planner,
         controls: parameter_controls::Controls,
         sender: OscSender,
         clock: InternalClock,
@@ -491,11 +534,13 @@ impl Worker {
             blocks,
             mut generators,
             returns,
+            scripts,
         } = hosting;
         #[cfg(feature = "dev-hooks")]
         diagnostics.start();
         let mut stages =
             output_stage::OutputStages::for_playback(&planner.project, controls, Instant::now());
+        planner.frames_from = stages.frames_from();
         stages.record_places(io.places.clone());
         diagnostics.configure(&mut stages);
         io.reaper
@@ -512,7 +557,7 @@ impl Worker {
             true,
             &io.reaper,
         );
-        Self {
+        let mut worker = Self {
             planner,
             sender,
             clock,
@@ -532,12 +577,16 @@ impl Worker {
             on_stop: on_stop::Watch::default(),
             streams,
             generators,
+            scripts: None,
+            scripts_slot: scripts,
             report_gate: ReportGate::default(),
             publisher: publish::Publisher::default(),
             quiet_until: None,
             plan_consumed: true,
             horizon: Instant::now(),
-        }
+        };
+        worker.host_scripts();
+        worker
     }
 }
 
@@ -569,10 +618,17 @@ fn spawn_running(
     factory: generators::Factory,
     run: impl FnOnce(Worker) + Send + 'static,
 ) -> io::Result<SchedulerHandle> {
-    let planner = Planner::new(project, lookahead.max(Duration::from_millis(12)))?;
+    let mut planner = Planner::new(project, lookahead.max(Duration::from_millis(12)))?;
     // Built here, off the scheduler thread; the handle keeps the same ones to build the next from.
     let controls = parameter_controls::controls(&planner.project);
     let worker_controls = controls.clone();
+    planner.programs = controls.programs().clone();
+    let scripts = ScriptsSlot::default();
+    if !planner.programs.is_empty() {
+        *scripts.lock().unwrap() = Some(super::scripts::Scripts::spawn()?);
+    }
+    let scripts_hosted = !planner.programs.is_empty();
+    let worker_scripts = Arc::clone(&scripts);
     let mut sender = OscSender::new()?;
     let (tap, mut sent) = crate::sent::channel(crate::sent::QUEUE);
     let places = sent.places(crate::sent::QUEUE);
@@ -592,29 +648,7 @@ fn spawn_running(
     let clock = InternalClock::new(planner.project.tempo, planner.project.time_signature);
     let (queue, events) = mpsc::sync_channel(EVENT_QUEUE);
     let tx = events::EventSink::new(queue);
-    let snapshot = Arc::new(Mutex::new(PublishedState {
-        playing: false,
-        tempo: planner.project.tempo,
-        meter: planner.project.time_signature.into(),
-        scene_set: Default::default(),
-        global_quantisation: planner.project.global_quantisation,
-        pending_stops: Vec::new(),
-        pending_stop_slots: Vec::new(),
-        last_triggered_scene: None,
-        queued_follow_scene: None,
-        scene_follow: None,
-        beat: BeatTime::ZERO,
-        anchor: Instant::now(),
-        tracks: Vec::new(),
-        clip_positions: Vec::new(),
-        lane_positions: Vec::new(),
-        automation: Vec::new(),
-        modulated: Default::default(),
-        waves: Default::default(),
-        automation_at: None,
-        generators: Vec::new(),
-        failure: None,
-    }));
+    let snapshot = Arc::new(Mutex::new(PublishedState::at_rest(&planner.project)));
     let worker_snapshot = Arc::clone(&snapshot);
     let (blocks, block_queue) = streams::channel();
     let (returns, returned) = generators::returns();
@@ -656,6 +690,7 @@ fn spawn_running(
                         blocks: block_queue,
                         generators,
                         returns,
+                        scripts: worker_scripts,
                     },
                     diagnostics,
                 ));
@@ -680,5 +715,7 @@ fn spawn_running(
         #[cfg(test)]
         generator_thread,
         controls,
+        scripts,
+        scripts_hosted,
     })
 }

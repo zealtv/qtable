@@ -40,6 +40,7 @@ fn at(beat: f64, bpm: f64, clip: Option<(f64, f64)>) -> Draw {
             bpm,
             clip.map(|(phase, beat)| ClipTime { phase, beat }),
         ),
+        row: Default::default(),
     }
 }
 

@@ -523,7 +523,7 @@ fn pieces<'a>(
 ) -> Option<Vec<Piece<'a>>> {
     let key = match source {
         Source::Generator { .. } => return streamed(project, source),
-        Source::Output(_) => return None,
+        Source::Script { .. } | Source::Output(_) => return None,
         Source::Parameter { key, .. } | Source::Control { key, .. } => Some(key),
         Source::Clip { .. } => None,
     };

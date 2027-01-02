@@ -48,6 +48,10 @@ impl Origin {
         let beat = self.0 + i128::from(ticks);
         u64::try_from(beat).ok().map(BeatTime)
     }
+    /// This as a beat that wraps round where it lies before the set's first, for a count that wraps back.
+    pub fn wrapped(self) -> BeatTime {
+        BeatTime(self.0 as u64)
+    }
     pub fn is_after(self, beat: BeatTime) -> bool {
         self > Self::from(beat)
     }

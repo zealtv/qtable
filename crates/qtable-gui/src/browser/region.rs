@@ -151,9 +151,10 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
                     drag.moved
                         && drag.refused.is_none()
                         && match target {
-                            DropTarget::Column(_) | DropTarget::Empty | DropTarget::Outputs => {
-                                drag.over == Some(target)
-                            }
+                            DropTarget::Column(_)
+                            | DropTarget::Slot { .. }
+                            | DropTarget::Empty
+                            | DropTarget::Outputs => drag.over == Some(target),
                             DropTarget::Chain { .. } => {
                                 !matches!(drag.item, super::Item::App(_))
                                     && window_hit.contains(drag.cursor)
@@ -163,7 +164,8 @@ impl<M> Widget<M, Theme, Renderer> for Region<'_, M> {
                 {
                     use iced::advanced::Renderer as _;
                     let ink = self.theme.selection_background;
-                    let color = if matches!(target, DropTarget::Column(_)) {
+                    let color = if matches!(target, DropTarget::Column(_) | DropTarget::Slot { .. })
+                    {
                         crate::control::theme::faded(ink, crate::style::detail::INTO_MARKER_ALPHA)
                     } else {
                         ink

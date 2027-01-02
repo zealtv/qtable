@@ -6,7 +6,8 @@ impl Worker {
         &mut self,
         now: Instant,
     ) -> Result<Option<(Envelope, Instant)>, commands::Disconnected> {
-        let next = self.pending.front();
+        // A script's message starts no spin: it only caps the sleep, below.
+        let next = self.next_spun();
         let next_send = next_send(&self.pending)
             .into_iter()
             .chain(self.oneshots.deadline())
@@ -27,6 +28,7 @@ impl Worker {
             .deadline()
             .into_iter()
             .chain(self.streams.turn_deadline())
+            .chain(self.script_wake())
             .min()
             .map(|at| at.saturating_duration_since(now));
         // A Send All goes when nothing else does, or once it is overdue: then before another command is
@@ -122,6 +124,7 @@ impl Worker {
             self.backlogs.clear();
             self.quiet_until = None;
             self.plan_consumed = false;
+            self.scripts_changed();
         }
         debug_assert!(
             !self.stages.holds_events(),
@@ -155,6 +158,9 @@ impl Worker {
         ) {
             return false;
         }
+        if structural {
+            self.host_scripts();
+        }
         self.fire_stopped(moment, effective);
         // The generator thread learns what the command changed: streams built, rebuilt or gone,
         // run clocks, values. Nothing while no generator device exists.
@@ -176,6 +182,9 @@ impl Worker {
         }
         // A knob's move too: the next early send starts from what stands now.
         self.carries.forget_rehearsals();
+        if let Some(scripts) = &mut self.scripts {
+            scripts.forget_rehearsals();
+        }
         marks::mark("command.end");
         #[cfg(feature = "dev-hooks")]
         if let Some((started, cpu)) = start {

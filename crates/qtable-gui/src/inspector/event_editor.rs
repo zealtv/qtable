@@ -335,6 +335,9 @@ pub(crate) fn reconcile(app: &mut App) {
     if app.clip_view.editor.owner != owner {
         content::clear(&mut app.clip_view.editor);
         app.clip_view.editor.owner = owner;
+        let shown = owner.map(|(track, _, id)| (track, id));
+        let project = app.engine.project();
+        app.clip_view.editor.views.open(project, shown);
         app.clip_view.editor.playhead = None;
         app.clip_view.editor.lane_playheads.clear();
         app.clip_view.editor.epoch = app.clip_view.editor.epoch.wrapping_add(1);

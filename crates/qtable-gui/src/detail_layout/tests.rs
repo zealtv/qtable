@@ -203,11 +203,17 @@ fn empty_or_deleted_selection_uses_the_common_empty_frame() {
     let clip = inspector::view(
         app.project(),
         None,
-        &app.drafts.values,
-        &app.drafts.errors,
+        (&app.drafts.values, &app.drafts.errors),
         (&app.clip_view, &app.detail_layout),
         app.controls(),
         app.remote.show_other_envelopes(),
+        crate::script_tab::Shown {
+            state: &app.scripts,
+            covered: false,
+            blink_on: true,
+            highlight: true,
+            told: false,
+        },
     );
     assert!(clip.sections.is_empty());
     assert!(clip.leading.is_some());

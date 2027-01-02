@@ -43,6 +43,8 @@ pub(crate) struct App {
     pub(crate) dormant_destinations:
         std::collections::HashMap<qtable_engine::model::TrackId, qtable_engine::model::Output>,
     pub(crate) clip_view: crate::inspector::clip_panels::State,
+    /// What is typed in each clip's Script tab; no part of the set.
+    pub(crate) scripts: crate::script_tab::State,
     pub(crate) detail_layout: crate::detail_layout::State,
     /// The control with the white click outline; GUI session state, not part of the set.
     pub(crate) control_focus: crate::drafts::ControlFocus,
@@ -161,6 +163,7 @@ impl App {
             drafts: Drafts::default(),
             dormant_destinations: Default::default(),
             clip_view: Default::default(),
+            scripts: Default::default(),
             detail_layout: Default::default(),
             control_focus: Default::default(),
             theme: crate::control::LIVE_DARK,
@@ -297,6 +300,7 @@ impl App {
             )
         };
         self.clip_view.editor = Default::default();
+        self.scripts = Default::default();
         self.clip_view.editor.lane_clipboard = lane_clipboard;
         self.clip_view.editor.alt_down = alt_down;
         self.clip_view.editor.shift_down = shift_down;

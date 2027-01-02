@@ -145,7 +145,7 @@ fn says<'a>(project: &'a Project, source: Source, address: &str) -> Says<'a> {
             events.find(|e| KeyId::of(&e.key.0) == key)
         }
         Source::Clip { track, .. } => hit_event(project, track, &view, (source, address)),
-        Source::Generator { .. } | Source::Output(_) => None,
+        Source::Script { .. } | Source::Generator { .. } | Source::Output(_) => None,
     };
     event.map_or(Says::Nothing, Says::Event)
 }
@@ -443,7 +443,7 @@ pub(crate) fn described(
 ) -> Option<(String, Option<[f64; 2]>)> {
     let fields = match source {
         Source::Generator { .. } => return described_point(project, source, argument),
-        Source::Output(_) => return None,
+        Source::Script { .. } | Source::Output(_) => return None,
         Source::Parameter { key, .. } => {
             let view = surface(project, source)?;
             let mut parameters = view.parameters().iter();

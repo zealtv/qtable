@@ -33,6 +33,7 @@ fn draws(count: u64) -> impl Iterator<Item = Draw> {
         tie: 0,
         count: i,
         time: Default::default(),
+        row: Default::default(),
     })
 }
 

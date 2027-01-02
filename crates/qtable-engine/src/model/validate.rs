@@ -131,8 +131,9 @@ impl Project {
             // One pass over the parameters, each read once: three keyed searches per parameter
             // made any edit of a shared definition cost a whole-set check (measured 2026-12-08).
             // A parameter's delay is its track's send delay to each output, the same for every
-            // parameter, so it is checked once per output when any parameter sends: one that is
-            // enabled and has an address, as `parameter_recipients` filters.
+            // parameter, so it is checked once per output when any parameter could send: one that
+            // is enabled and has an address, whatever its Send Mode, so that taking one off Off is
+            // never refused for a delay.
             let mut sends = false;
             for (_, host) in track.hosts(&self.definitions) {
                 for (parameter, piece) in host.addressed_parameters() {

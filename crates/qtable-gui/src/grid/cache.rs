@@ -29,6 +29,7 @@ impl Layout {
 #[derive(Default)]
 pub(crate) struct LayoutCache {
     current: RefCell<Option<(LayoutKey, Rc<Layout>)>>,
+    pub(super) scripts: super::script_mark::Marks,
 }
 
 /// The engine revision plus the shape the layout indexes into. The shape is a
@@ -52,6 +53,7 @@ impl LayoutCache {
         {
             return Rc::clone(layout);
         }
+        self.scripts.keep(project);
         let columns = super::layout::columns(project, qtable_engine::model::Region::Tracks);
         let layout = Rc::new(Layout {
             header_h: super::layout::header_height(&columns),

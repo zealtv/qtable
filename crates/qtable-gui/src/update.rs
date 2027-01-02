@@ -57,6 +57,8 @@ mod path_validation_tests;
 #[cfg(test)]
 mod route_tests;
 #[cfg(test)]
+mod select_on_launch_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod time_field_tests;
@@ -85,6 +87,7 @@ pub(crate) fn update(app: &mut App, message: Message) -> Task<Message> {
         update_received(app, message)
     };
     app.command_context = previous;
+    crate::script_tab::follow(app);
     crate::device_chain::particles_face::points::follow_selection(app);
     if !entered {
         // Enter's `FieldEntered` follows the field's submit message: it reads how that went.
@@ -172,6 +175,10 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                         | crate::browser::presets::Action::Read(..)
                         | crate::browser::presets::Action::Shown(_)
                         | crate::browser::presets::Action::Saved(..)
+                        | crate::browser::presets::Action::Script(
+                            crate::browser::scripts::Action::Read(..)
+                                | crate::browser::scripts::Action::Saved(_)
+                        )
                 )
                 | Message::Tick
                 | Message::Info(_)
@@ -225,7 +232,8 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
                         | crate::messages::FileMessage::DiscardChoice(..)
                 )
         );
-    crate::inspector::event_editor::track_focus(app, &message, passive);
+    let keeps_keys = launch_keeps_keys(app, &message);
+    crate::inspector::event_editor::track_focus(app, &message, passive || keeps_keys);
     // A click elsewhere commits the typing as a step of its own, apart from the click.
     let mut commits = Vec::new();
     if !passive
@@ -251,6 +259,9 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
         // A click that changes the view may remove the input before the release's
         // focus query runs. Commit its draft before applying that selection.
         commits.push(Draft::SurfaceFace);
+    }
+    if !passive && !matches!(message, Message::Browser(_) | Message::CloseOverlay) {
+        crate::browser::reference::leave_field(app);
     }
     if let Some(key) = app.pending_field {
         if submitted == Some(key) {
@@ -278,6 +289,7 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
     crate::detail_switch::reconcile(app);
     crate::device_chain::reconcile(app);
     let followed = crate::sidebar::follow(app);
+    crate::browser::reference::follow_field(app);
     crate::inspector::event_editor::reconcile(app);
     if let Some(key) = submitted {
         if let Some(error) = crate::field_focus::error(app, key) {
@@ -302,6 +314,12 @@ fn update_received(app: &mut App, message: Message) -> Task<Message> {
         crate::browser::reveal(app),
         crate::device_chain::triggers_face::reveal(app),
     ])
+}
+
+/// Whether the message is a click on a launch square while Select on Launch is off: the keys stay where
+/// they are. Text being typed is still committed, since its field lets go at a click anywhere outside it.
+fn launch_keeps_keys(app: &App, message: &Message) -> bool {
+    !app.remote.select_on_launch() && matches!(message, Message::Grid(action) if action.launches())
 }
 
 /// Whether the message is a press on another control of the face than `typed`'s, on the same Surface.
@@ -681,6 +699,13 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::Inspector(crate::inspector::Message::Lines(key, text, line)) => {
             return crate::block_lines::update(app, key, text, line);
         }
+        Message::Inspector(crate::inspector::Message::Ask(asked)) => {
+            return crate::browser::reference::ask(app, asked);
+        }
+        Message::Inspector(crate::inspector::Message::Script(clip, action)) => {
+            crate::detail_switch::focus(app, crate::detail_switch::View::Clip);
+            return crate::script_tab::update(app, clip, action);
+        }
         Message::Inspector(crate::inspector::Message::ControlFocused(id)) => {
             app.control_focus.claim(id)
         }
@@ -749,6 +774,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
         Message::Tick => {
             crate::dock_icon::install_once();
             crate::quit::install_once();
+            crate::help_key::install_once();
             app.engine.poll_events();
             // A launched scene's tempo moves the transport: the Tempo field follows, unless it
             // is being typed in. A command since the last Tick may have taken the change into
@@ -785,6 +811,7 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             app.status
                 .poll(&app.snapshot.status, std::time::Instant::now());
             crate::browser::follow(app);
+            crate::script_tab::poll(app);
             crate::device_chain::triggers_face::poll(app);
             crate::device_chain::monitor_face::poll(app);
             crate::device_chain::delivery_face::poll(app);
@@ -868,7 +895,9 @@ fn update_inner(app: &mut App, message: Message) -> Task<Message> {
             }
         }
         Message::Grid(action) => {
-            app.focus = crate::focus::Focus::Grid;
+            if app.remote.select_on_launch() || !action.launches() {
+                app.focus = crate::focus::Focus::Grid;
+            }
             // Like Live, clicking elsewhere ends the in-grid rename by keeping the typed name.
             crate::clip_actions::commit_draft(app);
             crate::header_actions::commit_draft(app);

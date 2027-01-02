@@ -375,7 +375,7 @@ fn device(project: &Project, id: StreamId) -> Option<&DeviceKind> {
 /// 8.3 ms, with 60 Hz streams); utility woke it up to 47 ms late, past the lead, so its ticks went
 /// late and the generator overran.
 #[cfg(target_os = "macos")]
-fn priority() {
+pub(super) fn priority() {
     let class = libc::qos_class_t::QOS_CLASS_USER_INITIATED;
     // Measurements only: `QTABLE_MEASURE_GENERATOR_QOS` names another class to compare.
     #[cfg(feature = "dev-hooks")]

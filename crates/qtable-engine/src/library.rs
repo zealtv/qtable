@@ -1,4 +1,5 @@
-//! The library: device presets, in files outside any set (decided 2026-12-21).
+//! The library: device presets, in files outside any set (decided 2026-12-21), and script presets
+//! ([`scripts`]).
 //!
 //! A preset file is an ordinary set, in the set's own format, under an extension of its own
 //! (`.qpreset`): one track holding the one device, no clips, and the Outputs the track routes to.
@@ -20,6 +21,8 @@ use std::path::{Path, PathBuf};
 use crate::edit::{self, Preset, ProjectEdit};
 use crate::file::{self, FileError};
 use crate::model::{ModelError, NewDevice, Project, Route};
+
+pub mod scripts;
 
 /// A preset file's extension, without the dot.
 pub const EXTENSION: &str = "qpreset";
@@ -69,49 +72,61 @@ fn save_beside(root: &Path, preset: &Preset, shipped: &[Shipped]) -> Result<Path
         .copied()
         .find(|kind| std::mem::discriminant(&kind.kind()) == holds)
         .expect("every device kind can be made new");
-    let folder = device_folder(root, kind);
-    fs::create_dir_all(&folder).map_err(FileError::Io)?;
-    let name = file_name(&preset.device.name, kind);
-    let ships = |name: &str| {
-        shipped.iter().any(|shipped| {
-            shipped
-                .path
-                .strip_prefix(kind.name())
-                .and_then(|path| path.strip_prefix('/'))
-                .is_some_and(|path| path.to_lowercase() == name.to_lowercase())
-        })
-    };
-    let paths = std::iter::once(name.clone())
+    let name = name_for_file(&preset.device.name, kind.name());
+    let path = new_file(&device_folder(root, kind), &name, EXTENSION, |name| {
+        ships(shipped, &format!("{}/{name}", kind.name()))
+    })
+    .map_err(FileError::Io)?;
+    if let Err(error) = write(&path, preset) {
+        // Nothing was written, unless only the last step, syncing the folder, failed.
+        if fs::metadata(&path).is_ok_and(|file| file.len() == 0) {
+            let _ = fs::remove_file(&path);
+        }
+        return Err(error);
+    }
+    Ok(path)
+}
+
+/// Whether one of `shipped` is at `place`, whatever the case.
+fn ships(shipped: &[Shipped], place: &str) -> bool {
+    let place = place.to_lowercase();
+    shipped
+        .iter()
+        .any(|shipped| shipped.path.to_lowercase() == place)
+}
+
+/// Make an empty file called `name` in `folder`, and the folder if it isn't there. A name that is there
+/// already, or that `taken` says has gone, gets a number: `Seat`, `Seat 2`. The path it made.
+fn new_file(
+    folder: &Path,
+    name: &str,
+    extension: &str,
+    taken: impl Fn(&str) -> bool,
+) -> io::Result<PathBuf> {
+    fs::create_dir_all(folder)?;
+    let paths = std::iter::once(name.to_owned())
         .chain((2u32..).map(|number| format!("{name} {number}")))
-        .filter(|name| !ships(name))
-        .map(|name| folder.join(format!("{name}.{EXTENSION}")));
+        .filter(|name| !taken(name))
+        .map(|name| folder.join(format!("{name}.{extension}")));
     for path in paths {
-        // Take the name before writing, since the write replaces whatever has it: another save
+        // Take the name before writing, since a write replaces whatever has it: another save
         // may be looking for one too. A broken link still has its name.
-        let taken = fs::OpenOptions::new()
+        let made = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path);
-        match taken {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(error) => return Err(FileError::Io(error)),
+        match made {
+            Ok(_) => return Ok(path),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
         }
-        if let Err(error) = write(&path, preset) {
-            // Nothing was written, unless only the last step, syncing the folder, failed.
-            if fs::metadata(&path).is_ok_and(|file| file.len() == 0) {
-                let _ = fs::remove_file(&path);
-            }
-            return Err(error);
-        }
-        return Ok(path);
     }
     unreachable!("some number is free")
 }
 
 /// `name` as a file can carry it. A `/`, `\\`, `:` or control character becomes `-`; a leading dot
-/// would hide the file, so it goes; a name with nothing left is the device's kind.
-fn file_name(name: &str, kind: NewDevice) -> String {
+/// would hide the file, so it goes; a name with nothing left is `otherwise`.
+fn name_for_file(name: &str, otherwise: &str) -> String {
     let name: String = name
         .chars()
         .map(|c| match c {
@@ -124,7 +139,7 @@ fn file_name(name: &str, kind: NewDevice) -> String {
     let end = name.floor_char_boundary(LONGEST);
     name = name[..end].trim_end();
     if name.is_empty() {
-        return kind.name().to_owned();
+        return otherwise.to_owned();
     }
     name.to_owned()
 }
@@ -279,6 +294,20 @@ impl PresetFolder {
         }
     }
 
+    /// Add a shipped preset at `place`, the folders down to it and its name with `/` between them.
+    fn put_at(&mut self, place: &str, text: &'static str) {
+        let mut parts = place.split('/');
+        let Some(name) = parts.next_back() else {
+            return;
+        };
+        parts
+            .fold(self, |folder, part| folder.folder(part))
+            .put(PresetFile {
+                name: name.to_owned(),
+                source: PresetSource::Shipped(text),
+            });
+    }
+
     fn sort(&mut self) {
         let key = |name: &str| (name.to_lowercase(), name.to_owned());
         self.folders.sort_by_cached_key(|folder| key(&folder.name));
@@ -295,64 +324,70 @@ pub struct Library {
     /// Every device that has presets, in the Browser's order, with its folder, which may be
     /// empty.
     pub devices: Vec<(NewDevice, PresetFolder)>,
+    /// The script presets, whose folder may be empty.
+    pub scripts: PresetFolder,
     /// Folders of the user's that couldn't be read, each with why. A missing one isn't listed.
     pub unreadable: Vec<(PathBuf, String)>,
 }
 
-/// List the presets in the user's library at `user` laid over the shipped ones. A file of the
-/// user's takes the place of a shipped preset with the same place and name, so a stale one can be
-/// corrected. Only `.qpreset` files are presets; any other file is ignored, and so is anything
-/// whose name starts with a dot.
-pub fn scan(user: Option<&Path>) -> Library {
-    scan_over(user, SHIPPED)
+impl Library {
+    /// The folder of a device that has presets.
+    pub fn device(&self, kind: NewDevice) -> Option<&PresetFolder> {
+        let mut devices = self.devices.iter();
+        devices.find_map(|(known, folder)| (*known == kind).then_some(folder))
+    }
 }
 
-fn scan_over(user: Option<&Path>, shipped: &[Shipped]) -> Library {
+/// List the presets in the user's library at `user` laid over the shipped ones. A file of the
+/// user's takes the place of a shipped preset with the same place and name, so a stale one can be
+/// corrected. Only `.qpreset` files are presets, and `.qscript` ones in the scripts' folder; any other
+/// file is ignored, and so is anything whose name starts with a dot.
+pub fn scan(user: Option<&Path>) -> Library {
+    scan_over(user, SHIPPED, scripts::SHIPPED)
+}
+
+fn scan_over(user: Option<&Path>, shipped: &[Shipped], shipped_scripts: &[Shipped]) -> Library {
     let mut unreadable = Vec::new();
+    let mut lay = |folder: &mut PresetFolder, path: PathBuf, extension: &str| {
+        read_folder(folder, path, extension, &mut Vec::new(), &mut unreadable);
+        folder.sort();
+    };
     let devices = NewDevice::ALL
         .iter()
         .filter(|kind| kind.kind().has_presets())
         .map(|&kind| {
             let mut folder = PresetFolder::named(kind.name());
             for preset in shipped {
-                put_shipped(&mut folder, preset);
+                let below = preset.path.strip_prefix(kind.name());
+                if let Some(place) = below.and_then(|path| path.strip_prefix('/')) {
+                    folder.put_at(place, preset.text);
+                }
             }
-            if let Some(user) = user {
-                let path = device_folder(user, kind);
-                read_folder(&mut folder, path, &mut Vec::new(), &mut unreadable);
+            match user {
+                Some(user) => lay(&mut folder, device_folder(user, kind), EXTENSION),
+                None => folder.sort(),
             }
-            folder.sort();
             (kind, folder)
         })
         .collect();
+    let mut scripts = scripts::shipped_folder(shipped_scripts);
+    match user {
+        Some(user) => lay(&mut scripts, scripts::folder(user), scripts::EXTENSION),
+        None => scripts.sort(),
+    }
     Library {
         devices,
+        scripts,
         unreadable,
     }
 }
 
-/// Add `preset` below `device`, if that is the device whose folder it is in.
-fn put_shipped(device: &mut PresetFolder, preset: &Shipped) {
-    let mut parts = preset.path.split('/');
-    if parts.next() != Some(device.name.as_str()) {
-        return;
-    }
-    let Some(name) = parts.next_back() else {
-        return;
-    };
-    parts
-        .fold(device, |folder, part| folder.folder(part))
-        .put(PresetFile {
-            name: name.to_owned(),
-            source: PresetSource::Shipped(preset.text),
-        });
-}
-
-/// Add what the user's folder at `path` holds to `folder`. `above` holds the real path of every
+/// Add what the user's folder at `path` holds to `folder`: its folders, and its files with `extension`. `above` holds the real path of every
 /// folder this one is inside, so a link back to one of them isn't followed round for ever.
 fn read_folder(
     folder: &mut PresetFolder,
     path: PathBuf,
+    extension: &str,
     above: &mut Vec<PathBuf>,
     unreadable: &mut Vec<(PathBuf, String)>,
 ) {
@@ -379,10 +414,10 @@ fn read_folder(
         }
         // Follows a link, so a linked folder is a folder.
         if place.is_dir() {
-            read_folder(folder.folder(&name), place, above, unreadable);
+            read_folder(folder.folder(&name), place, extension, above, unreadable);
         } else if place
             .extension()
-            .is_some_and(|extension| extension.eq_ignore_ascii_case(EXTENSION))
+            .is_some_and(|held| held.eq_ignore_ascii_case(extension))
             && let Some(stem) = place.file_stem()
         {
             folder.put(PresetFile {

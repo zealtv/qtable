@@ -790,7 +790,17 @@ fn arrow_keys_run_on_from_the_devices_into_the_receivers_and_open_containers() {
     };
     use iced::keyboard::key::Named;
     app.browser.selected = Some(qtable_engine::model::NewDevice::Lfo.into());
+    // Past the shipped scripts' folder.
     key(&mut app, Named::ArrowDown);
+    let scripts = &app.browser.selected;
+    assert!(
+        matches!(scripts, Some(Item::ScriptFolder(_))),
+        "{scripts:?}"
+    );
+    // And the Reference's two.
+    for _ in 0..3 {
+        key(&mut app, Named::ArrowDown);
+    }
     assert_eq!(app.browser.selected, Some(Item::Node(node(id, "/"))));
     key(&mut app, Named::ArrowDown);
     assert_eq!(app.browser.selected, Some(Item::Node(node(id, "/strings"))));

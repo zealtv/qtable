@@ -216,6 +216,12 @@ impl Planner {
                 .zip(old_timeline)
                 .is_some_and(|(old, timeline)| sent_on(&self.project, &voice, old, timeline, beat));
             let moved = send_path(&self.project, voice.track) != send_path(&project, voice.track);
+            // The script of a clip that is over goes on from now, whatever this edit makes of the end: Loop, a
+            // longer clip and Half Speed (`keep_place`) all move it.
+            if voice.silent && !unchanged && !voice.is_cut(beat) {
+                let end = old_timeline.and_then(Timeline::end);
+                voice.leave_silence(&project, end, clock, now);
+            }
             // A clip whose speed changed goes on from its place in the content (`keep_place`).
             let kept = !moved
                 && previous
@@ -342,6 +348,9 @@ impl Planner {
                 self.run_deadlines.retain(|(id, _), _| *id != voice.id);
                 self.voices.push(voice);
                 continue;
+            }
+            if moved && let Some(script) = &mut voice.script {
+                Arc::make_mut(script).rejoin(&project, voice.track, clock, now);
             }
             if !unchanged || moved || reordered {
                 self.rebase_voice(&mut voice, clip, &project, clock, now, old_timeline);
@@ -522,10 +531,7 @@ impl Planner {
                 .timeline(clip)
                 .pass_end()
                 .is_some_and(|end| now_beat >= end);
-        // Nor is one whose cutoff has come, though a second Stop has rewound the clock to before it.
-        let cut =
-            voice.cutoff_deadline.is_some() || voice.cutoff.is_some_and(|end| now_beat >= end);
-        if !ended && !cut {
+        if !ended && !voice.is_cut(now_beat) {
             voice.silent = false;
             voice.silent_deadline = None;
         }

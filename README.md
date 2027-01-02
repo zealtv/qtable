@@ -209,6 +209,17 @@ lanes, after the hit's values. At 100 %, where a new hit starts, it sends every 
 that often, drawn again on each pass and each launch, and the same launches after loading draw the
 same hits. [A hit's chance](docs/expressions.md#a-hits-chance) tells how it draws.
 
+### Scripts
+
+A clip can also hold a **script**: rhythms, notes, chords and curves written as rows of text, in the clip editor's Script tab.
+
+```
+x... x... x... x...   /kick 1
+```
+
+That is four kicks to the bar. [docs/scripts.md](docs/scripts.md) starts from a first beat in five lines,
+[examples/scripts.qtable](examples/scripts.qtable) shows rows one idea to a scene, and the Browser has eight scripts to drag onto a track.
+
 ### Triggers
 
 For many fixed messages that you pick by position, a track can hold a **Triggers** device: a list
@@ -552,6 +563,13 @@ stand at the left; a click chooses one, and so do the Up and Down arrows.
 - **Display** has three choices. **Zoom** draws everything at 75, 100, 125 or 150 %; the window keeps its size, so
   a larger zoom shows less at once. **Theme** is Dark or Light. **Meter** picks what every strip's meter draws:
   Peak and flow, Address bands, or Score.
+- **Launch** has **Select on Launch**, on at first: launching a clip or a group's slot, from the grid or by a mapped
+  pad or key, selects it, and the Detail View shows it. A click on a scene's launch button selects the scene. Switch it
+  off, and a launch leaves the selection and the Detail View as they were, so you can go on editing one clip while you
+  play others. A click on a launch button still takes the keyboard from a field you are typing in, and what you typed
+  is kept. Two things are the same either way:
+  a mapped scene button selects nothing, and the mapped **Scene Launch**, which launches the highlighted scene, moves
+  the highlight to the next one, so a single button can play the set from top to bottom.
 
 **Score** shows the last two seconds of what a strip sent, newest at the right, and gives each of its first sixteen
 addresses a place of its own. One line crosses the box:
@@ -594,6 +612,7 @@ described above). Every command, and how to script it, is in [docs/cli.md](docs/
 
 - [examples/](examples/): sets to open and take apart. The picture at the top is
   [examples/small-show.qtable](examples/small-show.qtable) with its first scene playing.
+- [docs/scripts.md](docs/scripts.md): scripts, the rows a clip can hold.
 - [docs/triggers.md](docs/triggers.md): the Triggers device.
 - [docs/processors.md](docs/processors.md): Delivery and Remap, the devices that work on what passes.
 - [docs/modulators.md](docs/modulators.md): the LFO, which moves controls.

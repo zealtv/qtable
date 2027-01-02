@@ -813,7 +813,7 @@ impl<'a> Editor<'a> {
             );
             container(switch).width(NUMBER_WIDTH)
         });
-        // Every Frame is a send mode, not a kind, so it only dims the field.
+        // Every Frame and Off are send modes, not kinds, so they only dim the field.
         let threshold = (mode.is_some() && field.takes_threshold()).then(|| {
             self.input(
                 NUMBER_WIDTH,
@@ -822,7 +822,7 @@ impl<'a> Editor<'a> {
                 show(field.threshold),
                 Id::SurfaceThreshold,
                 true,
-                mode != Some(SendMode::EveryFrame),
+                !matches!(mode, Some(SendMode::EveryFrame | SendMode::Off)),
                 "".into(),
             )
         });

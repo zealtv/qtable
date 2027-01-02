@@ -1,5 +1,5 @@
 //! The frozen format 33 reader against sets the format-33 writer saved, and the kind of device format 34
-//! adds, which every frozen reader refuses.
+//! adds, which every older reader refuses.
 use crate::file::{self, scratch};
 use crate::model::*;
 use std::{fs, path::PathBuf};
@@ -66,7 +66,7 @@ fn the_frozen_reader_refuses_an_unknown_field_in_every_copied_type() {
 
 /// Such a file came from no writer; read, it would lose the device at the next save by an older build.
 #[test]
-fn every_frozen_reader_refuses_an_lfo() {
+fn every_reader_before_format_34_refuses_an_lfo() {
     let devices = "devices: [\n                    (";
     let lfo = "devices: [(id: (900), name: \"LFO\", kind: Lfo(())), (";
     for version in [24, 25, 26, 27, 28, 29, 30, 31, 32, 33, file::FORMAT_VERSION] {

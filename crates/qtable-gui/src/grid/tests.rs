@@ -244,6 +244,7 @@ fn master_program_maps_canvas_clicks_to_scene_ids_and_rejects_blank_space() {
             moved: Default::default(),
             revision: 0,
             focused: None,
+            select_on_launch: true,
         };
         let click = |x, y| {
             master
@@ -355,6 +356,7 @@ fn pulsing_icon_alternates_green_and_black_only_when_follow_queued() {
     use super::draw::pulsing_icon;
     let mut cell = Cell {
         clip: None,
+        script: None,
         stop_button: false,
         status: CellStatus::Stopped,
         follow_queued: true,

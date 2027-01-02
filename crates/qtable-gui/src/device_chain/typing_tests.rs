@@ -282,6 +282,15 @@ impl Window {
         self.event(down);
     }
 
+    /// What the system sends of a key that stays down.
+    pub(crate) fn repeat(&mut self, key: Key) {
+        let [mut down, _] = Self::press(key, keyboard::Modifiers::NONE);
+        if let Event::Keyboard(keyboard::Event::KeyPressed { repeat, .. }) = &mut down {
+            *repeat = true;
+        }
+        self.event(down);
+    }
+
     /// A key that was held comes up.
     pub(crate) fn release(&mut self, key: Key) {
         let [_, up] = Self::press(key, keyboard::Modifiers::NONE);
@@ -373,7 +382,10 @@ impl Face {
 }
 
 pub(crate) fn device(kind: NewDevice) -> (App, DeviceId) {
-    let engine = Engine::new(crate::files::new_project()).unwrap();
+    let mut set = crate::files::new_project();
+    // A new set's Main sends to a port that someone at this machine may be listening on.
+    set.main.destination_mut().unwrap().port = 9;
+    let engine = Engine::new(set).unwrap();
     let mut app = App::new(engine, "120".into(), None);
     let track = app.project().tracks[0].id;
     let select = crate::grid::Action::SelectTrack(track, false);

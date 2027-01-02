@@ -1,0 +1,8 @@
+-- Hats that fill in over four bars, then start again.
+-- Press Add controls first: until then busy stays at 20.
+-- Then change 10~100, where busy starts and where it ends.
+control busy 20 0..100
+
+10~100   in 16   surface.busy = hit.value
+x... x... x... x...   /kick 1
+xxxx xxxx xxxx xxxx   chance {surface.busy}   /hat {hit.level}

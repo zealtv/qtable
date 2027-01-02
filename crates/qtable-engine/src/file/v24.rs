@@ -257,6 +257,8 @@ impl Clip24 {
                 .into_iter()
                 .map(super::v28::Event28::upgrade)
                 .collect(),
+            // Format 35 added scripts.
+            script: String::new(),
         }
     }
 }

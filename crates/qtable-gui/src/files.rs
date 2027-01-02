@@ -91,6 +91,9 @@ pub(crate) enum DiscardAction {
 pub(crate) const SAVE_LABEL: &str = "Save";
 pub(crate) const DISCARD_LABEL: &str = "Don't Save";
 pub(crate) const CANCEL_LABEL: &str = "Cancel";
+/// Goes on from a question about script edits alone, which saving wouldn't keep.
+pub(crate) const QUIT_LABEL: &str = "Quit Anyway";
+pub(crate) const GO_ON_LABEL: &str = "Go On";
 
 pub(crate) fn discard_action(answer: MessageDialogResult) -> DiscardAction {
     match answer {
@@ -98,6 +101,9 @@ pub(crate) fn discard_action(answer: MessageDialogResult) -> DiscardAction {
         MessageDialogResult::No => DiscardAction::Discard,
         MessageDialogResult::Custom(label) if label == SAVE_LABEL => DiscardAction::Save,
         MessageDialogResult::Custom(label) if label == DISCARD_LABEL => DiscardAction::Discard,
+        MessageDialogResult::Custom(label) if [QUIT_LABEL, GO_ON_LABEL].contains(&&*label) => {
+            DiscardAction::Discard
+        }
         MessageDialogResult::Custom(label) if label == CANCEL_LABEL => DiscardAction::Cancel,
         _ => DiscardAction::Cancel,
     }
@@ -127,12 +133,13 @@ impl Work {
 }
 
 /// Whether ending the process now would lose something: unsaved changes, text typed in a field and
-/// not yet committed, or a save still being written.
+/// not yet committed, a script edit that isn't applied, or a save still being written.
 pub(crate) fn quit_would_lose(app: &App) -> bool {
     app.is_dirty()
         || app.file_intent_pending
         || app.file_work.saves > 0
         || crate::typing::unsaved(app)
+        || crate::script_tab::unapplied(app).is_some()
 }
 
 /// A quit that would lose something. It shows the window, minimised or not, and closes it as its
@@ -159,34 +166,74 @@ pub(crate) fn request_intent(app: &mut App, intent: Intent) -> Task<Message> {
     if app.file_intent_pending {
         return Task::none();
     }
-    if app.is_dirty() {
-        app.file_intent_pending = true;
-        discard_prompt(intent)
-    } else {
-        continue_intent(app, intent)
+    match question(app, intent) {
+        Some(question) => {
+            app.file_intent_pending = true;
+            ask(intent, question)
+        }
+        None => continue_intent(app, intent),
     }
 }
 
-pub(crate) fn discard_prompt(intent: Intent) -> Task<Message> {
-    let dialog = || {
-        AsyncMessageDialog::new()
-            .set_title("Unsaved changes")
-            .set_description("Save changes before continuing?")
-            .set_buttons(MessageButtons::YesNoCancelCustom(
+/// What is asked before a set is left behind.
+pub(crate) struct Question {
+    pub(crate) title: &'static str,
+    pub(crate) text: String,
+    pub(crate) buttons: MessageButtons,
+}
+
+/// What to ask before `intent`. None if it would lose nothing. A script edit that isn't applied is no part of
+/// the set, so saving keeps none: with both, this asks of the set and names the clips, and asks of the edits once
+/// the set is saved.
+pub(crate) fn question(app: &App, intent: Intent) -> Option<Question> {
+    let edits = crate::script_tab::unapplied(app);
+    if app.is_dirty() {
+        let text = "Save changes before continuing?";
+        let text = match edits {
+            Some(edits) => format!(
+                "{text} {} Saving doesn't keep {}.",
+                edits.said(),
+                edits.them()
+            ),
+            None => text.into(),
+        };
+        return Some(Question {
+            title: "Unsaved changes",
+            text,
+            buttons: MessageButtons::YesNoCancelCustom(
                 SAVE_LABEL.into(),
                 DISCARD_LABEL.into(),
                 CANCEL_LABEL.into(),
-            ))
+            ),
+        });
+    }
+    let edits = edits?;
+    let (loses, go_on) = match intent {
+        Intent::Close(_) => ("Quitting", QUIT_LABEL),
+        Intent::New => ("A new set", GO_ON_LABEL),
+        Intent::Open | Intent::Handed => ("Opening another set", GO_ON_LABEL),
     };
+    Some(Question {
+        title: "Script edits not applied",
+        text: format!("{} {loses} loses {}.", edits.said(), edits.them()),
+        buttons: MessageButtons::OkCancelCustom(go_on.into(), CANCEL_LABEL.into()),
+    })
+}
+
+fn ask(intent: Intent, question: Question) -> Task<Message> {
     let parent = match intent {
         Intent::Close(id) => Task::done(Some(id)),
         _ => iced::window::latest(),
     };
     parent.then(move |id| {
+        let dialog = AsyncMessageDialog::new()
+            .set_title(question.title)
+            .set_description(&question.text)
+            .set_buttons(question.buttons.clone());
         let build = if let Some(id) = id {
-            iced::window::run(id, move |window| dialog().set_parent(window))
+            iced::window::run(id, move |window| dialog.set_parent(window))
         } else {
-            Task::done(dialog())
+            Task::done(dialog)
         };
         build.then(move |dialog| {
             Task::perform(dialog.show(), move |answer| {
@@ -341,6 +388,10 @@ pub(crate) fn finish_save(
             }
             if quit {
                 return Task::batch([listed, quit_requested(app)]);
+            }
+            if let Some(edits) = crate::script_tab::unapplied(app) {
+                let said = format!("Saved. {}", edits.not_saved());
+                app.status.show(said, crate::status::Severity::Notice);
             }
             return listed;
         }

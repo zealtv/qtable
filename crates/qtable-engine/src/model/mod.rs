@@ -94,12 +94,16 @@ mod figure;
 pub use event::{
     EventCarry, EventHost, EventInfo, EventMessage, EventValues, HitMessage, HitValues, KindEvents,
 };
-pub use expression::{
-    ClipTime, Completion, Draw, Expression, Gives, NAMES, NO_END, Name, Offer, OfferKind, Place,
-    Reach, ReadType, ReadValue, Reference, RenamedRead, SHUFFLE_MAX, SendAt, SendTime, Summary,
-    TimeRead, fire_key, session_seed,
+pub(crate) use expression::{
+    AtCursor, Typed, lane_hash, name_at, opens_read, quote_older, quote_older_address, row_key,
+    typed_at,
 };
-pub(crate) use expression::{lane_hash, quote_older, quote_older_address};
+pub use expression::{
+    ClipTime, Completion, Draw, Expression, Gives, NAMES, NO_END, Name, NameGroup, Offer,
+    OfferKind, Place, ROW_NAMES, Reach, ReadType, ReadValue, Reference, RenamedRead, RowHit,
+    RowRead, RowReads, RowValue, SHUFFLE_MAX, SendAt, SendTime, Summary, TimeRead, fire_key,
+    session_seed,
+};
 mod grouping;
 mod lane_colour;
 mod lane_cut;
@@ -147,6 +151,7 @@ pub use lane_numbers::{LaneNumber, LaneNumbers, LaneReader, MAX_LANE_NUMBERS};
 pub use main_track::Main;
 pub use mixer::{MixerState, SoloLook, Valve};
 pub use osc::*;
+mod row_line;
 pub use output_stage::{BUDGET, EVERY_FRAME_RATE_NOTICE, FRAME_RATE, OutputStage, REFRESH};
 pub use parameter::{
     ArgumentInfo, DeviceHost, DeviceRef, FieldInfo, FieldRef, Mapping, MappingError,
@@ -167,6 +172,7 @@ pub use remote::{
     TransportControl, UNRANGED_FLOAT, UNRANGED_INT, control_address, control_limits,
     describe_control, describe_value, learn_range, parse_control_address,
 };
+pub(crate) use row_line::{PlacedRead, RowLine, read_row_expression, read_row_line, setter_sides};
 pub use shape::{Link, MIN_SHAPE_SPAN, Shape, shape_points};
 pub use simplify::{
     simplify_colour_points, simplify_points, simplify_tolerance, simplify_whole_points, thin,

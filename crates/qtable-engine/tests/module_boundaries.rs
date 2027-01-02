@@ -1,6 +1,7 @@
 //! Architecture guards: dependencies point inwards. The engine drives the scheduler, never the
 //! reverse, so `scheduler` imports nothing from `engine`; and the scheduler and the engine import
-//! the generator contract, never the reverse, so `generator` names neither.
+//! the generator contract and the script contract, never the reverse, so `generator` and `script` name
+//! neither.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -79,6 +80,16 @@ fn generator_names_neither_scheduler_nor_engine() {
     assert!(
         offences.is_empty(),
         "the generator contract must not depend on the scheduler or the engine; they import it:\n{}",
+        offences.join("\n")
+    );
+}
+
+#[test]
+fn script_names_neither_scheduler_nor_engine() {
+    let offences = offences("script", &["scheduler", "engine"]);
+    assert!(
+        offences.is_empty(),
+        "the script contract must not depend on the scheduler or the engine; they import it:\n{}",
         offences.join("\n")
     );
 }

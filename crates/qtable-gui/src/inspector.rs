@@ -78,7 +78,9 @@ pub enum Message {
     OpenHitPicker(hit_colour::Place, crate::drafts::ControlId),
     HitPickerAt(Option<iced::Rectangle>),
     HitPicked(crate::control::colour::Picked),
-    /// A clip editor tab's press: Events, Envelopes or Overview.
+    /// In the Script tab of the clip named.
+    Script(qtable_engine::model::ClipId, crate::script_tab::Action),
+    /// A clip editor tab's press: Events, Envelopes, Overview or Script.
     ChooseTab(TrackId, usize, lane_view::EditorTab),
     /// The Device chooser's pick.
     ChooseDevice(TrackId, usize, qtable_engine::model::DeviceRef),
@@ -127,6 +129,8 @@ pub enum Message {
     /// A line key in a block's stack: the field's whole new text, and the line the keyboard
     /// goes to (`block_lines`).
     Lines(DraftKey, String, usize),
+    /// ⌘? in the Message field.
+    Ask(crate::browser::reference::Asked),
 }
 
 pub(crate) fn scene_key(scene: SceneId, field: SceneField) -> DraftKey {

@@ -154,6 +154,11 @@ pub struct Clip {
     /// Equal-time events are allowed and retain their insertion order.
     #[serde(default)]
     pub events: Vec<Event>,
+    /// The clip's script, word for word as applied, beside its hits and lanes; empty is none, and the
+    /// writer then leaves it out. Any text is kept, one that can't be read too, and `clip_script` says
+    /// why such a one doesn't play. Format 35.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub script: String,
 }
 
 /// How a launch button press acts. Gate, Toggle and Repeat wait for v3.
@@ -182,6 +187,11 @@ fn is_active(active: &bool) -> bool {
 }
 
 impl Clip {
+    /// Whether it holds any events or envelopes, or a lane for them, beside its script.
+    pub fn has_lanes(&self) -> bool {
+        !(self.events.is_empty() && self.lanes.is_empty())
+    }
+
     pub fn new(
         id: ClipId,
         name: impl Into<String>,
@@ -205,6 +215,7 @@ impl Clip {
             follow_actions: ClipFollowActions::default(),
             lanes: Vec::new(),
             events: Vec::new(),
+            script: String::new(),
         })
     }
 

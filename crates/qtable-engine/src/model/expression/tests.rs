@@ -27,6 +27,7 @@ fn draws(count: u64) -> impl Iterator<Item = Draw> {
         tie: 0,
         count: 0,
         time: Default::default(),
+        row: Default::default(),
     })
 }
 
@@ -939,6 +940,7 @@ fn a_hits_chance_draws_by_lane_and_stack_rank_and_ignores_the_session() {
                     tie,
                     count: 0,
                     time: Default::default(),
+                    row: Default::default(),
                 }
                 .fires(half, lane)
             })

@@ -103,6 +103,7 @@ impl Planner {
         for track in tracks {
             self.stop_at(track, beat, Some(now));
         }
+        self.leave_tempo(clock, now, true);
         let mut copy = self.clone();
         let largest = self
             .project

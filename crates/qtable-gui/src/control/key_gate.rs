@@ -14,15 +14,34 @@
 //! The field itself may never hear of that press: a `Stack` hands on nothing once something has
 //! taken the event, so a press the grid takes stops there. The gate therefore takes the keys away
 //! itself, and the window's focus check, made at the release, sets what was typed.
+//! A page of text may go from under the typing with no press: a controller launches another clip, which the Detail View
+//! then shows. What is typed on was meant for the text, and as the window's it would stop the set (Space) or delete a clip
+//! (Delete). So the gate drops the keys the text would have taken, until a press or a `PAUSE` in the typing. What takes the
+//! keys on purpose says so (`HandOver`), and so does what gives them to a field (`HandBack`): the key that did it, held
+//! on, isn't the field's.
 //! As the root widget, it also reports the window pointer before any scrollable translates it, and lets no
 //! widget hear of the second press of a double click whose first one shrank the `shrinking` area away from
 //! under the pointer (`Pointer::fell_through`).
 use super::map_layer::Shown;
 use crate::control_focus::KeyIsTyped;
-use iced::advanced::widget::{Operation, Tree, operation::Focusable};
+use iced::advanced::widget::{Operation, Tree, operation::Focusable, tree};
 use iced::advanced::{Clipboard, Layout, Shell, Widget, layout, overlay, renderer};
 use iced::keyboard::{Event as KeyEvent, Key, Modifiers};
 use iced::{Element, Event, Length, Point, Rectangle, Renderer, Size, Vector, mouse};
+use std::time::{Duration, Instant};
+
+/// Typing that stops for this long is over, and the next key is the window's: longer than most leave between two
+/// letters, shorter than it takes to look up and press Space.
+const PAUSE: Duration = Duration::from_secs(1);
+
+/// What the gate keeps from one view to the next.
+#[derive(Default)]
+struct State {
+    /// When a page of text last took a key, or one was dropped in its stead, with no press since.
+    typed: Option<Instant>,
+    /// The key that is down gave a field the keys: its repeats are nobody's.
+    spent: bool,
+}
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn key_gate<'a, M: 'a>(
@@ -115,6 +134,82 @@ impl Operation for FieldFocus {
         state: &mut dyn Focusable,
     ) {
         self.0 |= state.is_focused();
+    }
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
+        operate(self);
+    }
+}
+
+/// Takes the keys from every field for the window, which was asked to have them: the next is its own, however soon.
+pub(crate) struct HandOver;
+impl<T> Operation<T> for HandOver {
+    fn custom(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        _: Rectangle,
+        state: &mut dyn std::any::Any,
+    ) {
+        if let Some(state) = state.downcast_mut::<State>() {
+            state.typed = None;
+        }
+    }
+    fn focusable(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        _: Rectangle,
+        state: &mut dyn Focusable,
+    ) {
+        state.unfocus();
+    }
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+}
+
+/// The key that is down now gives the keys to a field, and is to do nothing there however long it is held.
+pub(crate) struct HandBack;
+impl<T> Operation<T> for HandBack {
+    fn custom(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        _: Rectangle,
+        state: &mut dyn std::any::Any,
+    ) {
+        if let Some(state) = state.downcast_mut::<State>() {
+            state.spent = true;
+        }
+    }
+    fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation<T>)) {
+        operate(self);
+    }
+}
+
+/// Finds who has the keyboard: any field, and whether it is a page of text.
+#[derive(Default)]
+struct Typing {
+    field: bool,
+    page: bool,
+    /// The focusable that comes next is a page of text.
+    next: bool,
+}
+impl Operation for Typing {
+    fn custom(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        _: Rectangle,
+        state: &mut dyn std::any::Any,
+    ) {
+        self.next |= state.is::<super::tall_text::KeepsKeys>();
+    }
+    fn focusable(
+        &mut self,
+        _: Option<&iced::advanced::widget::Id>,
+        _: Rectangle,
+        state: &mut dyn Focusable,
+    ) {
+        let page = std::mem::take(&mut self.next);
+        self.field |= state.is_focused();
+        self.page |= page && state.is_focused();
     }
     fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
         operate(self);
@@ -286,7 +381,23 @@ fn box_key(event: &Event) -> Option<BoxKey> {
     }
 }
 
+impl<M> Gate<'_, M> {
+    fn typing(&mut self, tree: &mut Tree, layout: Layout<'_>, renderer: &Renderer) -> Typing {
+        let mut typing = Typing::default();
+        let tree = &mut tree.children[0];
+        let content = self.content.as_widget_mut();
+        content.operate(tree, layout, renderer, &mut typing);
+        typing
+    }
+}
+
 impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
+    fn tag(&self) -> tree::Tag {
+        tree::Tag::of::<State>()
+    }
+    fn state(&self) -> tree::State {
+        tree::State::new(State::default())
+    }
     fn children(&self) -> Vec<Tree> {
         vec![Tree::new(&self.content)]
     }
@@ -316,6 +427,7 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
         renderer: &Renderer,
         operation: &mut dyn Operation,
     ) {
+        operation.custom(None, layout.bounds(), tree.state.downcast_mut::<State>());
         self.content
             .as_widget_mut()
             .operate(&mut tree.children[0], layout, renderer, operation);
@@ -332,6 +444,43 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
         viewport: &Rectangle,
     ) {
         self.pointer.report(event, cursor);
+        use iced::advanced::input_method::Event::{Commit, Preedit};
+        let pressed = matches!(event, Event::Keyboard(KeyEvent::KeyPressed { .. }));
+        // An input method also opens and closes, as it does when the text goes: that is no typing.
+        let types = pressed || matches!(event, Event::InputMethod(Preedit(..) | Commit(_)));
+        let mut typing = Typing::default();
+        if types {
+            typing = self.typing(tree, layout, renderer);
+        }
+        let state = tree.state.downcast_mut::<State>();
+        match event {
+            Event::Keyboard(KeyEvent::KeyPressed { repeat: true, .. }) if state.spent => {
+                shell.capture_event();
+                return;
+            }
+            Event::Keyboard(KeyEvent::KeyPressed { .. } | KeyEvent::KeyReleased { .. }) => {
+                state.spent = false;
+            }
+            _ => {}
+        }
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(_))
+            | Event::Touch(iced::touch::Event::FingerPressed { .. }) => state.typed = None,
+            Event::Keyboard(pressed @ KeyEvent::KeyPressed { key, .. }) if !typing.field => {
+                let now = crate::gesture_clock::now();
+                let goes_on = (state.typed.take())
+                    .is_some_and(|typed| now.saturating_duration_since(typed) < PAUSE);
+                if goes_on && super::tall_text::takes(pressed) {
+                    // Escape gives the keyboard back, as it would have from the text.
+                    let escape = *key == Key::Named(iced::keyboard::key::Named::Escape);
+                    state.typed = (!escape).then_some(now);
+                    super::picker::keep_key(key);
+                    shell.capture_event();
+                    return;
+                }
+            }
+            _ => {}
+        }
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
             && let Some(id) = &self.shrinking
         {
@@ -449,6 +598,16 @@ impl<M> Widget<M, iced::Theme, Renderer> for Gate<'_, M> {
             shell,
             viewport,
         );
+        if types {
+            // What the text let by is no typing, and Escape gave the keyboard back.
+            let took = typing.page
+                && shell.is_event_captured()
+                && self.typing(tree, layout, renderer).page;
+            if took || pressed {
+                let state = tree.state.downcast_mut::<State>();
+                state.typed = took.then(crate::gesture_clock::now);
+            }
+        }
         let mut operate = |tree: &mut Tree, operation: &mut dyn Operation| {
             self.content.as_widget_mut().operate(
                 &mut tree.children[0],

@@ -53,6 +53,8 @@ pub(crate) struct Extras<'a, M> {
     pub name_editor: Option<NameEditor<'a, M>>,
     /// The window's focused control, for outlining canvas buttons.
     pub focused: Option<crate::drafts::ControlId>,
+    /// Whether a launch takes the selection and the keys (Settings, Launch).
+    pub select_on_launch: bool,
     /// Where the grid reports the height of its scene rows' viewport.
     pub scene_viewport: Option<super::scene_follow::Viewport>,
 }
@@ -69,6 +71,7 @@ impl<M> Default for Extras<'_, M> {
             rename: None,
             name_editor: None,
             focused: None,
+            select_on_launch: true,
             scene_viewport: None,
         }
     }
@@ -180,6 +183,7 @@ fn build<'a, M: 'a>(
         rename,
         name_editor,
         focused,
+        select_on_launch,
         scene_viewport,
     }: Extras<'a, M>,
 ) -> Element<'a, M> {
@@ -218,6 +222,10 @@ fn build<'a, M: 'a>(
                     let status = cell_status(state, slot);
                     Cell {
                         clip: model.clip.as_ref(),
+                        script: model
+                            .clip
+                            .as_ref()
+                            .and_then(|clip| layout_cache.scripts.of(clip)),
                         stop_button: model.has_stop_button,
                         status,
                         follow_queued: follow_queued(state, slot, status),
@@ -279,6 +287,7 @@ fn build<'a, M: 'a>(
         owner,
         cell,
         focused,
+        select_on_launch,
     };
     let header_h = layout.header_h;
     let main_columns = super::layout::columns(project, qtable_engine::model::Region::Main);
@@ -338,6 +347,7 @@ fn build<'a, M: 'a>(
         moved: moved.clone(),
         revision,
         focused,
+        select_on_launch,
     };
     responsive(move |size| {
         // Scene rows scroll vertically together. Each region mirrors its horizontal

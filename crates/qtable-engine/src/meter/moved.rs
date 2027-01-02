@@ -49,6 +49,7 @@ impl Owner {
                 Some(device) => Self::Device(track, device),
                 None => Self::Clip(track, clip),
             },
+            Source::Script { track, clip, .. } => Self::Clip(track, clip),
             Source::Output(_) => return None,
         })
     }

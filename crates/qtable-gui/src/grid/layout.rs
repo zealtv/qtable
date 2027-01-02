@@ -73,6 +73,19 @@ impl Column {
             })
     }
 
+    /// The column's slots in a canvas `height` high, from the first scene's down: the part of it that is each one's,
+    /// with the gap below, and the cell itself.
+    pub fn slots(&self, x: f32, height: f32) -> impl Iterator<Item = (Rectangle, Rectangle)> {
+        let pitch = CELL_H + GAP;
+        let (top, width) = (self.header_h, self.width);
+        let count = ((height - top) / pitch).max(0.0) as usize;
+        (0..count).map(move |slot| {
+            let at = Point::new(x, top + slot as f32 * pitch);
+            let of = |height| Rectangle::new(at, Size::new(width, height));
+            (of(pitch), of(CELL_H))
+        })
+    }
+
     pub fn label_y(&self) -> f32 {
         self.header_h - GAP - super::TRACK_H / 2.0
     }

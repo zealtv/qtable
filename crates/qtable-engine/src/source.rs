@@ -69,6 +69,15 @@ pub enum Source {
         slot: u32,
         device: HitDevice,
     },
+    /// A message of a clip's script: the track, the clip and the slot it sat in when it launched, the line
+    /// of the text that says it, and which mark of that line's row (`crate::script::Program::mark`).
+    Script {
+        track: TrackId,
+        clip: ClipId,
+        slot: u32,
+        line: u16,
+        mark: u16,
+    },
     /// A generator's stream: the track and device it runs on and the declared output's key
     /// (`StreamOutput::key`), as `crate::model::StreamDecl` names it.
     Generator {
@@ -87,6 +96,7 @@ impl Source {
             Self::Parameter { track, .. }
             | Self::Control { track, .. }
             | Self::Clip { track, .. }
+            | Self::Script { track, .. }
             | Self::Generator { track, .. } => Some(track),
             Self::Output(_) => None,
         }
@@ -109,8 +119,8 @@ impl Source {
     }
 
     /// The device on the source's chain that sent it, whatever it sent: a parameter's, a
-    /// control's or a stream's device, a clip hit's device. None for a clip's own message and an
-    /// Output's own send.
+    /// control's or a stream's device, a clip hit's device. None for a clip's own message, its
+    /// script's and an Output's own send.
     pub fn device(&self) -> Option<DeviceId> {
         match *self {
             Self::Parameter {
@@ -123,7 +133,18 @@ impl Source {
             }
             | Self::Generator { device, .. } => Some(device),
             Self::Clip { device, .. } => device.get(),
-            Self::Output(_) => None,
+            Self::Script { .. } | Self::Output(_) => None,
+        }
+    }
+
+    /// The source of a script's message, played by the clip at this track, clip and slot.
+    pub fn script((track, clip, slot): (TrackId, ClipId, usize), line: u16, mark: u16) -> Self {
+        Self::Script {
+            track,
+            clip,
+            slot: u32::try_from(slot).unwrap_or(u32::MAX),
+            line,
+            mark,
         }
     }
 

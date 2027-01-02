@@ -6,7 +6,13 @@
 //! It also keeps what became of each Triggers row fired since a client last asked (`RowFire`): a clip's
 //! hit is no command of the client's, so nothing else tells it that a row played. Of these the scheduler
 //! thread loses none: one that finds a client reading is held for the next time it asks.
+//!
+//! What lights a script's text as it plays is in [`lights`], by another rule: the newest is enough.
+mod lights;
+
 use crate::model::{EventRef, TrackId};
+use lights::Lights;
+pub use lights::ScriptHit;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -56,6 +62,8 @@ pub struct Activity {
     rows: Mutex<Rows>,
     /// Fires that found a client reading `rows`: all of them later than any in there.
     held: Mutex<Rows>,
+    /// What a watched clip's script has just sent.
+    pub(crate) lights: Lights,
 }
 
 fn stamp<K: PartialEq>(list: &mut Vec<(K, Instant)>, key: K, at: Instant) {

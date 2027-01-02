@@ -1,10 +1,11 @@
 //! One row of the Browser's trees, the devices' and the receivers' alike: a 20 px line stepped in
 //! by its depth, a ▶ where there is something to open, its name, and what stands at its right.
 use crate::app::App;
+use crate::control::measure::{Face, baseline};
 use crate::messages::Message;
-use crate::style::detail;
+use crate::style::{VALUE_FONT, detail};
 use iced::widget::{Space, container, mouse_area, row, text};
-use iced::{Alignment, Element, Length};
+use iced::{Alignment, Element, Length, Padding};
 
 /// A row's height.
 pub(super) const HEIGHT: f32 = 20.0;
@@ -13,11 +14,25 @@ pub(super) const INDENT: f32 = 10.0;
 /// The width of a row's ▶ or ▼.
 pub(super) const DISCLOSURE: f32 = 12.0;
 
+const SIZE: f32 = detail::TEXT_SIZE as f32;
+
+fn form_face() -> Face {
+    Face {
+        font: VALUE_FONT,
+        ..Face::canvas(SIZE)
+    }
+}
+
+/// Between a row's name and the words after it.
+const WORDS_GAP: f32 = 6.0;
+
 pub(super) struct TreeRow<'a> {
     pub depth: usize,
     /// For a row that opens: whether it is open, and what a click on its triangle sends.
     pub opens: Option<(bool, Message)>,
     pub name: String,
+    /// For a row of the Reference, a few words after its name, which is then something to type.
+    pub words: Option<&'static str>,
     /// What stands at the right edge, after the name.
     pub aside: Option<Element<'a, Message>>,
     pub chosen: bool,
@@ -59,15 +74,31 @@ pub(super) fn view<'a>(app: &App, of: TreeRow<'a>) -> Element<'a, Message> {
         .into(),
         None => Space::new().width(DISCLOSURE).into(),
     };
+    let name = text(of.name).size(detail::TEXT_SIZE);
+    // Two faces on one line stand on one baseline. The row centres each, so it takes twice the way.
+    let (name, down) = match of.words {
+        Some(_) => (
+            name.font(VALUE_FONT),
+            baseline(Face::canvas(SIZE)) - baseline(form_face()),
+        ),
+        None => (name, 0.0),
+    };
     let content = row![
         Space::new().width(INDENT * of.depth as f32),
         disclosure,
-        text(of.name)
-            .size(detail::TEXT_SIZE)
-            .color(ink)
-            .wrapping(text::Wrapping::None),
-        Space::new().width(Length::Fill),
+        container(name.color(ink).wrapping(text::Wrapping::None))
+            .padding(Padding::ZERO.top(2.0 * down)),
     ]
+    .push(of.words.map(|words| {
+        let ink = if of.chosen || of.dim {
+            ink
+        } else {
+            theme.label_ink
+        };
+        let words = text(words).size(detail::TEXT_SIZE).color(ink);
+        container(words.wrapping(text::Wrapping::None)).padding(Padding::ZERO.left(WORDS_GAP))
+    }))
+    .push(Space::new().width(Length::Fill))
     .push(of.aside)
     .spacing(2)
     .align_y(Alignment::Center);

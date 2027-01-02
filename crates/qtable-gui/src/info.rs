@@ -120,6 +120,10 @@ pub(crate) enum Subject {
     PresetFolder(crate::browser::presets::Place),
     /// A preset in the Browser.
     Preset(crate::browser::presets::Place),
+    /// A folder of scripts in the Browser.
+    ScriptFolder(crate::browser::scripts::Place),
+    /// A script in the Browser.
+    Script(crate::browser::scripts::Place),
     /// The hits a Variables field in the hit row edits, through one of their variables: one
     /// hit's value and the address it sends to, or how several hits stand.
     Hit {
@@ -145,6 +149,15 @@ pub(crate) enum Subject {
     Sent(Vec<String>),
     /// The row lit in the list of what may be typed.
     Offer(Box<crate::completion::Told>),
+    /// A place in the script of a clip. What stands there is worked out when drawn, as the text is typed on.
+    Word(
+        qtable_engine::model::ClipId,
+        crate::control::tall_text::Letter,
+    ),
+    /// The cursor's place in a line of a message typed on this track, as a byte of it.
+    InMessage(TrackId, String, usize),
+    /// A row of the Browser's Reference.
+    Entry(&'static qtable_engine::script::reference::Entry),
 }
 
 impl Subject {
@@ -356,9 +369,14 @@ fn path_subject(
         | Subject::ReceiverApp(_)
         | Subject::PresetFolder(_)
         | Subject::Preset(_)
+        | Subject::ScriptFolder(_)
+        | Subject::Script(_)
         | Subject::Line(_)
         | Subject::Sent(_)
         | Subject::Offer(_)
+        | Subject::Word(..)
+        | Subject::InMessage(..)
+        | Subject::Entry(_)
         | Subject::Monitor(_) => None,
     }
 }
@@ -1533,6 +1551,26 @@ pub(crate) fn view(
     }
     if let Some(line) = subject.and_then(|s| reference_line_of(project, s)) {
         body = body.push(text(line).size(TEXT_SIZE));
+    }
+    frame(theme, body)
+}
+
+/// What a word of a script says: how it is written, its sentence, what the set knows of it, and its example.
+pub(crate) fn told(
+    theme: crate::control::Theme,
+    told: crate::script_tab::Told,
+) -> Element<'static, Message> {
+    let mut body = column![
+        text(told.head).size(HEADER_SIZE),
+        text(told.line).size(TEXT_SIZE)
+    ]
+    .spacing(6);
+    if let Some(about) = told.about {
+        body = body.push(text(about).size(TEXT_SIZE));
+    }
+    if !told.example.is_empty() {
+        let example = text(told.example).size(TEXT_SIZE);
+        body = body.push(example.color(theme.label_ink));
     }
     frame(theme, body)
 }

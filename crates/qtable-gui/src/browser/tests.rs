@@ -44,6 +44,10 @@ fn draw<M>(
         &viewport,
     );
 }
+/// The place under `cursor` for a device.
+fn hit(geometry: &Geometry, cursor: Point) -> Option<DropTarget> {
+    super::hit(geometry, &NewDevice::Surface.into(), cursor)
+}
 fn zone(app: &App, target: DropTarget) {
     app.browser.geometry.borrow_mut().insert(
         "test",
@@ -664,7 +668,10 @@ fn list_groups_kinds_by_role_one_divider_each() {
         ["Sources", "Processors", "Modulators"]
     );
     assert_eq!(
-        listed(),
+        real.iter()
+            .flat_map(|(_, kinds)| kinds)
+            .copied()
+            .collect::<Vec<_>>(),
         [
             NewDevice::Surface,
             NewDevice::Triggers,
@@ -729,12 +736,23 @@ fn arrow_keys_step_through_the_flat_list_and_stop_at_its_ends() {
     let monitor = Some(Item::Device(NewDevice::Monitor));
     assert_eq!(app.browser.selected, monitor);
     send(&mut app, key(Named::ArrowDown));
-    let last = Some(Item::Device(NewDevice::Lfo));
-    assert_eq!(app.browser.selected, last);
+    let lfo = Some(Item::Device(NewDevice::Lfo));
+    assert_eq!(app.browser.selected, lfo);
+    // The shipped scripts' folder.
+    send(&mut app, key(Named::ArrowDown));
+    let last = app.browser.selected.clone();
+    assert!(matches!(last, Some(Item::ScriptFolder(_))), "{last:?}");
+    // The Reference's two.
+    send(&mut app, key(Named::ArrowDown));
+    send(&mut app, key(Named::ArrowDown));
+    let last = app.browser.selected.clone();
+    assert!(matches!(last, Some(Item::Reference(_))), "{last:?}");
     send(&mut app, key(Named::ArrowDown));
     assert_eq!(app.browser.selected, last, "stops at the bottom");
-    send(&mut app, key(Named::ArrowUp));
-    assert_eq!(app.browser.selected, monitor);
+    for _ in 0..3 {
+        send(&mut app, key(Named::ArrowUp));
+    }
+    assert_eq!(app.browser.selected, lfo);
 }
 
 /// Every text widget in `element`, laid out by the test renderer, as the widget reports it to
@@ -744,12 +762,21 @@ pub(super) fn rendered_texts(element: Element<'_, Message>) -> Vec<String> {
 }
 
 /// The texts `element` draws laid out in `size` (a bar drops what doesn't fit its width).
-pub(crate) fn rendered_texts_at(mut element: Element<'_, Message>, size: Size) -> Vec<String> {
+pub(crate) fn rendered_texts_at(element: Element<'_, Message>, size: Size) -> Vec<String> {
+    let placed = placed_texts(element, size).into_iter();
+    placed.map(|(text, _)| text).collect()
+}
+
+/// The same, each with where it stands.
+pub(super) fn placed_texts(
+    mut element: Element<'_, Message>,
+    size: Size,
+) -> Vec<(String, Rectangle)> {
     use iced::advanced::widget::Operation;
-    struct Texts(Vec<String>);
+    struct Texts(Vec<(String, Rectangle)>);
     impl Operation for Texts {
-        fn text(&mut self, _: Option<&iced::widget::Id>, _: Rectangle, text: &str) {
-            self.0.push(text.to_owned());
+        fn text(&mut self, _: Option<&iced::widget::Id>, bounds: Rectangle, text: &str) {
+            self.0.push((text.to_owned(), bounds));
         }
         fn traverse(&mut self, operate: &mut dyn FnMut(&mut dyn Operation)) {
             operate(self);

@@ -29,6 +29,9 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
 
+mod ahead;
+#[cfg(test)]
+mod ahead_tests;
 mod automation;
 mod jumps;
 mod values;
@@ -67,6 +70,7 @@ pub use measurements::{Measured, spawn_measured, spawn_with_grid_lead, spawn_wit
 mod following;
 mod references;
 pub use references::{ReferenceRead, Refers, SkippedSend, Worked};
+pub use scripts::{RampSend, ScriptNote, ScriptPlace, ScriptTrouble, Unfit};
 mod carry;
 #[cfg(test)]
 mod carry_cost_tests;
@@ -80,6 +84,7 @@ mod output_stage;
 mod packets;
 mod parameter_controls;
 mod runs;
+mod scripts;
 mod setters;
 /// Test only: send controls built on this thread, so the engine's tests can see where they are
 /// built.
@@ -170,6 +175,10 @@ mod rebase_send_path_tests;
 mod rebase_tests;
 #[cfg(test)]
 mod same_sends_tests;
+#[cfg(test)]
+mod script_sets_tests;
+#[cfg(test)]
+mod script_silence_tests;
 mod stage;
 #[cfg(test)]
 mod stream_sim_tests;

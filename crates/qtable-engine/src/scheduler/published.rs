@@ -21,6 +21,7 @@ pub struct PublishedTrack {
     pub queued_follow_slot: Option<usize>,
     /// Each unlinked envelope's own timeline; linked lanes follow the clip's.
     pub(super) lanes: Vec<(ArgumentRef, Timeline)>,
+    pub(super) script: Option<super::scripts::PublishedScript>,
 }
 
 /// The pending scene follow action: its scene, the beat its clips started and the beat it falls
@@ -164,6 +165,33 @@ pub struct PublishedState {
 }
 
 impl PublishedState {
+    /// Before anything of `project` has played.
+    pub(super) fn at_rest(project: &Project) -> Self {
+        Self {
+            playing: false,
+            tempo: project.tempo,
+            meter: project.time_signature.into(),
+            scene_set: Default::default(),
+            global_quantisation: project.global_quantisation,
+            pending_stops: Vec::new(),
+            pending_stop_slots: Vec::new(),
+            last_triggered_scene: None,
+            queued_follow_scene: None,
+            scene_follow: None,
+            beat: BeatTime::ZERO,
+            anchor: Instant::now(),
+            tracks: Vec::new(),
+            clip_positions: Vec::new(),
+            lane_positions: Vec::new(),
+            automation: Vec::new(),
+            modulated: Default::default(),
+            waves: Default::default(),
+            automation_at: None,
+            generators: Vec::new(),
+            failure: None,
+        }
+    }
+
     pub(super) fn publish(&mut self, planner: &Planner, clock: &InternalClock, now: Instant) {
         let beat = clock.beat_at(now).unwrap_or(self.beat);
         // Capture the outgoing voices before replacing them, including exact queued
@@ -273,6 +301,10 @@ impl PublishedState {
                             )
                         })
                         .collect(),
+                    script: voice.script.as_ref().map(|script| {
+                        let bar = clock.meter_at(voice.launch).signature.bar_length();
+                        script.published(bar)
+                    }),
                 })
             })
             .collect();
@@ -330,6 +362,7 @@ mod position_tests {
             next_follow_beat: None,
             queued_follow_slot: None,
             lanes: vec![],
+            script: None,
         };
         assert_eq!(voice.position_at(BeatTime(1200)), BeatTime(240));
         assert_eq!(voice.position_at(BeatTime(1920)), BeatTime(960));

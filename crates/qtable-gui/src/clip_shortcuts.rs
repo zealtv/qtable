@@ -70,7 +70,7 @@ pub(crate) fn key(
 }
 
 /// ⌘T and ⌘I, which add to the set from anywhere.
-fn adds(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
+pub(crate) fn adds(key: &Key, modifiers: Modifiers) -> Option<Shortcut> {
     match (key.as_ref(), modifiers) {
         (Key::Character("t" | "T"), Modifiers::COMMAND) => Some(Shortcut::NewTrack),
         (Key::Character("i" | "I"), Modifiers::COMMAND) => Some(Shortcut::InsertScene),
@@ -125,6 +125,9 @@ pub(crate) fn update(app: &mut App, shortcut: Shortcut) -> Task<Message> {
                 return crate::device_chain::shortcut(app, shortcut);
             }
             crate::inspector::event_editor::shortcut(app, shortcut);
+        }
+        if app.focus == Focus::Browser && matches!(shortcut, Shortcut::Copy) {
+            return crate::browser::reference::copy_chosen(app);
         }
         return Task::none();
     }

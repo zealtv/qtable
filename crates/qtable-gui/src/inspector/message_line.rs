@@ -191,6 +191,16 @@ pub(crate) struct Line {
 }
 
 impl Line {
+    /// The line of a parameter whose Send Mode is Off: its address is kept and nothing goes to it, so
+    /// all of it is dim. Its values stay bright: it holds them, and a message can read them.
+    fn unsent(mut self) -> Self {
+        let paths = self.destinations.iter_mut().flat_map(|d| &mut d.prefix);
+        for segment in paths.chain(&mut self.piece) {
+            segment.ownership = Ownership::Inherited;
+        }
+        self
+    }
+
     /// The address as the line draws it: the first destination's Paths, then the piece.
     pub(crate) fn segments(&self) -> Vec<Segment> {
         let prefix = self
@@ -1007,7 +1017,7 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
             }
         })
         .collect();
-    Some(Line {
+    let line = Line {
         destinations: relative(absolute, || destinations(project, track, level, None)),
         piece: Some(piece),
         absolute,
@@ -1016,6 +1026,11 @@ fn envelope(project: &Project, source: &Source, clip: &Clip, target: &ArgumentRe
         editable: false,
         subject: Some(Subject::Line(source.clone())),
         more_lines: 0,
+    };
+    Some(if parameter.output.send_mode.sends() {
+        line
+    } else {
+        line.unsent()
     })
 }
 
@@ -1093,7 +1108,7 @@ pub(crate) fn of_entry(
         })
         .collect();
     let (piece, absolute) = own(label, path);
-    Some(Line {
+    let line = Line {
         destinations: relative(absolute, || {
             let level = PathLevel::Device(surface.id());
             let path = surface.resolved_path(&pins);
@@ -1118,6 +1133,11 @@ pub(crate) fn of_entry(
             entry,
         ))),
         more_lines: 0,
+    };
+    Some(if parameter.is_some_and(|p| !p.send_mode.sends()) {
+        line.unsent()
+    } else {
+        line
     })
 }
 

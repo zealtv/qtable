@@ -20,6 +20,7 @@ mod v30;
 mod v31;
 mod v32;
 mod v33;
+mod v34;
 
 /// Format 17 moved Surface definitions into the project's registry (`Project.definitions`), and
 /// format 18 added to those definitions descriptions, an event's trigger encoding (Bare, Nil or
@@ -50,16 +51,17 @@ mod v33;
 /// format of their own. It shipped in release 4.12.0. Format 33 adds a Triggers row's `on_stop`, which
 /// fires it when its track stops playing (decided 2026-12-30), and shipped in release 4.14.0. Format 34
 /// adds a device kind, the LFO (decided 2026-12-31), with the random waves, Spread and Repeats that its
-/// later steps store and its `validate` refuses until then, as format 32 did. A release
-/// carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 33
-/// through the frozen readers in `file/v24.rs` to `file/v33.rs`, each with the controls its format
+/// later steps store and its `validate` refuses until then, as format 32 did, and shipped in release
+/// 4.15.0. Format 35 adds a parameter's Send Mode Off and a clip's `script` (both decided 2027-01-01). A
+/// release carries a public format forward (decided 2026-12-15), so this build reads formats 24 to 34
+/// through the frozen readers in `file/v24.rs` to `file/v34.rs`, each with the controls its format
 /// allowed, and its own format. It refuses every
 /// other by its header: formats 17 to 23 never
 /// shipped, and the frozen readers for formats 1 to 15 went with format 16 (no migration, decided
 /// 2026-12-06: there were no production sets to carry). A reader for format 19, which format 20
 /// only adds one optional field to, was cut on 2026-12-08: no release wrote it, and only sets saved
 /// by that week's development builds hold it.
-pub const FORMAT_VERSION: u32 = 34;
+pub const FORMAT_VERSION: u32 = 35;
 
 #[derive(Debug)]
 pub enum FileError {
@@ -95,7 +97,7 @@ struct ProjectFile {
 /// Bump checklist, in order:
 /// 1. Before reshaping or adding to a stored type, copy its present shape (and the types above it
 ///    that aren't copied yet) into the frozen reader `file/vN.rs` that still reads the format
-///    (today `file/v24.rs` to `file/v33.rs`, which state the rule), and extend
+///    (today `file/v24.rs` to `file/v34.rs`, which state the rule), and extend
 ///    that reader's upgrade step to the new model. Only a format that shipped needs a reader; a development-only format may be refused
 ///    instead, as formats 17 and 18 are.
 /// 2. Bump `FORMAT_VERSION` for any new stored field or enum variant, defaulted or not, and for a
@@ -129,6 +131,7 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, F
         31 => v31::read(source, options),
         32 => v32::read(source, options),
         33 => v33::read(source, options),
+        34 => v34::read(source, options),
         _ => Err(FileError::UnsupportedVersion(version)),
     }
     .map(|mut project| {
@@ -140,6 +143,9 @@ fn read(version: u32, source: &str, options: &ron::Options) -> Result<Project, F
     .and_then(|project| {
         if version < 31 {
             v30::refuse_colours(&project)?;
+        }
+        if version < 35 {
+            v34::refuse_send_mode_off(&project)?;
         }
         Ok(project)
     })
@@ -584,6 +590,7 @@ mod tests {
             "../../examples/particles-large-groups.qtable",
             "../../examples/modulators.qtable",
             "../../examples/processors.qtable",
+            "../../examples/scripts.qtable",
             "../../examples/surfaces.qtable",
             "../../examples/xy-colour-span.qtable",
         ] {
@@ -627,7 +634,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen, 16);
+        assert_eq!(seen, 17);
     }
 
     #[test]
@@ -688,7 +695,7 @@ mod tests {
         );
         assert_eq!(
             error.to_string(),
-            "unsupported project format version 16; this build supports version 34"
+            "unsupported project format version 16; this build supports version 35"
         );
         // Formats 17 and 18 never shipped and have no reader either: each only adds to the shapes
         // before it, but a reader would have to say so in the version error, and no set in use

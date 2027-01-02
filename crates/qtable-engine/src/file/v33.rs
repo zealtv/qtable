@@ -15,7 +15,7 @@
 //! - **A copy never changes.** A later change edits neither a copied type's fields nor its serde
 //!   attributes. It edits only [`Project33::upgrade`] and the `upgrade` of each type it reshaped,
 //!   to carry the old shape into the live model.
-//! - **Leaf types stay live until they change.** A type no later format touches (`Slot`,
+//! - **Leaf types stay live until they change.** A type no later format touches (`Lane`,
 //!   `Definitions`, `TriggersDevice`...) is read through the live model. Its first change brings its
 //!   copy here, under the rule above.
 //!
@@ -131,7 +131,7 @@ struct Track33 {
     path: model::Path,
     #[serde(default)]
     fold_state: bool,
-    slots: Vec<Slot>,
+    slots: Vec<super::v34::Slot34>,
     #[serde(default)]
     output: Option<Output>,
     #[serde(default)]
@@ -175,7 +175,9 @@ impl Track33 {
             group: self.group,
             path: self.path,
             fold_state: self.fold_state,
-            slots: self.slots,
+            slots: (self.slots.into_iter())
+                .map(super::v34::Slot34::upgrade)
+                .collect(),
             output: self.output,
             width: self.width,
         }

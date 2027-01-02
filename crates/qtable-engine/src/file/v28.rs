@@ -317,6 +317,8 @@ impl Clip28 {
             follow_actions: self.follow_actions,
             lanes: self.lanes.into_iter().map(Lane28::upgrade).collect(),
             events: self.events.into_iter().map(Event28::upgrade).collect(),
+            // Format 35 added scripts.
+            script: String::new(),
         }
     }
 }

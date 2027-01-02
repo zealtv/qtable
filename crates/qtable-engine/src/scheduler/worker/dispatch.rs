@@ -6,11 +6,11 @@ use crate::scheduler::references::{Refers, Unreads};
 use crate::source::Source;
 
 /// Where a clip hit goes and what it reports.
-struct Hit<'a> {
-    sender: &'a mut OscSender,
-    tx: &'a mut EventSink,
-    activity: &'a crate::activity::Activity,
-    report_gate: &'a mut ReportGate,
+pub(super) struct Hit<'a> {
+    pub(super) sender: &'a mut OscSender,
+    pub(super) tx: &'a mut EventSink,
+    pub(super) activity: &'a crate::activity::Activity,
+    pub(super) report_gate: &'a mut ReportGate,
 }
 
 /// Send one due clip hit. An output deleted (or Main unset) since planning has nothing to send to,
@@ -119,16 +119,17 @@ fn hit_switched_on(
     })
 }
 
-/// The shared send-and-report path for planned clip hits and queued manual hits. Eligibility
-/// belongs to the caller; the output stage emits `Sent` only when the datagram actually goes.
-fn send_hit(
+/// The shared send-and-report path for planned clip hits, scripts' messages and queued manual hits. Eligibility
+/// belongs to the caller; the output stage emits `Sent` only when the datagram actually goes. Whether the
+/// output took it: not where its address isn't known yet, nor where a processor dropped it.
+pub(super) fn send_hit(
     at: Instant,
     source: impl Fn() -> Option<Source>,
     output: &crate::model::Track,
     packet: &OscPacket,
     stages: &mut output_stage::OutputStages,
     hit: Hit,
-) {
+) -> bool {
     marks::mark("hit.begin");
     let sent = stages.event(
         hit.sender,
@@ -140,6 +141,7 @@ fn send_hit(
         &source,
     );
     marks::mark("hit.end");
+    let took = matches!(sent, Ok(Some(_)));
     match sent {
         // Unresolved outputs report at most once per interval.
         Err(e) => {
@@ -156,6 +158,7 @@ fn send_hit(
         // A processor dropped it: nothing went to the output.
         Ok(None) => {}
     }
+    took
 }
 
 impl Worker {
@@ -200,7 +203,12 @@ impl Worker {
         match self.pending.get(index) {
             Some(DueEvent {
                 at,
-                action: PlannedAction::Send { output, .. },
+                action:
+                    PlannedAction::Send { output, .. }
+                    | PlannedAction::Script {
+                        output: Some(output),
+                        ..
+                    },
                 ..
             }) => self.start_ahead(*output, *at),
             _ => false,
@@ -292,7 +300,8 @@ impl Worker {
         jump_applied
     }
     pub(super) fn dispatch_oneshot(&mut self) -> bool {
-        let (now, clip_at) = (Instant::now(), self.pending.front().map(|e| e.at));
+        // It goes before a script's message, which stands aside for it.
+        let (now, clip_at) = (Instant::now(), self.next_spun().map(|e| e.at));
         let Some((output, at)) = self
             .oneshots
             .due(now, clip_at)
@@ -430,6 +439,7 @@ impl Worker {
                 self.report_unread(&event, &unread);
             }
             PlannedAction::Run { hits } => self.run_setters(&event, hits),
+            PlannedAction::Script { output, ramp } => self.play_script(&event, (*output, *ramp)),
             PlannedAction::TrackSilent(_)
             | PlannedAction::StopTrack(_)
             | PlannedAction::RetireVoice
@@ -438,7 +448,10 @@ impl Worker {
         }
         if matches!(
             event.action,
-            PlannedAction::Send { .. } | PlannedAction::Automate { .. } | PlannedAction::Run { .. }
+            PlannedAction::Send { .. }
+                | PlannedAction::Automate { .. }
+                | PlannedAction::Run { .. }
+                | PlannedAction::Script { .. }
         ) {
             self.consume(&event);
         } else {
@@ -452,9 +465,13 @@ impl Worker {
                 PlannedAction::SceneFollow { .. } => "consumed.scene_follow",
                 PlannedAction::Send { .. }
                 | PlannedAction::Automate { .. }
-                | PlannedAction::Run { .. } => "consumed.send",
+                | PlannedAction::Run { .. }
+                | PlannedAction::Script { .. } => "consumed.send",
             });
             self.carries.release(&self.planner);
+            if adopted {
+                self.scripts_changed();
+            }
             // Most lifecycle events (a track going silent, a cut-off voice
             // retiring) change no driver still live; re-syncing for them cost
             // ~2 ms each with 256 driven fields (the launch timing investigation).
@@ -471,6 +488,9 @@ impl Worker {
             // After the sync, so a row reads and writes the values as the stop left them.
             if self.fire_stopped(moment, event.at) {
                 self.carries.forget_rehearsals();
+                if let Some(scripts) = &mut self.scripts {
+                    scripts.forget_rehearsals();
+                }
                 self.generators
                     .publish(self.stages.values(), &self.io.reaper);
             }

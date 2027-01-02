@@ -1151,3 +1151,88 @@ fn a_stall_over_the_change_keeps_the_order_of_the_beats() {
         }
     }
 }
+
+// A clip's own follow action brought to before a scene's that has gone ahead.
+
+/// What a hand does to the clip playing in `pressed_before_the_scene`.
+#[derive(Clone, Copy, Debug)]
+enum Sooner {
+    DoubleSpeed,
+    End,
+    FollowTime,
+}
+
+/// The clip of scene 1 on `track` does `action` after 1040 ticks, 80 past the beat of the scene's own
+/// follow action. In the stretch, at 864 ticks, `sooner` brings it to just before that beat.
+fn pressed_before_the_scene(track: TrackId, action: FollowAction, sooner: Sooner) -> Rig {
+    let mut project = into_the_second(true);
+    clip_follow(&mut project, track, 0, action, 1040);
+    let own = clip(&mut project, track, 0);
+    own.follow_actions.linked = !matches!(sooner, Sooner::FollowTime);
+    (own.end, own.loop_end) = (BeatTime(1040), BeatTime(1040));
+    let id = own.id;
+    let mut edited = project.clone();
+    let own = clip(&mut edited, track, 0);
+    let mut speeds = vec![];
+    let beat = match sooner {
+        Sooner::DoubleSpeed => {
+            let (slot, change) = (0, SpeedChange::Double);
+            let edit = crate::edit::ProjectEdit::ChangeClipSpeed {
+                track,
+                slot,
+                change,
+            };
+            crate::edit::apply(&mut edited, edit).unwrap();
+            speeds.push(crate::ingress::ClipSpeed {
+                track,
+                clip: id,
+                doublings: change.doublings(),
+            });
+            // Half of the 176 ticks that were left.
+            952
+        }
+        Sooner::End => {
+            (own.end, own.loop_end) = (BeatTime(920), BeatTime(920));
+            920
+        }
+        Sooner::FollowTime => {
+            own.follow_actions.time = BeatTime(920);
+            920
+        }
+    };
+    let update = crate::ingress::ValidatedProject::from_edit(edited).with_speeds(speeds);
+    let mut rig = Rig::new(project).run(STRETCH);
+    let controls = rig.stages.controls();
+    let update = parameter_controls::PreparedProject::on_scheduler(update, controls);
+    rig.command(SchedulerCommand::UpdateValidatedProject(update));
+    let playing = rig.planner.voices.iter().find(|v| v.track == track);
+    let follow = rig.planner.follow_beat(playing.unwrap());
+    assert_eq!(follow, Some(BeatTime(beat)), "{sooner:?}");
+    rig
+}
+
+/// The scene still has the last word: its clip starts on its beat, and plays on from there.
+#[test]
+fn a_clips_follow_action_brought_before_a_scene_gone_ahead_leaves_the_scenes_clip() {
+    let mut wrong = vec![];
+    for (track, delay) in [(EARLY, -100.0), (ON_TIME, 0.0)] {
+        for action in [FollowAction::Jump(SceneId(3)), FollowAction::Stop] {
+            for sooner in [Sooner::DoubleSpeed, Sooner::End, Sooner::FollowTime] {
+                let rig = pressed_before_the_scene(track, action, sooner).run(900.0);
+                let hits = rig.hits_to(track, A);
+                let scenes = hits.iter().filter(|hit| hit.1 == 1).map(|hit| hit.0);
+                let expected = (8..).map(|n| f64::from(n) * STEP + delay);
+                let expected: Vec<_> = expected.take_while(|at| *at < 899.5).collect();
+                // Up to the beat the first clip plays on, and nothing else ever does.
+                let right = scenes.clone().count() == expected.len()
+                    && scenes.zip(&expected).all(|(a, b)| (a - b).abs() < 0.3)
+                    && (hits.iter()).all(|&(at, slot)| slot == 1 || slot == 0 && at < BEAT)
+                    && rig.silent.is_empty();
+                if !right {
+                    wrong.push(format!("{track:?}, {action:?}, {sooner:?}: {hits:?}"));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

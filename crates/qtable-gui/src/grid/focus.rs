@@ -25,9 +25,11 @@ fn status_area(x: f32) -> Rectangle {
 }
 
 impl Grid<'_> {
-    /// The button under a canvas-local point, exactly where a click would act on it.
+    /// The button a click at a canvas-local point makes the selected control: the one it acts on, but no
+    /// launch square with Select on Launch off.
     pub(super) fn control_at(&self, point: Point) -> Option<ControlId> {
         match self.button_hit(point) {
+            Some(Hit::ClipLaunch(..) | Hit::GroupLaunch(..)) if !self.select_on_launch => None,
             Some(hit) => self.control_of(hit),
             None => self.fold_at(point),
         }
@@ -100,7 +102,9 @@ impl Grid<'_> {
 
 impl Master<'_> {
     pub(super) fn control_at(&self, point: Point) -> Option<ControlId> {
-        self.button_hit(point).and_then(|hit| self.control_of(hit))
+        self.button_hit(point)
+            .filter(|hit| self.select_on_launch || !matches!(hit, Hit::SceneLaunch(_)))
+            .and_then(|hit| self.control_of(hit))
     }
 
     fn control_of(&self, hit: Hit) -> Option<ControlId> {

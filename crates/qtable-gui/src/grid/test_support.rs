@@ -3,6 +3,7 @@ use super::{Cell, CellStatus, Grid, LayoutCache, Master};
 use qtable_engine::model::{Project, Scene, Track};
 
 pub(super) fn grid(project: &Project) -> Grid<'_> {
+    let marks = super::script_mark::Marks::default();
     Grid {
         theme: crate::control::LIVE_DARK,
         drag: Default::default(),
@@ -22,6 +23,7 @@ pub(super) fn grid(project: &Project) -> Grid<'_> {
                     .iter()
                     .map(|s| Cell {
                         clip: s.clip.as_ref(),
+                        script: s.clip.as_ref().and_then(|clip| marks.of(clip)),
                         stop_button: s.has_stop_button,
                         status: CellStatus::Stopped,
                         follow_queued: false,
@@ -45,6 +47,7 @@ pub(super) fn grid(project: &Project) -> Grid<'_> {
         owner: None,
         cell: None,
         focused: None,
+        select_on_launch: true,
     }
 }
 
@@ -71,5 +74,6 @@ pub(super) fn master<'a>(main: &'a Track, scenes: &'a [Scene]) -> Master<'a> {
         moved: Default::default(),
         revision: 0,
         focused: None,
+        select_on_launch: true,
     }
 }

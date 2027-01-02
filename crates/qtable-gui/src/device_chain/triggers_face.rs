@@ -70,6 +70,8 @@ pub(crate) enum Action {
     /// A line key in the selected row's stack: its whole new text, and the line the keyboard
     /// goes to (`block_lines`).
     Lines(DraftKey, String, usize),
+    /// ⌘? in a message's field.
+    Ask(crate::browser::reference::Asked),
     Submit(DraftKey),
     /// The clipboard's text, read whole after Cmd+V in the new-row field (`paste_key`).
     Paste(DraftKey, Option<String>),
@@ -414,6 +416,7 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
             app.drafts.errors.remove(&key);
         }
         Action::Lines(key, text, line) => return crate::block_lines::update(app, key, text, line),
+        Action::Ask(asked) => return crate::browser::reference::ask(app, asked),
         Action::Submit(key) => return typing::submit(app, key),
         Action::Paste(key, Some(text)) => return typing::paste(app, key, &text),
         Action::Paste(_, None) => {}

@@ -9,6 +9,7 @@
 //! `Values`, which every write clones. A carry goes by its voice and its beat, which a stop, a
 //! relaunch and a tempo change leave alone, and by the lane and the line, which an edit to other
 //! hits leaves alone. It is let go once every output of its track has sent the beat.
+use super::ahead::Ahead;
 use super::references::ReferenceRead;
 use super::runs::RunHit;
 use super::*;
@@ -175,7 +176,7 @@ pub(super) fn run(
 }
 
 /// Work out what the hit `event` reads, for an output that sends it before its beat: the runs of its
-/// track still to come, up to and with its own beat, go on a copy of `values`. It starts from
+/// track still to come, up to and with its own beat, and the sets of its script before it, go on a copy of `values`. It starts from
 /// what stands now, so a hand's move or a stop before the beat needs nothing undone, and the beat
 /// itself still runs for real. One rehearsal serves every early output. Gives the copy, for the
 /// caller to free off this thread; None where one was held already or nothing is still to run.
@@ -191,8 +192,8 @@ pub(super) fn rehearse(
     if carries.at((voice.id, beat), true).is_some() {
         return None;
     }
-    let runs = planner.runs_until(voice.track, beat, clock)?;
-    if runs.is_empty() {
+    let ahead = planner.writes_ahead(voice.track, beat, None, clock)?;
+    if ahead.is_empty() {
         return None;
     }
     let PlannedAction::Send { output, .. } = event.action else {
@@ -204,20 +205,11 @@ pub(super) fn rehearse(
     REHEARSALS.set(REHEARSALS.get() + 1);
     let mut copy = values.clone();
     let mut numbers = carries.buffer();
-    for &(before, ran, at) in &runs {
-        if (before.id, ran) == (voice.id, beat) {
-            continue;
+    for (at, ahead) in &ahead {
+        let own = |(before, ran): (&Voice, BeatTime)| (before.id, ran) == (voice.id, beat);
+        if !matches!(ahead, Ahead::Run(before, ran) if own((before, *ran))) {
+            ahead.write(planner, clock, &mut copy, *at);
         }
-        let hits = planner.run_hits(before, ran, clock);
-        planner.run_lines(
-            before.id,
-            &hits,
-            &mut copy,
-            at,
-            &mut numbers,
-            &mut Vec::new(),
-        );
-        numbers.clear();
     }
     let hits: Arc<[RunHit]> = planner.beat_hits(voice, beat, clock).0.into();
     planner.run_lines(

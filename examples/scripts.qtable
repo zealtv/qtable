@@ -1,0 +1,1316 @@
+// Rows, the script a clip can hold, one idea to a scene, each on a track of its own. Everything goes to 127.0.0.1,
+// port 9000. Launch a scene, then double-click its clip: its Script tab opens, and the text lights as it plays. In
+// Lanes, whose clip holds lanes too, choose the tab.
+// docs/scripts.md says more. Scenes:
+//   Beat        kick, snare and a swung hat; the fourth bar is the fill
+//   Melody      two bars of notes, some held and one rest
+//   Chords      four chords, and a bass whose numbers count from each
+//   Five Seven  five hits against seven in every bar
+//   Voicings    four chords spelled out by the steps between their notes
+//   Busy        turn busy on the track's Surface: it is how many of the hats play
+//   Sweep       a repeated note, and a curve over four bars
+//   Build       the first row moves busy, and the hats fill in over four bars
+//   Lanes       the kick is a message lane and tone has an envelope; the hats are a row that reads tone
+//   LFO         a row sets cutoff once a bar, and an LFO moves it round that
+#![enable(implicit_some)]
+(
+    version: 35,
+    project: (
+        tempo: (120.0),
+        time_signature: (
+            numerator: 4,
+            denominator: 4,
+        ),
+        global_quantisation: Value(Bars(1)),
+        follow_actions_enabled: true,
+        random_seed: 0,
+        next_colour_index: 10,
+        outputs: [],
+        tracks: [
+            (
+                id: (1),
+                name: "Beat",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 235,
+                    green: 197,
+                    blue: 206,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [
+                    (
+                        clip: (
+                            id: (1),
+                            name: "Beat",
+                            colour: (
+                                red: 235,
+                                green: 197,
+                                blue: 206,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- A beat with a fill in its fourth bar.\n-- Change the snare first: beat is its usual bar, fill is the last one.\nbeat = .... x... .... x...\nfill = .... x... ..x. xxxx\n\nx... x... x... x...            /kick 1\nbeat beat beat fill   in 16    /snare 1\nXoxoXoxo   in 4   swing 1/3    /hat {hit.level}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Melody",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 217,
+                    green: 178,
+                    blue: 123,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (2),
+                            name: "Melody",
+                            colour: (
+                                red: 217,
+                                green: 178,
+                                blue: 123,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- A melody in D minor, two bars long.\n-- Change the notes first: _ holds the note before it, and . is a rest.\nd f a _ g f e _  d _ c e d _ _ .   in 8   /note {hit.note} {ms(hit.length)}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Chords",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 177,
+                    green: 160,
+                    blue: 118,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (3),
+                            name: "Chords",
+                            colour: (
+                                red: 177,
+                                green: 160,
+                                blue: 118,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- Four chords, a bar each, and a bass that follows them.\n-- Change the chords first: the bass counts from the one that is sounding.\nkey d minor\nchanges = Dm7 Bb F A7   in 16   /chord {hit.note} {ms(hit.length)}\n1 . 1 5   in 4   over changes   octave 1   /bass {hit.note} {ms(hit.length)}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Five Seven",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 234,
+                    green: 235,
+                    blue: 191,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (4),
+                            name: "Five Seven",
+                            colour: (
+                                red: 234,
+                                green: 235,
+                                blue: 191,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- Five even hits against seven, meeting on the first beat of each bar.\n-- Change the numbers after the stars first.\nx*5   in 4   /wood 1\nx*7   in 4   /bell 1\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (5),
+                name: "Voicings",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 184,
+                    green: 216,
+                    blue: 97,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (5),
+                            name: "Voicings",
+                            colour: (
+                                red: 184,
+                                green: 216,
+                                blue: 97,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- Four chords that each keep close to the one before.\n-- Change a digit first: each is the semitones up to the next note.\nc.754 f.435 e.534 d.543   in 16   /chord {hit.note} {ms(hit.length)}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (6),
+                name: "Busy",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 125,
+                    green: 221,
+                    blue: 121,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (1),
+                        name: "Control Surface",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (1),
+                            values: {
+                                ("busy"): {
+                                    ("f1"): 70.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (6),
+                            name: "Busy",
+                            colour: (
+                                red: 125,
+                                green: 221,
+                                blue: 121,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- Hats that come and go over a steady kick.\n-- Change busy first: press Add controls and turn it, from no hats to all.\ncontrol busy 70 0..100\n\nx... x... x... x...   /kick 1\nxxxx xxxx xxxx xxxx   chance {surface.busy}   /hat {hit.level}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (7),
+                name: "Sweep",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 131,
+                    green: 223,
+                    blue: 185,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (7),
+                            name: "Sweep",
+                            colour: (
+                                red: 131,
+                                green: 223,
+                                blue: 185,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- One note repeats while a filter opens over three bars and closes in one.\n-- Change the numbers each side of ~ first, then how many beats it takes.\n0.2~0.9 _ _ 0.9~0.2   in 16   /filter {hit.value}\nd d d d d d d d   in 4   octave 2   /note {hit.note} {ms(hit.length)}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (8),
+                name: "Build",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 166,
+                    green: 233,
+                    blue: 227,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (2),
+                        name: "Control Surface",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (2),
+                            values: {
+                                ("busy"): {
+                                    ("f1"): 20.0,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (8),
+                            name: "Build",
+                            colour: (
+                                red: 166,
+                                green: 233,
+                                blue: 227,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- Hats that fill in over four bars, then start again.\n-- Press Add controls first: until then busy stays at 20.\n-- Then change 10~100, where busy starts and where it ends.\ncontrol busy 20 0..100\n\n10~100   in 16   surface.busy = hit.value\nx... x... x... x...   /kick 1\nxxxx xxxx xxxx xxxx   chance {surface.busy}   /hat {hit.level}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (9),
+                name: "Lanes",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 188,
+                    green: 212,
+                    blue: 242,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (3),
+                        name: "Control Surface",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (3),
+                            values: {
+                                ("tone"): {
+                                    ("f1"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (9),
+                            name: "Lanes",
+                            colour: (
+                                red: 188,
+                                green: 212,
+                                blue: 242,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            lanes: [
+                                Message((
+                                    key: ("m1"),
+                                    path: Relative("/kick"),
+                                    arguments: [
+                                        Int(1),
+                                    ],
+                                )),
+                                Envelope((
+                                    target: (
+                                        device: Chain((3)),
+                                        parameter: "tone",
+                                        field: ("f1"),
+                                    ),
+                                    points: [
+                                        (
+                                            time: 0.0,
+                                            value: 0.1,
+                                        ),
+                                        (
+                                            time: 3.0,
+                                            value: 0.9,
+                                        ),
+                                        (
+                                            time: 4.0,
+                                            value: 0.1,
+                                        ),
+                                    ],
+                                )),
+                            ],
+                            events: [
+                                (
+                                    position: 0.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 1.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 2.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                                (
+                                    position: 3.0,
+                                    message: ("m1"),
+                                    arguments: [],
+                                ),
+                            ],
+                            script: "-- The kick and the curve are lanes: see the Events and Envelopes tabs.\n-- Each hat sends what the curve has made of tone.\ncontrol tone 0.5\n\nxxxx xxxx xxxx xxxx   /hat {surface.tone}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+            (
+                id: (10),
+                name: "LFO",
+                route: Outputs([
+                    (0),
+                ]),
+                colour: (
+                    red: 138,
+                    green: 160,
+                    blue: 219,
+                ),
+                delay_ms: 0.0,
+                mixer: (
+                    active: true,
+                    solo: false,
+                ),
+                devices: [
+                    (
+                        id: (4),
+                        name: "Control Surface",
+                        expanded: true,
+                        kind: Surface((
+                            definition: (4),
+                            values: {
+                                ("cutoff"): {
+                                    ("f1"): 0.5,
+                                },
+                            },
+                        )),
+                    ),
+                    (
+                        id: (5),
+                        name: "LFO",
+                        expanded: true,
+                        kind: Lfo((
+                            rows: [
+                                (
+                                    id: 1,
+                                    target: (
+                                        parameter: (
+                                            track: (10),
+                                            device: Chain((4)),
+                                            key: "cutoff",
+                                        ),
+                                        field: ("f1"),
+                                    ),
+                                    depth: 0.25,
+                                ),
+                            ],
+                        )),
+                    ),
+                ],
+                slots: [
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: None,
+                        has_stop_button: true,
+                    ),
+                    (
+                        clip: (
+                            id: (10),
+                            name: "LFO",
+                            colour: (
+                                red: 138,
+                                green: 160,
+                                blue: 219,
+                            ),
+                            start: 0.0,
+                            end: 4.0,
+                            loop_start: 0.0,
+                            loop_end: 4.0,
+                            looping: true,
+                            quantisation: Global,
+                            follow_actions: (
+                                actions: (
+                                    enabled: false,
+                                    action_a: NoAction,
+                                    action_b: NoAction,
+                                    chance_a: 1,
+                                    chance_b: 0,
+                                ),
+                                linked: true,
+                                multiplier: (
+                                    numerator: 1,
+                                    denominator: 1,
+                                ),
+                                time: 4.0,
+                            ),
+                            events: [],
+                            script: "-- The first row sets cutoff once a bar; an LFO moves it round that.\n-- The second sends where it stands, eight times a bar.\ncontrol cutoff 0.5\n\n0.3 0.7 0.5 0.6   in 16   surface.cutoff = hit.value\nxxxxxxxx   in 4   /filter {surface.cutoff}\n",
+                        ),
+                        has_stop_button: true,
+                    ),
+                ],
+            ),
+        ],
+        scenes: [
+            (
+                id: (1),
+                name: "Beat",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (2),
+                name: "Melody",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (3),
+                name: "Chords",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (4),
+                name: "Five Seven",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (5),
+                name: "Voicings",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (6),
+                name: "Busy",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (7),
+                name: "Sweep",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (8),
+                name: "Build",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (9),
+                name: "Lanes",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+            (
+                id: (10),
+                name: "LFO",
+                follow_actions: (
+                    actions: (
+                        enabled: false,
+                        action_a: NoAction,
+                        action_b: NoAction,
+                        chance_a: 1,
+                        chance_b: 0,
+                    ),
+                    time: 4.0,
+                ),
+            ),
+        ],
+        main: (
+            id: (0),
+            kind: Main,
+            name: "Main",
+            route: Outputs([]),
+            colour: (
+                red: 70,
+                green: 70,
+                blue: 70,
+            ),
+            delay_ms: 0.0,
+            mixer: (
+                active: true,
+                solo: false,
+            ),
+            slots: [],
+            output: (
+                destination: (
+                    host: "127.0.0.1",
+                    port: 9000,
+                    mode: Unicast,
+                ),
+            ),
+        ),
+        definitions: [
+            (
+                id: (1),
+                name: "Control Surface",
+                parameters: [
+                    (
+                        key: ("busy"),
+                        name: "busy",
+                        path: Relative("/busy"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Int,
+                                control: Slider,
+                                range: (0.0, 100.0),
+                                default: Int(70),
+                            ),
+                        ],
+                        send_mode: Off,
+                    ),
+                ],
+            ),
+            (
+                id: (2),
+                name: "Control Surface",
+                parameters: [
+                    (
+                        key: ("busy"),
+                        name: "busy",
+                        path: Relative("/busy"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Int,
+                                control: Slider,
+                                range: (0.0, 100.0),
+                                default: Int(20),
+                            ),
+                        ],
+                        send_mode: Off,
+                    ),
+                ],
+            ),
+            (
+                id: (3),
+                name: "Control Surface",
+                parameters: [
+                    (
+                        key: ("tone"),
+                        name: "tone",
+                        path: Relative("/tone"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Off,
+                    ),
+                ],
+            ),
+            (
+                id: (4),
+                name: "Control Surface",
+                parameters: [
+                    (
+                        key: ("cutoff"),
+                        name: "cutoff",
+                        path: Relative("/cutoff"),
+                        fields: [
+                            (
+                                key: ("f1"),
+                                value_type: Float,
+                                control: Slider,
+                                range: (0.0, 1.0),
+                                default: Float(0.5),
+                            ),
+                        ],
+                        send_mode: Off,
+                    ),
+                ],
+            ),
+        ],
+    ),
+)

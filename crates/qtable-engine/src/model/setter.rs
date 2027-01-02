@@ -173,7 +173,7 @@ fn without_braces(error: ModelError) -> ModelError {
 }
 
 /// The right side: a plain value as a message's argument is written, else an expression.
-fn parse_value(text: &str) -> ModelResult<MessageArgument> {
+fn parse_value(text: &str, row: Option<RowReads>) -> ModelResult<MessageArgument> {
     let quoted = text.starts_with('"') && unquoted(text).next().is_none();
     let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
     let name =
@@ -190,7 +190,7 @@ fn parse_value(text: &str) -> ModelResult<MessageArgument> {
             return Ok(typed(arguments.remove(0), text));
         }
     }
-    match Expression::parse(text, Place::Argument) {
+    match super::message::parse_expression(text, Place::Argument, row) {
         Ok(expression) => Ok(MessageArgument::Expr(expression)),
         // A plain value the tests above don't know by its looks (`2x`).
         Err(error) if error.0.starts_with(PLAIN) => {
@@ -227,7 +227,7 @@ pub(super) fn value_text(value: &MessageArgument) -> String {
         MessageArgument::String(name) => {
             let text = value.text();
             let reads_back = assignment(&text).is_none()
-                && matches!(parse_value(&text), Ok(MessageArgument::String(read)) if read == *name);
+                && matches!(parse_value(&text, None), Ok(MessageArgument::String(read)) if read == *name);
             if reads_back { text } else { quoted(name) }
         }
         value => value.text(),
@@ -236,6 +236,11 @@ pub(super) fn value_text(value: &MessageArgument) -> String {
 
 impl Setter {
     pub fn parse(line: &str) -> ModelResult<Self> {
+        Self::parse_for(line, None)
+    }
+
+    /// [`Setter::parse`], for a line of a script's row where `row` says it is one's.
+    pub(super) fn parse_for(line: &str, row: Option<RowReads>) -> ModelResult<Self> {
         let line = line.trim();
         let Some((at, assign)) = assignment(line) else {
             return Err(ModelError(format!(
@@ -267,7 +272,7 @@ impl Setter {
             ));
         }
         let target = parse_target(left)?;
-        let value = parse_value(right)?;
+        let value = parse_value(right, row)?;
         Ok(Self {
             target,
             assign,

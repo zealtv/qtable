@@ -48,7 +48,11 @@ fn selection_changes_keep_editor_height_in_every_tab() {
         automation: &[],
     };
     let renderer = crate::grid::test_renderer();
-    for tab in EditorTab::ALL {
+    // The Script tab has no footer.
+    for tab in EditorTab::ALL
+        .into_iter()
+        .filter(|tab| *tab != EditorTab::Script)
+    {
         for width in [320.0, 1000.0] {
             let choice = Choice {
                 tab,

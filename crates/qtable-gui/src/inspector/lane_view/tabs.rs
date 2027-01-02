@@ -1,4 +1,4 @@
-//! The clip editor's tab bar, Events | Envelopes | Overview, at the top left of the editor as
+//! The clip editor's tab bar, Events | Envelopes | Overview | Script, at the top left of the editor as
 //! Live's Notes | Envelopes | MPE sit at the top of its clip view (thread decision 1). Built from
 //! the control layer's view switch, so it looks like every other view switch.
 use super::{Choice, EditorTab};
@@ -9,7 +9,7 @@ use crate::inspector::Message as Inspect;
 use iced::Element;
 use qtable_engine::model::TrackId;
 
-/// The three tabs for the clip at `slot`, the shown one lit.
+/// The tabs for the clip at `slot`, the shown one lit.
 pub(crate) fn bar<'a>(
     controls: &Controls<'_>,
     (track, slot): (TrackId, usize),

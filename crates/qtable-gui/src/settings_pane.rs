@@ -1,8 +1,8 @@
 //! The Settings pane: machine-wide settings in tabs,
-//! opened by the Settings button that ends the New / Open / Save / Save As run. MIDI (v3.6) and
-//! Display (the meter kind) are built; OSC input and theming each add a `Tab` variant, its label
+//! opened by the Settings button that ends the New / Open / Save / Save As run. MIDI (v3.6),
+//! Display (how qtable looks) and Launch (what a launch selects) are built; OSC input and theming each add a `Tab` variant, its label
 //! and its body.
-use crate::control::{Button, Face, ViewTab};
+use crate::control::{Button, Face, Toggle, ViewTab};
 use crate::control_focus::{ControlOwner, View};
 use crate::drafts::{Control, ControlId};
 use crate::info::Id;
@@ -20,15 +20,17 @@ use iced::{Alignment, Element, Length, Task};
 pub(crate) enum Tab {
     Midi,
     Display,
+    Launch,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 2] = [Tab::Midi, Tab::Display];
+    pub(crate) const ALL: [Tab; 3] = [Tab::Midi, Tab::Display, Tab::Launch];
 
     fn label(self) -> &'static str {
         match self {
             Tab::Midi => "MIDI",
             Tab::Display => "Display",
+            Tab::Launch => "Launch",
         }
     }
 
@@ -37,6 +39,7 @@ impl Tab {
         match self {
             Tab::Midi => "settings-tab-midi",
             Tab::Display => "settings-tab-display",
+            Tab::Launch => "settings-tab-launch",
         }
     }
 
@@ -48,6 +51,7 @@ impl Tab {
         match self {
             Tab::Midi => Id::SettingsMidi,
             Tab::Display => Id::SettingsDisplay,
+            Tab::Launch => Id::SettingsLaunch,
         }
     }
 }
@@ -63,6 +67,8 @@ pub(crate) enum Action {
     SetZoom(Zoom),
     /// The Display tab's Theme dropdown.
     SetTheme(ThemeChoice),
+    /// The Launch tab's Select on Launch switch.
+    SetSelectOnLaunch(bool),
 }
 
 pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
@@ -83,6 +89,11 @@ pub(crate) fn update(app: &mut App, action: Action) -> Task<Message> {
         }
         Action::SetZoom(zoom) => return zoom::choose(app, zoom),
         Action::SetTheme(theme) => theme_setting::choose(app, theme),
+        Action::SetSelectOnLaunch(select) => {
+            if let Err(error) = app.remote.set_select_on_launch(select) {
+                app.status.show_error(error);
+            }
+        }
     }
     Task::none()
 }
@@ -93,9 +104,7 @@ pub(crate) fn apply_meter(app: &App) {
     app.engine.set_meter_kind(app.remote.meter().kind());
 }
 
-/// One option of a tab, on a row of its own: its label in the left column, its dropdown in the right. The
-/// columns are of one width on every row, so the controls of a tab start at one x and are as wide (decided
-/// 2026-12-27, as Live 12's Settings window does).
+/// One option of a tab, chosen from a dropdown.
 fn option<'a, T>(
     app: &'a App,
     (label, name, help): (&'static str, &'static str, Id),
@@ -107,7 +116,6 @@ where
     T: Copy + PartialEq + std::fmt::Display + 'static,
 {
     let controls = controls(app);
-    let label = controls.readout(label, crate::control::State::default());
     let dropdown = controls.dropdown(
         Control::new(
             ControlId::action(View::Settings, name, ControlOwner::Song),
@@ -119,12 +127,46 @@ where
         Some(chosen),
         move |chosen| Message::Settings(set(chosen)),
     );
+    labelled(app, label, dropdown)
+}
+
+/// An option's row: its label in the left column, its control in the right. The columns are of one width
+/// on every row, so the controls of a tab start at one x and are as wide (decided 2026-12-27, as Live 12's
+/// Settings window does).
+fn labelled<'a>(
+    app: &'a App,
+    label: &'static str,
+    control: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let label = controls(app).readout(label, crate::control::State::default());
     let label = container(label.wrapping(iced::widget::text::Wrapping::None))
         .width(Length::Fill)
         .clip(true);
-    crate::style::detail::pair(label, dropdown)
+    crate::style::detail::pair(label, control)
         .align_y(Alignment::Center)
         .into()
+}
+
+/// The Launch tab: whether a launch also selects, a switch as a MIDI port's Remote is.
+fn launch_tab(app: &App) -> Element<'_, Message> {
+    let on = app.remote.select_on_launch();
+    let switch = controls(app).toggle(
+        Control::new(
+            ControlId::action(
+                View::Settings,
+                "settings-select-on-launch",
+                ControlOwner::Song,
+            ),
+            Id::SettingsSelectOnLaunch,
+            Toggle {
+                label: if on { "On" } else { "Off" }.into(),
+            },
+        )
+        .role(crate::control::SizeRole::Fill)
+        .lit(on),
+        Message::Settings(Action::SetSelectOnLaunch(!on)),
+    );
+    labelled(app, "Select on Launch", switch)
 }
 
 /// The Display tab: the Zoom, the Theme and the Meter, one to a row.
@@ -241,6 +283,7 @@ pub(crate) fn view(app: &App, shown: Tab) -> Element<'_, Message> {
     let body = match shown {
         Tab::Midi => crate::remote::tab(app),
         Tab::Display => display_tab(app),
+        Tab::Launch => launch_tab(app),
     };
     let theme = app.theme;
     // The title strip: "Settings" and Close, with room over and under the button. Its top corners follow the
@@ -477,7 +520,9 @@ mod tests {
         let grid = window.app.selection.cell;
         for (key, expected) in [
             (Named::ArrowDown, Tab::Display),
-            (Named::ArrowDown, Tab::Display),
+            (Named::ArrowDown, Tab::Launch),
+            (Named::ArrowDown, Tab::Launch),
+            (Named::ArrowUp, Tab::Display),
             (Named::ArrowUp, Tab::Midi),
             (Named::ArrowUp, Tab::Midi),
         ] {
@@ -520,12 +565,17 @@ mod tests {
         let _ = app.remote.set_remote("Keys".into(), true);
         let port = crate::remote::switch("Keys", true, false).id;
         let close = option_id("settings-close");
-        let tabs = [Tab::Midi.id(), Tab::Display.id()];
+        let tabs = Tab::ALL.map(Tab::id);
         let options = ["settings-zoom", "settings-theme", "settings-meter"].map(option_id);
+        let launch = [option_id("settings-select-on-launch")];
         let mut window = Window::new(app);
         window.chord(Key::Character(",".into()), Modifiers::COMMAND);
         let set = window.app.project().clone();
-        for (tab, own) in [(Tab::Display, &options[..]), (Tab::Midi, &[port][..])] {
+        for (tab, own) in [
+            (Tab::Display, &options[..]),
+            (Tab::Launch, &launch[..]),
+            (Tab::Midi, &[port][..]),
+        ] {
             window.rest();
             window.click(window.bounds(tab.id()).center());
             let round: Vec<_> = tabs.iter().chain(own).chain([&close]).copied().collect();
@@ -564,12 +614,12 @@ mod tests {
             }
             window.key(Key::Named(Named::Enter));
         };
-        // Display's own controls and Close stand between its tab and MIDI's.
+        // The Launch tab, Display's own controls and Close stand between its tab and MIDI's.
         press(&mut window, 1);
         assert_eq!(window.app.overlay, Some(Overlay::Settings(Tab::Display)));
-        press(&mut window, 5);
+        press(&mut window, 6);
         assert_eq!(window.app.overlay, Some(Overlay::Settings(Tab::Midi)));
-        press(&mut window, 2);
+        press(&mut window, 3);
         let switch = crate::remote::switch("Keys", true, false).id;
         assert_eq!(window.app.control_focus.current(), Some(switch));
         let saved = std::fs::read_to_string(&file.0).unwrap();
@@ -696,7 +746,7 @@ mod tests {
 
     #[test]
     fn the_display_tab_follows_midi_and_offers_all_three_kinds() {
-        assert_eq!(Tab::ALL, [Tab::Midi, Tab::Display]);
+        assert_eq!(Tab::ALL, [Tab::Midi, Tab::Display, Tab::Launch]);
         assert_eq!(Tab::Display.label(), "Display");
         let mut app = app();
         let _ = crate::update::update(&mut app, Message::Settings(Action::ChooseTab(Tab::Display)));
@@ -805,6 +855,34 @@ mod tests {
         assert_eq!(app.engine.meter_kind(), MeterKind::AddressBands);
         assert_eq!(app.status.errors_reported(), 1, "the status bar reports it");
         assert!(!app.is_dirty());
+    }
+
+    #[test]
+    fn select_on_launch_is_on_at_first_and_its_switch_is_remembered() {
+        use crate::device_chain::typing_tests::Window;
+        let file = File::new("launch");
+        let mut app = app();
+        app.remote.use_settings_file(file.0.clone()).unwrap();
+        assert!(app.remote.select_on_launch(), "no file yet");
+        app.open_overlay(Overlay::Settings(Tab::Launch));
+        let mut window = Window::new(app);
+        let switch = option_id("settings-select-on-launch");
+        for on in [false, true, false] {
+            window.rest();
+            window.click(window.bounds(switch).center());
+            assert_eq!(window.app.remote.select_on_launch(), on);
+            assert_eq!(
+                window.app.overlay,
+                Some(Overlay::Settings(Tab::Launch)),
+                "the pane stays open"
+            );
+            // A restart reads the same file.
+            let mut again = self::app();
+            again.remote.use_settings_file(file.0.clone()).unwrap();
+            assert_eq!(again.remote.select_on_launch(), on);
+        }
+        assert!(!window.app.is_dirty(), "it is no part of the set");
+        assert_eq!(window.app.status.errors_reported(), 0);
     }
 
     #[test]

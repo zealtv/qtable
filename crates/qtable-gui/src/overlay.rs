@@ -189,12 +189,13 @@ fn still_valid(app: &App, overlay: &Overlay) -> bool {
             MenuTarget::UseDefinition(id) => {
                 project.device(*id).is_some_and(|(_, d)| d.is_surface())
             }
+            MenuTarget::Script(clip, _) => crate::script_tab::menu::valid(app, *clip),
             MenuTarget::Header(owner) => project.track_capabilities(*owner).is_some(),
             MenuTarget::Scene(id) => project.scenes.iter().any(|s| s.id == *id),
             MenuTarget::Receiver(node) => app.receivers.offers_for(node).is_some(),
             MenuTarget::ReceiverApp(id) => app.receivers.app(id).is_some(),
             MenuTarget::Preset(item) => app.presets.holds(item),
-            MenuTarget::Ground => true,
+            MenuTarget::Ground | MenuTarget::Reference(_) => true,
         },
         Overlay::SectionsMenu | Overlay::Settings(_) | Overlay::MonitorMessage(_) => true,
         Overlay::Dropdown(dropdown) => dropdown.owner.still_valid(app),

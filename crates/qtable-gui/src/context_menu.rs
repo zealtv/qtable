@@ -64,8 +64,15 @@ pub(crate) enum MenuTarget {
     Receiver(crate::browser::receivers::NodeRef),
     /// The Browser row of an app that takes OSC and serves no namespace.
     ReceiverApp(crate::browser::receivers::apps::AppRef),
-    /// A device's row in the Browser, or a folder or a preset under one.
+    /// A device's row in the Browser, a folder or a preset under one, or a row of the scripts.
     Preset(crate::browser::Item),
+    /// A row of the Browser's Reference.
+    Reference(&'static qtable_engine::script::reference::Entry),
+    /// The text of a clip's script.
+    Script(
+        qtable_engine::model::ClipId,
+        Option<crate::control::tall_text::Letter>,
+    ),
     /// The grid's empty ground: under the clips, right of the tracks and round the outputs.
     Ground,
 }
@@ -293,9 +300,8 @@ pub(crate) fn slot_entries(
             "Activate Clip"
         }),
         stop_entry(true),
-        Entry::Separator,
-        clip_palette(current),
     ]);
+    entries.extend([Entry::Separator, clip_palette(current)]);
     entries
 }
 
@@ -657,6 +663,8 @@ pub(crate) fn current_entries(app: &App, target: MenuTarget) -> Vec<Entry> {
         MenuTarget::Receiver(node) => crate::browser::receivers::menu::entries(app, &node),
         MenuTarget::ReceiverApp(id) => crate::browser::receivers::apps::menu_entries(&id),
         MenuTarget::Preset(item) => crate::browser::presets::menu_entries(app, &item),
+        MenuTarget::Reference(entry) => crate::browser::reference::menu_entries(app, entry),
+        MenuTarget::Script(clip, letter) => crate::script_tab::menu::entries(app, clip, letter),
         MenuTarget::Ground => ground_entries(),
     }
 }

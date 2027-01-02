@@ -2,7 +2,7 @@
 use super::{
     CELL_H, CLIP_NAME_INSET, Cell, CellStatus, GAP, Grid, HINT_INSET, HINT_LINE_H, Master,
     PROGRESS_H, SCENE_NAME_INSET, SCENE_NUMBER_INSET, SCENE_NUMBER_ROOM, SELECTION_OUTLINE,
-    THIN_OUTLINE, cache,
+    THIN_OUTLINE, cache, script_mark,
 };
 
 use crate::control::pixels::Frame;
@@ -401,7 +401,7 @@ pub(super) fn grid_overlay(g: &Grid<'_>, frame: &mut Frame) {
     }
 }
 
-fn clip_slot(
+pub(super) fn clip_slot(
     theme: &Theme,
     frame: &mut Frame,
     cell: &Cell<'_>,
@@ -411,8 +411,12 @@ fn clip_slot(
 ) {
     let area = slot(frame, at, width);
     // A column too narrow for names keeps the launch buttons alone.
-    let room = if super::narrow::Fit::at(width).shows(super::narrow::Part::ClipNames) {
-        width - CELL_H - 2.0 * CLIP_NAME_INSET
+    let named = super::narrow::Fit::at(width).shows(super::narrow::Part::ClipNames);
+    let script = cell.script.filter(|_| named);
+    let room = if named {
+        // The name gives way to a script's mark.
+        let right = script.map_or(CLIP_NAME_INSET, script_mark::Mark::width);
+        (width - CELL_H - CLIP_NAME_INSET - right).max(0.0)
     } else {
         0.0
     };
@@ -431,6 +435,9 @@ fn clip_slot(
             theme.deactivated_clip_foreground,
             false,
         );
+        if let Some(mark) = script {
+            script_mark::draw(frame, theme, area, mark, theme.deactivated_clip_foreground);
+        }
     } else if let Some(clip) = &cell.clip {
         let base = colour(clip.colour);
         rect(frame, area, base);
@@ -454,6 +461,9 @@ fn clip_slot(
             ink_on(theme, base),
             false,
         );
+        if let Some(mark) = script {
+            script_mark::draw(frame, theme, area, mark, ink_on(theme, base));
+        }
     } else {
         rect(frame, area, theme.slot_background);
         if cell.stop_button {

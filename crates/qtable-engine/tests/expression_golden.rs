@@ -256,6 +256,7 @@ fn draws() -> Vec<Draw> {
             tie: i % 2,
             count: i,
             time: Default::default(),
+            row: Default::default(),
         })
         .collect()
 }

@@ -19,6 +19,7 @@ use std::time::Instant;
 ///   barriers, and so is any earlier event on the same output or of the same voice: the planner
 ///   rebuilds a voice's next event as each one is consumed, so a voice keeps its order, including
 ///   a voice routed to several outputs.
+/// - A script's message waits for the frame, and is passed.
 pub(super) fn turn_index(
     pending: &VecDeque<DueEvent>,
     now: Instant,
@@ -36,7 +37,9 @@ pub(super) fn turn_index(
             PlannedAction::Send { output, .. } if !sending_to(*output) => {
                 return (!passed_voices.contains(&event.voice)).then_some(index);
             }
-            PlannedAction::Automate { .. } if index == 0 => return Some(0),
+            // It takes no turn here, and holds nobody back: it is counted apart from its clip's hits.
+            PlannedAction::Script { .. } => {}
+            PlannedAction::Automate { .. } if passed_voices.is_empty() => return Some(index),
             PlannedAction::Run { .. } => {
                 let passes = !passed_jump && !passed_voices.contains(&event.voice);
                 return passes.then_some(index);
@@ -137,8 +140,11 @@ impl Backlogs {
             if event.at > now {
                 break;
             }
-            let PlannedAction::Send { output, .. } = event.action else {
-                break;
+            let output = match event.action {
+                PlannedAction::Send { output, .. } => output,
+                // A hit passes it.
+                PlannedAction::Script { .. } => continue,
+                _ => break,
             };
             let blocked = passed
                 .iter()
@@ -493,5 +499,46 @@ mod tests {
         let replanned: VecDeque<_> = pending.iter().cloned().collect();
         b.close_drained(&replanned);
         assert!(b.is_open());
+    }
+
+    fn script(at: Instant, output: TrackId, voice: u64) -> DueEvent {
+        let output = Some(output);
+        event(at, PlannedAction::Script { output, ramp: None }, voice)
+    }
+
+    /// Between a frame's packets a script's message waits, and is passed, by its own clip's hit too. It
+    /// never lets one pass what it couldn't pass without it.
+    #[test]
+    fn a_hit_passes_a_script_s_message_while_a_frame_is_part_way_out() {
+        let now = Instant::now();
+        assert_eq!(turn(vec![script(now, B, 1)], now), None);
+        let pending = vec![script(now, B, 1), script(now, A, 2), send(now, B, 1)];
+        assert_eq!(turn(pending, now), Some(2));
+        let pending = vec![send(now, A, 1), script(now, B, 2), send(now, B, 3)];
+        assert_eq!(turn(pending, now), Some(2));
+        let pending = vec![send(now, A, 1), script(now, B, 2), send(now, B, 1)];
+        assert_eq!(turn(pending, now), None);
+        let stop = event(now, PlannedAction::StopTrack(TrackId(1)), 0);
+        let pending = vec![script(now, B, 1), stop, send(now, B, 2)];
+        assert_eq!(turn(pending, now), None);
+    }
+
+    /// Nor does it take a turn among the backlogs, or open one.
+    #[test]
+    fn a_backlog_s_turns_leave_a_script_s_message_where_it_is() {
+        let t = Instant::now();
+        let us = |n| t + Duration::from_micros(n);
+        let pending: VecDeque<_> = vec![script(us(100), A, 1)].into();
+        assert!(!backlogs(&pending, us(495)).is_open());
+        let pending: VecDeque<_> = vec![
+            send(us(137), A, 1),
+            script(us(140), B, 1),
+            script(us(150), A, 2),
+            send(us(500), B, 3),
+        ]
+        .into();
+        let b = backlogs(&pending, us(495));
+        assert_eq!(b.index(&pending, us(496)), None);
+        assert_eq!(b.index(&pending, us(500)), Some(3));
     }
 }

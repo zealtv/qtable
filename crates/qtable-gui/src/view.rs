@@ -43,6 +43,7 @@ pub(crate) fn view(app: &App) -> Element<'_, Message> {
             rename: crate::clip_actions::rename_editor(app),
             name_editor: crate::header_actions::rename_editor(app),
             focused: app.control_focus.current(),
+            select_on_launch: app.remote.select_on_launch(),
             scene_viewport: Some(app.scene_follow.viewport()),
         },
     );
@@ -123,11 +124,17 @@ pub(crate) fn clip_view(app: &App) -> Element<'_, Message> {
         _ => inspector::view(
             app.project(),
             crate::detail_switch::shown_clip(app).map(|s| (s.track, s.slot)),
-            &app.drafts.values,
-            &app.drafts.errors,
+            (&app.drafts.values, &app.drafts.errors),
             (&app.clip_view, &app.detail_layout),
             app.controls(),
             app.remote.show_other_envelopes(),
+            crate::script_tab::Shown {
+                state: &app.scripts,
+                covered: app.overlay.is_some(),
+                blink_on: grid::blink_phase(app.tick_count),
+                highlight: app.remote.highlight_script(),
+                told: app.chrome.info_open,
+            },
         )
         .map(Message::Inspector),
     };

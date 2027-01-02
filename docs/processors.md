@@ -46,6 +46,7 @@ remembers each output apart.
 | Another range for one venue or one receiver, or for a Surface you'd rather not edit | A **Remap** on that track, group or output |
 | Another range for typed messages, Triggers rows or Particles | A **Remap**. For one message you typed, an expression does it too: `/x {surface.x * 1920}` |
 | Fewer messages from a control that jitters | Its **Threshold**. A Delivery drops only exact repeats |
+| No messages from a control that others only read | Its **Send Mode**, Off. It keeps its value, and `{surface.key}` reads it |
 | Fewer repeats from anything else | **Changes Only**, on a Delivery |
 | Every control's value said again on a clock | The output's **Refresh** |
 | A change said again straight away, in case it got lost | **Resend**, on a Delivery |

@@ -984,7 +984,7 @@ pub(crate) fn reveal_source(app: &mut App, source: qtable_engine::source::Source
     let scroll = !app.chrome.detail_open || shown_track(app) != Some(track);
     app.close_overlay();
     match source {
-        Source::Clip { clip, .. } => {
+        Source::Clip { clip, .. } | Source::Script { clip, .. } => {
             let Some(slot) = app.project().track(track).and_then(|t| {
                 t.slots
                     .iter()

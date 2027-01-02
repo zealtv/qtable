@@ -69,16 +69,18 @@ fn device(library: &Library, kind: NewDevice) -> &PresetFolder {
     &library.devices.iter().find(|(k, _)| *k == kind).unwrap().1
 }
 
+mod scripts;
+
 #[test]
 fn every_device_with_presets_has_a_folder_and_a_missing_library_is_an_empty_one() {
-    let library = scan_over(Some(Path::new("/nowhere/at/all")), &[]);
+    let library = scan_over(Some(Path::new("/nowhere/at/all")), &[], &[]);
     assert_eq!(
         drawn(&library),
         "Control Surface/\nTriggers/\nParticles/\nRemap/\n"
     );
     assert!(library.devices.iter().all(|(_, folder)| folder.is_empty()));
     assert_eq!(library.unreadable, []);
-    assert_eq!(scan_over(None, &[]), library);
+    assert_eq!(scan_over(None, &[], &[]), library);
 }
 
 #[test]
@@ -90,7 +92,7 @@ fn the_users_tree_lies_over_the_shipped_one_and_a_file_of_theirs_replaces_a_ship
     scratch.file("Control Surface/bopOS/Rows/Seat.qpreset");
     // The same name in another folder replaces nothing.
     scratch.file("Particles/Old/Drift.qpreset");
-    let library = scan_over(Some(&scratch.0), SOME);
+    let library = scan_over(Some(&scratch.0), SOME, &[]);
     assert_eq!(
         drawn(&library),
         "\
@@ -119,7 +121,7 @@ Remap/
         desk.path,
         Some(device_folder(&scratch.0, NewDevice::Surface).join("Desk"))
     );
-    let shipped_only = scan_over(None, SOME);
+    let shipped_only = scan_over(None, SOME, &[]);
     let desk = &device(&shipped_only, NewDevice::Surface).folders[0];
     assert_eq!((desk.name.as_str(), &desk.path), ("Desk", &None));
 }
@@ -142,7 +144,7 @@ fn only_preset_files_are_listed_and_an_empty_folder_is_kept() {
         scratch.file(place);
     }
     fs::create_dir_all(scratch.0.join("Presets/Triggers/Later")).unwrap();
-    let library = scan_over(Some(&scratch.0), &[]);
+    let library = scan_over(Some(&scratch.0), &[], &[]);
     assert_eq!(
         drawn(&library),
         "Control Surface/\nTriggers/\n Later/\n Cues\n Loud\nParticles/\nRemap/\n"
@@ -158,7 +160,7 @@ fn a_linked_folder_is_followed_but_not_round_a_loop() {
     let triggers = scratch.0.join("Presets/Triggers");
     std::os::unix::fs::symlink(triggers.join("Real"), triggers.join("Linked")).unwrap();
     std::os::unix::fs::symlink(&triggers, triggers.join("Real/Up")).unwrap();
-    let library = scan_over(Some(&scratch.0), &[]);
+    let library = scan_over(Some(&scratch.0), &[], &[]);
     let expected = "\
 Control Surface/
 Triggers/
@@ -179,7 +181,7 @@ fn a_folder_that_cannot_be_read_says_so() {
     let scratch = Scratch::new("unreadable");
     // A file where the device's folder should be.
     let place = scratch.file("Triggers");
-    let library = scan_over(Some(&scratch.0), SOME);
+    let library = scan_over(Some(&scratch.0), SOME, &[]);
     assert_eq!(library.unreadable.len(), 1);
     assert_eq!(library.unreadable[0].0, place);
     assert!(!library.unreadable[0].1.is_empty());
@@ -289,7 +291,7 @@ fn saves_of_one_name_at_one_time_each_keep_a_file() {
                 });
             }
         });
-        let library = scan_over(Some(&scratch.0), &[]);
+        let library = scan_over(Some(&scratch.0), &[], &[]);
         let saved = &device(&library, NewDevice::Surface).presets;
         assert_eq!(saved.len(), round * AT_ONCE);
         assert!(saved.iter().all(|file| file.read().unwrap() == preset));
@@ -310,7 +312,7 @@ fn a_save_that_fails_leaves_no_file_with_its_name() {
 
 #[test]
 fn a_device_name_a_file_cannot_carry_is_made_one_it_can() {
-    let name = |name: &str| file_name(name, NewDevice::Surface);
+    let name = |name: &str| name_for_file(name, "Control Surface");
     assert_eq!(name("bopOS seat"), "bopOS seat");
     assert_eq!(name("v1.2"), "v1.2");
     assert_eq!(name("in/out: a\\b\n"), "in-out- a-b-");
@@ -331,14 +333,14 @@ fn a_device_name_a_file_cannot_carry_is_made_one_it_can() {
     assert_eq!(folder.presets.len(), 3, "{folder:?}");
 }
 
-/// Every file under `library/Presets`, by its place there without the extension.
-fn kept_presets(folder: &Path, above: &str, found: &mut Vec<String>) {
+/// Every file under `folder` that ends in `extension`, by its place there without it.
+fn kept_files(folder: &Path, above: &str, extension: &str, found: &mut Vec<String>) {
     for entry in fs::read_dir(folder).unwrap() {
         let path = entry.unwrap().path();
         let name = path.file_name().unwrap().to_str().unwrap();
         if path.is_dir() {
-            kept_presets(&path, &format!("{above}{name}/"), found);
-        } else if let Some(name) = name.strip_suffix(".qpreset") {
+            kept_files(&path, &format!("{above}{name}/"), extension, found);
+        } else if let Some(name) = name.strip_suffix(extension) {
             found.push(format!("{above}{name}"));
         }
     }
@@ -348,7 +350,7 @@ fn kept_presets(folder: &Path, above: &str, found: &mut Vec<String>) {
 fn every_kept_preset_ships_loads_in_the_current_format_and_places_on_a_track() {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("library/Presets");
     let mut kept = Vec::new();
-    kept_presets(&folder, "", &mut kept);
+    kept_files(&folder, "", ".qpreset", &mut kept);
     kept.sort();
     let mut ships: Vec<_> = SHIPPED.iter().map(|preset| preset.path).collect();
     ships.sort_unstable();

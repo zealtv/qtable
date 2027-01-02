@@ -122,7 +122,9 @@ fn apply_view(app: &mut App, action: qtable_remote::ViewAction) -> Option<Comman
             let launched = app.project().scenes.get(row)?.id;
             // Live's "Select Next Scene on Launch" (on by default; Session View manual: the
             // scene below a launched scene is selected as the next to be launched). It acts as
-            // the press lands, not at the quantized launch, and stops at the last scene.
+            // the press lands, not at the quantized launch, and stops at the last scene. Live keeps
+            // it apart from Select on Launch, and so does this: it moves on with that off too, or
+            // one button could not play a set from top to bottom.
             if let Some(next) = app.project().scenes.get(row + 1).map(|scene| scene.id) {
                 super::grid_actions::update(app, grid::Action::SelectScene(next));
             }
@@ -139,9 +141,13 @@ fn apply_view(app: &mut App, action: qtable_remote::ViewAction) -> Option<Comman
 }
 
 /// Mapped slots operate the same selection as a cell click. The scene highlight
-/// derives from this cell, while the Detail View shows the launched clip.
+/// derives from this cell, while the Detail View shows the launched clip. With Select on Launch
+/// off they touch nothing in the window, a pending "Move clip…" included: no click answered it.
 fn select_slot(app: &mut App, command: &Command) {
     use crate::{grid, selection::ColumnOwner};
+    if !app.remote.select_on_launch() {
+        return;
+    }
     let action = match *command {
         Command::LaunchClip { track, slot } => {
             // A controller launch is never the destination of an armed Move Clip action.

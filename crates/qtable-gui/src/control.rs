@@ -61,6 +61,9 @@ pub(crate) mod span;
 pub(crate) mod steady;
 pub(crate) mod step_key;
 pub(crate) mod swatches;
+// Not used yet: no page of text stands in the window so far.
+#[allow(dead_code)]
+pub(crate) mod tall_text;
 pub(crate) mod text_field;
 pub(crate) mod theme;
 pub(crate) mod time_axis;

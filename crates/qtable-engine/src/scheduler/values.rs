@@ -22,6 +22,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+pub(super) use super::automation::ScriptHold;
 use super::automation::{Automation, AutomationValue, ModulatedValues, WavePlace};
 #[cfg(any(test, feature = "dev-hooks"))]
 pub(super) use super::automation::{Motion, Offset, When};
@@ -108,6 +109,17 @@ impl Values {
         self.envelopes.write(target, value, at)
     }
 
+    /// One set by `voice`'s script at the musical instant `at`, which `script_hold` has let it: see
+    /// `Automation::write_by`.
+    pub fn write_by(&mut self, voice: u64, target: &FieldRef, value: f64, at: Instant) -> bool {
+        self.envelopes.write_by(Some(voice), target, value, at)
+    }
+
+    /// What `voice`'s script may do to `target` at `at`, and what it set there last.
+    pub fn script_hold(&self, voice: u64, target: &FieldRef, at: Instant) -> ScriptHold {
+        self.envelopes.script_hold(voice, target, at)
+    }
+
     /// The instant a write at `at` is stamped with: later where something newer already stands. A
     /// line that writes reads there too, so it sees the lines above it.
     pub fn write_instant(&self, at: Instant) -> Instant {
@@ -137,6 +149,11 @@ impl Values {
     #[cfg(test)]
     pub fn write_log_len(&self) -> usize {
         self.envelopes.write_log_len()
+    }
+
+    #[cfg(test)]
+    pub fn write_log_copied(&self) -> usize {
+        self.envelopes.write_log_copied()
     }
 
     /// Each control written since `mark`, with the stamp of its last write.

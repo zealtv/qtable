@@ -1008,7 +1008,8 @@ fn each_tab_has_its_own_help() {
         [
             crate::info::Id::EditorTabEvents,
             crate::info::Id::EditorTabEnvelopes,
-            crate::info::Id::EditorTabOverview
+            crate::info::Id::EditorTabOverview,
+            crate::info::Id::EditorTabScript,
         ]
     );
     for tab in EditorTab::ALL {

@@ -276,3 +276,58 @@ fn frames_with_a_row_selected() {
         }
     }
 }
+
+/// What a script lit as it plays costs: a page of 32 rows, with Highlight on and off in turn. Every row's step shows,
+/// and a quarter of the rows hit in each frame, so about half the page's messages fade at once. `frames_of_a_lit_script`
+/// runs it.
+///
+/// wgpu waits for a Mac's card in sleeps of 1 ms, which hide a smaller difference, so the window takes forty heights in
+/// turn, the same for both, and the means compare.
+#[test]
+#[ignore = "a measurement, not a check: see the module's comment for how to run it"]
+fn frames_of_a_lit_script() {
+    use crate::script_tab::pretend;
+    use std::time::Duration;
+    let mut arms = [true, false].map(|on| {
+        let mut window = scripts::busy();
+        let _ = window.app.remote.set_highlight_script(on);
+        window.renderer = gpu();
+        window
+    });
+    let (track, slot) = scenes::first_clip(&arms[0].app);
+    let clip = arms[0].app.project().clip(track, slot).unwrap().id;
+    // The rows' lines: every other has a second message under it.
+    let lines: Vec<u16> = (0..32u16).map(|n| 1 + n + n.div_ceil(2)).collect();
+    println!("\n{TURNS} turns of {FRAMES} frames each; milliseconds, mean: on, off");
+    for turn in 0..=TURNS {
+        let mut spent = [[0.0; 3]; 2];
+        for frame in 0..FRAMES {
+            let hits = lines.iter().enumerate().map(|(row, line)| {
+                let ago = ((row + frame) % 16) as u64 * 33;
+                (*line, (frame % 5) as u16, Duration::from_millis(ago))
+            });
+            let hits: Vec<_> = hits.collect();
+            for (arm, window) in arms.iter_mut().enumerate() {
+                window.resize(Size::new(1700.0, 1100.0 + (frame * 10) as f32));
+                let started = Instant::now();
+                pretend(&mut window.app, clip, BeatTime(frame as u64 * 64), &hits);
+                let heard = started.elapsed().as_secs_f64() * 1e3;
+                let started = Instant::now();
+                window.picture(SCALE);
+                let all = started.elapsed().as_secs_f64() * 1e3;
+                let build = window.built.as_secs_f64() * 1e3;
+                for (sum, one) in spent[arm].iter_mut().zip([heard, build, all - build]) {
+                    *sum += one / FRAMES as f64;
+                }
+            }
+        }
+        // The first turn warms the caches up.
+        if turn > 0 {
+            let [on, off] = spent;
+            println!(
+                "turn {turn}: hearing {:.3}, {:.3}   build {:.3}, {:.3}   render {:.2}, {:.2}",
+                on[0], off[0], on[1], off[1], on[2], off[2]
+            );
+        }
+    }
+}

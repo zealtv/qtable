@@ -146,6 +146,7 @@ fn master_feedback_only_hits_scene_triangles_and_stop_all() {
             moved: Default::default(),
             revision: 0,
             focused: None,
+            select_on_launch: true,
         };
         let y = HEADER_H;
         assert_eq!(

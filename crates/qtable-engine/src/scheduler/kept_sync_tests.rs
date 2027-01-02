@@ -15,6 +15,8 @@ use super::*;
 use crate::edit::{self, DefinitionEdit, ProjectEdit};
 use crate::model::*;
 
+mod scripts;
+
 /// Its clip writes; the next two play envelopes; the last holds numbers no lane drives.
 const STRIPS: [TrackId; 4] = [TrackId(1), TrackId(2), TrackId(3), TrackId(4)];
 const NUMBERS: usize = 6;
@@ -84,6 +86,10 @@ enum Act {
     SyncLfo(usize),
     /// The switch of one of its rows.
     RowLfo(usize),
+    /// What the script of a clip says.
+    Script(usize, usize),
+    /// A lane taken out of its clip.
+    Unlane(usize, usize),
     /// Nothing: a set sent again.
     Same,
 }
@@ -143,7 +149,7 @@ fn act() -> impl Strategy<Value = Act> {
         2 => strip().prop_map(Act::Solo),
         2 => (strip(), 0usize..3).prop_map(|(on, to)| Act::To(on, to)),
         2 => (0usize..2, -60.0f64..60.0).prop_map(|(on, ms)| Act::OutputDelay(on, ms)),
-        1 => (strip(), number(), 0usize..3).prop_map(|(on, n, mode)| Act::Mode(on, n, mode)),
+        1 => (strip(), number(), 0..SendMode::ALL.len()).prop_map(|(on, n, mode)| Act::Mode(on, n, mode)),
         2 => (strip(), -60.0f64..60.0).prop_map(|(on, ms)| Act::Delay(on, ms)),
         1 => strip().prop_map(Act::Expand),
         2 => strip().prop_map(Act::Switch),
@@ -386,6 +392,14 @@ fn edit(p: &mut Project, act: Act) -> Option<()> {
                 .find(|lane| lane.message().is_some())?;
             let key = lane.message()?.key.clone();
             *lane = Lane::Message(MessageLane::parse(key, LINES[text]).ok()?);
+        }
+        Act::Script(strip, text) => scripts::write(p, strip, text)?,
+        Act::Unlane(strip, number) => {
+            let at = place(p, strip)?;
+            let target = nth_envelope(p, at, number)?.target.clone();
+            let clip = p.tracks[at].slots[0].clip.as_mut()?;
+            let on = |lane: &Lane| lane.envelope().is_some_and(|lane| lane.target == target);
+            clip.lanes.retain(|lane| !on(lane));
         }
         Act::Loop(strip, half) => {
             let at = place(p, strip)?;

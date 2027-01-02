@@ -125,6 +125,7 @@ fn main_buttons_claim_scene_stop_all_and_follow_actions() {
         moved: Default::default(),
         revision: 0,
         focused: None,
+        select_on_launch: true,
     };
     assert_eq!(
         master.control_at(Point::new(5.0, 5.0)),

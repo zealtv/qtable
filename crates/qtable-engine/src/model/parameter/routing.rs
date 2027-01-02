@@ -4,10 +4,11 @@ use super::*;
 
 impl Project {
     /// Where an enabled parameter is configured to send, whatever its source's Activator and
-    /// Solo: validation and notices read this, so muting never changes what a set may hold.
+    /// Solo: notices read this, and muting changes nothing in it. None for one whose Send Mode is
+    /// Off.
     pub fn parameter_recipients(&self, target: &ParameterRef) -> Vec<&Track> {
-        if !self.parameter(target).is_some_and(|p| p.enabled) || !self.parameter_has_address(target)
-        {
+        let sends = |p: ParameterInfo<'_>| p.enabled && p.output.send_mode.sends();
+        if !self.parameter(target).is_some_and(sends) || !self.parameter_has_address(target) {
             return Vec::new();
         }
         self.parameter_outputs(target.track)
@@ -87,7 +88,7 @@ impl Project {
 
     /// Where every parameter of `source` sends now, with what the track and the receiver decide
     /// for all of them: the address namespace and the delay. Empty while the source's valve is
-    /// shut. A parameter still needs to be enabled and have an address to use a route
+    /// shut. A parameter still needs to be enabled, have an address and not be Off to use a route
     /// (`parameter_recipients`); the rest is the same for each, so it is worked out once.
     pub(crate) fn parameter_routes(&self, source: TrackId) -> Vec<ParameterRoute> {
         self.open_outputs(source)
