@@ -63,7 +63,8 @@
 //! `{rand(0, 1.0)}` and `{100 + rand(0, 1.0) * 100}` on one beat move together. So the same expression in the same clip
 //! on the same beat sends the same value, on every lane and twice in one message (decided
 //! 2026-12-16, before v4.2 shipped expressions): `/{pick(0..48)}/opacity 0.5` and
-//! `/{pick(0..48)}/feedback 100` reach one box. The planner may build a packet again in
+//! `/{pick(0..48)}/feedback 100` reach one box. In a clip's script a spelling reaches no further than
+//! its row, whose key goes in with it ([`RowReads::draws`], decided 2027-01-02). The planner may build a packet again in
 //! look-ahead, or once per output, and gets the same value each time.
 //!
 //! A **reference** (decided 2026-12-20) reads a value instead of drawing one: `{surface.opacity}`
@@ -860,7 +861,7 @@ impl Expression {
     }
 
     /// What its draws are keyed on: for one call, its text, spaces outside quotes aside, so two
-    /// expressions spelled alike draw alike and any other spelling draws apart. Each call inside a
+    /// expressions spelled alike draw alike, in a script those of one row's hit, and any other spelling draws apart. Each call inside a
     /// larger expression draws on its own spelling in the same way.
     pub fn key(&self) -> u64 {
         self.key

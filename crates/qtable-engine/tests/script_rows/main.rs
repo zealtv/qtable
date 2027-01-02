@@ -1,10 +1,11 @@
 //! Texts in rows, read and played through the script contract alone, as a host would: the limits, the
-//! chances, what is dropped, and damaged texts. The notation itself is held to its cases beside the
+//! chances, whose a draw is, what is dropped, and damaged texts. The notation itself is held to its cases beside the
 //! reader (`src/script/rows/cases_tests.rs`).
 use qtable_engine::model::{BeatTime, Draw, OscArgument};
 use qtable_engine::script::{Emit, Outputs, Program, Run, Stretch, Turn, read};
 use std::sync::Arc;
 
+mod draws;
 mod limits;
 mod playing;
 

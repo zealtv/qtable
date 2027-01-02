@@ -58,6 +58,7 @@ pub(crate) fn body<'a>(
         .of(clip.0)
         .placeholder(PLACEHOLDER)
         .colour(super::colour::colour, inks)
+        .edge(changed.edge)
         .marks(super::mistakes::marks(&theme, page, &changed))
         .lit(lights.lit(&theme, &changed))
         .completing(super::names::of(here, controls, &page.text))

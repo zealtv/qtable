@@ -14,10 +14,14 @@ pub enum RowValue {
     Float(f64, f64),
 }
 
-/// The reads a row's messages may take, as its marks settle them.
+/// What a row lends the expressions in it: the reads they may take, as its marks settle them, and what
+/// keeps their draws its own.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RowReads {
     pub value: RowValue,
+    /// The row's key ([`row_key`]), which every unnamed draw in it is keyed on beside its spelling
+    /// (decided 2027-01-02). 0 until the row's whole text is known, and where nothing will play it.
+    pub draws: u64,
 }
 
 impl RowReads {
@@ -25,8 +29,18 @@ impl RowReads {
     /// its messages are still checked for mistakes of their own.
     pub const UNKNOWN: Self = Self {
         value: RowValue::Whole(1, 1),
+        draws: 0,
     };
+
+    /// The key of an unnamed draw spelled as `call` says, in this row. It is settled as the text is read,
+    /// so a send works out nothing for it.
+    pub(super) fn draw_key(self, call: u64) -> u64 {
+        fold(ROW_TAG, [self.draws, call])
+    }
 }
+
+/// Keeps the draws of a row's calls apart from every other's.
+const ROW_TAG: u64 = 0x726f_7720_6472_6177;
 
 /// One of the reads only a row's hit has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,17 +72,17 @@ impl RowRead {
         }
     }
 
-    pub(super) fn ty(self, reads: RowReads) -> Type {
-        match (self, reads.value) {
+    pub(super) fn ty(self, value: RowValue) -> Type {
+        match (self, value) {
             (Self::Note, _) | (Self::Value, RowValue::Whole(..)) => Type::Int,
             (Self::Value, RowValue::Float(..)) | (Self::Length | Self::Level, _) => Type::Float,
         }
     }
 
-    pub(super) fn span(self, reads: RowReads) -> Span {
+    pub(super) fn span(self, value: RowValue) -> Span {
         match self {
             Self::Note => Span::Int(0, 127),
-            Self::Value => match reads.value {
+            Self::Value => match value {
                 RowValue::Whole(low, high) => Span::Int(i64::from(low), i64::from(high)),
                 RowValue::Float(low, high) => Span::Float(low, high),
             },
@@ -79,10 +93,10 @@ impl RowRead {
     }
 
     /// Its value for `hit`. A row whose marks lack one is refused when its text is read.
-    pub(super) fn value(self, reads: RowReads, hit: &RowHit) -> Value<'static> {
+    pub(super) fn value(self, value: RowValue, hit: &RowHit) -> Value<'static> {
         match self {
             Self::Note => Value::Int(hit.note),
-            Self::Value => match reads.value {
+            Self::Value => match value {
                 RowValue::Whole(..) => Value::Int(hit.value as i32),
                 RowValue::Float(..) => Value::Float(hit.value),
             },
@@ -108,6 +122,11 @@ impl Expression {
     /// of each hit.
     pub(crate) fn parse_in_row(text: &str, place: Place, row: RowReads) -> ModelResult<Self> {
         Self::parse_for(text, place, Some(row))
+    }
+
+    /// The same text, read for `row`.
+    pub(crate) fn again_in_row(&self, row: RowReads) -> ModelResult<Self> {
+        Self::parse_in_row(&self.text, self.place(), row)
     }
 
     /// The row it was read for, if it was read for one.
@@ -179,5 +198,28 @@ mod tests {
         let text = "x.x. x.?. chance 70 /hat 1\n/light 1";
         assert_eq!(row_key(text, 0), 0x4035_b285_2191_ad5e);
         assert_eq!(row_key(text, 1), 0x5f30_798e_2c80_f77f);
+    }
+
+    /// The same of its unnamed draws, and a name's key is what it is anywhere: each number worked out apart
+    /// from the code.
+    #[test]
+    fn a_rows_draw_keys_are_held() {
+        let text = "x /a {pick(1..9)}";
+        let key = |call: &str, alike| {
+            let draws = row_key(text, alike);
+            let row = RowReads {
+                draws,
+                ..RowReads::UNKNOWN
+            };
+            let read = Expression::parse_in_row(call, Place::Argument, row);
+            read.unwrap().key()
+        };
+        assert_eq!(key("pick(1..9)", 0), 0x7e36_e752_dcb8_c137);
+        assert_eq!(key("pick(1..9)", 1), 0x00f5_c522_23c6_377d);
+        for alike in [0, 1] {
+            assert_eq!(key("pick(1..9; k)", alike), 0x081a_5507_b4d6_8763);
+        }
+        let lane = Expression::parse("pick(1..9; k)", Place::Argument);
+        assert_eq!(lane.unwrap().key(), 0x081a_5507_b4d6_8763);
     }
 }

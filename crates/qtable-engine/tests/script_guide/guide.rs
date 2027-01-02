@@ -286,6 +286,29 @@ fn a_ramp_goes_up_over_three_bars_and_down_in_one() {
 }
 
 #[test]
+fn rows_draw_apart_and_a_name_has_them_draw_together() {
+    // On beats 0 and 2 of each bar both rows play.
+    let both = |line: &str| {
+        let all = play(&example(line), 64);
+        let (bass, bell) = (firsts(&all, "/bass"), firsts(&all, "/bell"));
+        assert_eq!((bass.len(), bell.len()), (32, 64));
+        let bell = bell.into_iter().step_by(2);
+        bass.into_iter().zip(bell).filter(|(a, b)| a == b).count()
+    };
+    let apart = both("x . x .   /bass {pick(36, 41, 43)}");
+    assert!((3..20).contains(&apart), "{apart} of 32");
+    assert_eq!(both("x . x .   /bass {pick(36, 41, 43; root)}"), 32);
+    // One row's two messages go to one lamp.
+    let all = play(&example("  /lamp/{pick(1..8)}/on 1"), 16);
+    let lamps: Vec<_> = all
+        .iter()
+        .filter_map(|(_, text)| text.split('/').nth(2))
+        .collect();
+    assert_eq!(lamps.len(), 32);
+    assert!(lamps.chunks(2).all(|pair| pair[0] == pair[1]), "{lamps:?}");
+}
+
+#[test]
 fn a_script_plays_at_once_on_its_defaults() {
     let all = play(&example("control tone 0.5"), 16);
     let hats = firsts(&all, "/hat");

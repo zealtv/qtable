@@ -1,7 +1,7 @@
 //! Which lines of a page differ from the text that sounds.
 use super::Page;
 use crate::control::tall_text::plain_ends;
-use qtable_engine::script::ControlLine;
+use qtable_engine::script::{ControlLine, reference::edge};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -17,6 +17,8 @@ pub(super) struct Changed {
     pub(super) lines: Vec<usize>,
     /// What its `control` lines declare.
     pub(super) controls: Vec<ControlLine>,
+    /// How many bytes of white space each of its rows opens with.
+    pub(super) edge: usize,
 }
 
 /// The answer for the page's text as it was at a revision: the view asks at every frame.
@@ -40,6 +42,7 @@ impl Memo {
                 None => lines(&page.plain, &text),
             },
             controls: super::controls::declared(&text),
+            edge: edge(&text).len(),
             text,
         });
         *held = Some((revision, changed.clone()));

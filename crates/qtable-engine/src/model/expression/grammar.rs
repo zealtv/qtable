@@ -427,7 +427,7 @@ pub(super) enum Node {
     HitCount,
     /// A read only a script's row has (decided 2027-01-01): `hit.note`, `hit.value`, `hit.length` or
     /// `hit.level`, from [`Draw::row`], with what the row's marks say of it.
-    Row(RowRead, RowReads),
+    Row(RowRead, RowValue),
     /// A time read (decided 2026-12-21): `clip.phase`, `clip.beat`, `set.beat` or `set.tempo`,
     /// from where the send falls ([`Draw::time`]).
     Time(TimeRead),
@@ -461,7 +461,8 @@ pub(super) struct Call {
     pub(super) function: Function,
     /// Drawn from the session's seed as well as the set's: different every engine start.
     pub(super) fresh: bool,
-    /// What its draws are keyed on: its own spelling ([`expression_key`]).
+    /// What its draws are keyed on: its draw name, or else its own spelling ([`expression_key`]), and in a
+    /// script its row with that ([`RowReads::draw_key`]).
     pub(super) key: u64,
     pub(super) body: Body,
     ty: Type,
@@ -600,7 +601,7 @@ impl Node {
             }
             Self::Apply(apply) => apply.eval(at),
             Self::HitCount => Some(Value::Int(i32::try_from(at.draw.count).unwrap_or(i32::MAX))),
-            Self::Row(read, reads) => Some(read.value(*reads, &at.draw.row)),
+            Self::Row(read, value) => Some(read.value(*value, &at.draw.row)),
             Self::Time(read) => finite(read.value(&at.draw.time)?),
             Self::Read { index, .. } => at.value(*index),
         }
@@ -778,7 +779,7 @@ impl Node {
             ),
             Self::Apply(apply) => apply.span(),
             Self::HitCount => Span::Int(0, i64::from(i32::MAX)),
-            Self::Row(read, reads) => read.span(*reads),
+            Self::Row(read, value) => read.span(*value),
             Self::Time(read) => time_span(*read),
             // Nothing bounds a parameter's value but its type (decided 2026-12-22): its own range
             // may be edited later, under a message already typed. A path variable's values bound
@@ -807,7 +808,7 @@ impl Node {
             Self::Binary(binary) => binary.ty,
             Self::Apply(apply) => apply.ty,
             Self::HitCount => Type::Int,
-            Self::Row(read, reads) => read.ty(*reads),
+            Self::Row(read, value) => read.ty(*value),
             Self::Time(_) => Type::Float,
             Self::Read { ty, .. } => *ty,
         }
@@ -1813,9 +1814,9 @@ impl<'a> Reader<'a> {
     /// The read `text` is, where its message may take it: [`hit_read`], or in a script one of its
     /// row's.
     fn read(&self, text: &str) -> Option<Node> {
-        let of_row = |row| {
+        let of_row = |row: RowReads| {
             let read = RowRead::ALL.into_iter().find(|read| read.text() == text)?;
-            Some(Node::Row(read, row))
+            Some(Node::Row(read, row.value))
         };
         hit_read(text).or_else(|| self.row.and_then(of_row))
     }
@@ -2573,8 +2574,13 @@ impl<'a> Reader<'a> {
             Node::Call(Box::new(Call {
                 function,
                 fresh,
-                // A draw name keys the call in place of its spelling (decided 2026-12-16).
-                key: named.map_or_else(|| call_key(raw), name_key),
+                // A draw name keys the call in place of its spelling (decided 2026-12-16), and in a script
+                // in place of its row too: an unnamed draw belongs to its row (decided 2027-01-02).
+                key: match (named, self.row) {
+                    (Some(name), _) => name_key(name),
+                    (None, Some(row)) => row.draw_key(call_key(raw)),
+                    (None, None) => call_key(raw),
+                },
                 body,
                 ty,
             })),

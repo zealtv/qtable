@@ -60,6 +60,7 @@ struct Bench {
     tree: Tree,
     size: Size,
     coloured: bool,
+    edge: usize,
     offers: bool,
     quiet: bool,
     points: bool,
@@ -75,6 +76,7 @@ impl Bench {
             tree: Tree::empty(),
             size: SIZE,
             coloured: false,
+            edge: 0,
             offers: false,
             quiet: false,
             points: false,
@@ -99,7 +101,8 @@ impl Bench {
             .on_menu(|at, _| Said::Menu(at))
             .quiet(self.quiet);
         if self.coloured {
-            page = page.colour(colour::colour, colour::inks(&LIVE_DARK));
+            let inks = colour::inks(&LIVE_DARK);
+            page = page.colour(colour::colour, inks).edge(self.edge);
         }
         if self.points {
             page = page.on_point(|_, at| Said::Point(at));

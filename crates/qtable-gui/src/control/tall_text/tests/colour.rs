@@ -11,7 +11,7 @@ thread_local! {
 }
 
 /// Marks before the message, what stands in braces, and a comment.
-pub(super) fn colour(line: &str) -> Vec<(Range<usize>, u8)> {
+pub(super) fn colour(line: &str, _: usize) -> Vec<(Range<usize>, u8)> {
     ASKED.set(ASKED.get() + 1);
     if line.starts_with("--") {
         return vec![(0..line.len(), 2)];
@@ -69,6 +69,12 @@ fn an_edit_colours_from_its_line_to_the_last_in_sight_and_a_frame_none() {
     assert_eq!(asked(), 5);
     bench.chord("z", Modifiers::COMMAND);
     assert_eq!(asked(), 5);
+    // Where every line comes to open further in, all in sight, and once.
+    bench.edge = 2;
+    bench.send(redraw.clone());
+    assert_eq!(asked(), 12);
+    bench.send(redraw);
+    assert_eq!(asked(), 0);
 }
 
 #[test]

@@ -59,9 +59,12 @@ fn every_entry_reads_plays_and_is_found_in_its_own_example() {
             program.notices()
         );
         assert!(!play(&text, 16).is_empty(), "{text}\nsends nothing");
-        let mut found = told(&text).into_iter().flat_map(|(.., found)| found);
+        let found = told(&text).into_iter().flat_map(|(.., found)| found);
+        // A line itself is told past its end.
+        let ends = text.split('\n').enumerate();
+        let ends = ends.filter_map(|(line, typed)| at(&text, line, typed.len()));
         assert!(
-            found.any(|found| found.entry == entry),
+            found.chain(ends).any(|found| found.entry == entry),
             "{form} isn't found in\n{text}"
         );
     }
@@ -93,19 +96,14 @@ fn the_lists_hold_every_chord_and_scale() {
     );
 }
 
-/// Every word, mark and message of what ships is told; only the gaps of a line of words alone aren't.
+/// Every word, mark and message of what ships is told, and every gap.
 #[test]
 fn every_letter_of_the_shipped_scripts_is_told() {
     for file in shipped::examples() {
         let text = shipped::text(&file.name);
         for (line, column, found) in told(&text) {
             let typed = text.split('\n').nth(line).unwrap();
-            let gap = typed[column..].starts_with(' ');
-            assert!(
-                found.is_some() || gap,
-                "{}: {typed:?} at {column}",
-                file.name
-            );
+            assert!(found.is_some(), "{}: {typed:?} at {column}", file.name);
         }
     }
 }
@@ -122,39 +120,28 @@ fn forms(text: &str, line: usize) -> Vec<&'static str> {
 
 #[test]
 fn each_part_of_a_line_is_told_as_what_it_is() {
-    const ROW: &str = "marks  words  /message";
     const PATH: &str = "/path values";
     let one = |text| forms(text, 0);
-    assert_eq!(one("x*5 /a"), ["x", "x*5", ROW, PATH]);
-    assert_eq!(one("xX_ /a"), ["x", "X", "_", ROW, PATH]);
+    assert_eq!(one("x*5 /a"), ["x", "x*5", PATH]);
+    assert_eq!(one("xX_ /a"), ["x", "X", "_", PATH]);
     assert_eq!(
         one("(c.7 0>1)*2"),
-        ["(x x)", "c.754", ROW, "0>1", "(x x)", "x*5"]
+        ["(x x)", "c.754", "0>1", "(x x)", "x*5"]
     );
     assert_eq!(
         one("x in 4 chance {hit.n}"),
-        ["x", ROW, "in 8", ROW, "chance 70", "hit.n", "chance 70"]
+        ["x", "in 8", "chance 70", "hit.n", "chance 70"]
     );
-    assert_eq!(one("in 8  swing 1/3"), ["in 8", "none", "swing 1/3"]);
+    assert_eq!(one("in 8  swing 1/3"), ["in 8", "swing 1/3"]);
     assert_eq!(
         one("x surface.gain = ms(1) -- {x}"),
-        [
-            "x",
-            ROW,
-            "surface.key = value",
-            "ms(beats)",
-            "surface.key = value",
-            "-- words"
-        ]
+        ["x", "surface.key = value", "ms(beats)", "-- words"]
     );
-    assert_eq!(one("beat = x"), ["name = marks", ROW, "x"]);
-    assert_eq!(one("x on 3 /a"), ["x", ROW, "on", ROW, "none", ROW, PATH]);
+    assert_eq!(one("beat = x"), ["name = marks", "x"]);
+    assert_eq!(one("x on 3 /a"), ["x", "on", "none", PATH]);
     // Half typed, or wrong, is no matter: what can be placed is told, and nothing else.
-    assert_eq!(one("x qq {"), ["x", ROW, "none", ROW, "{ }"]);
-    assert_eq!(
-        one("x /a {ms(hit.le"),
-        ["x", ROW, PATH, ROW, "{ }", "ms(beats)", "{ }"]
-    );
+    assert_eq!(one("x qq {"), ["x", "none", "{ }"]);
+    assert_eq!(one("x /a {ms(hit.le"), ["x", PATH, "{ }", "ms(beats)"]);
     assert_eq!(one("gain += 1"), ["none"]);
     assert_eq!(
         forms("x\n  /a {hit.n}", 1),
@@ -176,6 +163,154 @@ fn each_part_of_a_line_is_told_as_what_it_is() {
         assert_eq!(forms(&text, 0), [text.as_str()]);
     }
     assert_eq!(one("control"), ["control tone 0.5"]);
+}
+
+/// A pointer that goes along a line is told a new thing only at a new word: no gap brings up the line between two.
+#[test]
+fn a_gap_is_told_as_the_word_before_it() {
+    const ROW: &str = "marks  words  /message";
+    const PATH: &str = "/path values";
+    let melody = "1 3 5 7 12 7 5 3  in 2  over ch  /note {hit.note} {ms(hit.length)}";
+    let told = [
+        "1  0.25",
+        "in 8",
+        "over changes",
+        PATH,
+        "{ }",
+        "hit.note",
+        "{ }",
+        "ms(beats)",
+        "hit.length",
+        "ms(beats)",
+        "{ }",
+    ];
+    let text = format!(
+        "ch = Dm7 F  in 2\nkey d minor\n{melody}\nline = {melody}\nx /a\n  /b   1  {{hit.n  +  1}}\n control  busy   20  0..100"
+    );
+    assert_eq!(forms(&text, 2), told);
+    assert_eq!(forms(&text, 3), [&["name = marks"][..], &told].concat());
+    assert_eq!(forms(&text, 0), ["name = marks", "Dm7  Bb", "in 8"]);
+    let set_in = [
+        "  /message",
+        "1  1.0  true  #FF8800",
+        "{ }",
+        "hit.n",
+        "+  -  *  /  %",
+        "{ }",
+    ];
+    assert_eq!(forms(&text, 5), set_in);
+    assert_eq!(
+        forms("control  busy   20  0..100   -- here", 0),
+        ["control busy 70 0..100", "-- words"]
+    );
+    // In the braces of a chance too, and after a word that nothing tells.
+    let chance = ["x", "chance 70", "rand(a, b)", "chance 70", PATH];
+    assert_eq!(forms("x  chance  {rand(1,  9)}  /a", 0), chance);
+    assert_eq!(forms("x  qq  /a", 0), ["x", "none", PATH]);
+    // Past its end, and before its first word, the line is told.
+    let row = "  x /a  ";
+    let form = |column| at(row, 0, column).map(|found| found.entry.form);
+    assert_eq!(
+        [0, 2, 7, 8, 99].map(form),
+        [ROW, "x", PATH, ROW, ROW].map(Some)
+    );
+}
+
+/// What is told at each letter and each cursor's place is the smallest thing around it: a call is one thing, from its
+/// name to its closing bracket.
+#[test]
+fn a_calls_brackets_commas_and_numbers_are_told_as_the_call() {
+    let under = |line: &str, part: &str| {
+        let from = line.find(part).unwrap();
+        let forms = (from..from + part.len()).map(|column| at(line, 0, column).unwrap().entry.form);
+        let mut forms: Vec<_> = forms.collect();
+        forms.dedup();
+        forms
+    };
+    let line = "x /a {ms(hit.length)} {36 + pick(0, 3, 7)} {(1 + floor(rand(0, 9) / 2)) * 2}";
+    assert_eq!(under(line, "{ms("), ["{ }", "ms(beats)"]);
+    assert_eq!(under(line, ")} {36 "), ["ms(beats)", "{ }"]);
+    let pick = under(line, "pick(0, 3, 7)");
+    assert_eq!(pick.len(), 1, "{pick:?}");
+    assert_eq!(under(line, "7)}"), [pick[0], "{ }"]);
+    let rand = under(line, "rand(0, 9) ");
+    assert_eq!(rand, ["rand(a, b)"]);
+    let floor = under(line, "floor(");
+    assert_eq!(
+        under(line, " 2)) *")[1..],
+        [floor[0], "{ }", "+  -  *  /  %"]
+    );
+    // Where no braces are, and where they are a word's.
+    assert_eq!(under("x surface.gain = ms(1)", "ms(1)"), ["ms(beats)"]);
+    assert_eq!(
+        under("x chance {rand(1, 9)} /a", "{rand(1, 9)}"),
+        ["chance 70", "rand(a, b)", "chance 70"]
+    );
+    // A bracket in quotes opens nothing, and one never closed holds what follows.
+    assert_eq!(under("x /a {pick(\")\", 2)}", ", 2)"), pick);
+    assert_eq!(under("x /a {ms(1", "ms(1"), ["ms(beats)"]);
+    // A cursor is told the word it touches first, then the call.
+    let cursor = |line: &str| {
+        let column = line.find('|').unwrap();
+        let found = at_cursor(&line.replace('|', ""), 0, column);
+        found.unwrap().entry.form
+    };
+    for (line, form) in [
+        ("x /a {ms(hit.length|)}", "hit.length"),
+        ("x /a {ms(|)}", "ms(beats)"),
+        ("x /a {ms(1|)}", "ms(beats)"),
+        ("x /a {ms(1)|}", "ms(beats)"),
+        ("x /a {ms(1)}|", "{ }"),
+        ("x /a {|36}", "{ }"),
+    ] {
+        assert_eq!(cursor(line), form, "{line}");
+    }
+}
+
+/// Past its end a line is told, half typed or not; one with no entry of its own tells its last word.
+#[test]
+fn past_its_end_a_line_is_told_whatever_its_last_word_is() {
+    const ROW: &str = "marks  words  /message";
+    const SETTER: &str = "surface.key = value";
+    for (line, form) in [
+        ("x /a 1", ROW),
+        ("x /a {pick(", ROW),
+        ("x /a {1 + ", ROW),
+        ("x in {ra", ROW),
+        ("x qq", ROW),
+        ("x /a -- here", ROW),
+        ("beat = x.", ROW),
+        ("x surface.gain = ms(1", SETTER),
+        ("in 8", "in 8"),
+        ("in 8   ", "in 8"),
+        ("in 8  swing 1/3", "swing 1/3"),
+        ("in 8 -- here", "-- words"),
+        ("-- here", "-- words"),
+        ("control tone 0.5", "control tone 0.5"),
+    ] {
+        for (text, number) in [(line.to_owned(), 0), (format!("  x /z\n  {line}"), 1)] {
+            let end = text.split('\n').nth(number).unwrap().len();
+            for column in [end, end + 1, end + 90] {
+                let found = at(&text, number, column).map(|found| found.entry.form);
+                assert_eq!(found, Some(form), "{text:?} at {column}");
+            }
+        }
+    }
+    for (set_in, form) in [
+        ("  /b {hit.n", "  /message"),
+        ("  surface.gain = {", SETTER),
+    ] {
+        let found = at(&format!("x\n{set_in}"), 1, set_in.len());
+        assert_eq!(
+            found.map(|found| found.entry.form),
+            Some(form),
+            "{set_in:?}"
+        );
+    }
+    // Nothing stands there to tell.
+    for blank in ["", "   "] {
+        assert!(at(blank, 0, blank.len()).is_none());
+    }
 }
 
 #[test]
@@ -503,7 +638,7 @@ fn inside_braces_still_open_the_cursor_is_told_the_expression() {
         ("x /a {rand", "rand(a, b)"),
         ("x /a {1 + rand", "rand(a, b)"),
         ("x /a {pi", "pi()"),
-        ("x /a {rand(", "{ }"),
+        ("x /a {rand(", "rand(a, b)"),
         ("x /a {", "{ }"),
         ("x /a {hit.", "{ }"),
         ("x /a {1 + ", "{ }"),

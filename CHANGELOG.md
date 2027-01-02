@@ -2,6 +2,29 @@
 
 One entry per release, newest first. "Format" is the project file version the release writes. Releases up to format 16 read all older formats; format 24 read only itself; format 25 read formats 24 and 25; format 26 read formats 24, 25 and 26; format 27 read formats 24 to 27; format 28 read formats 24 to 28; format 29 read formats 24 to 29; format 30 read formats 24 to 30; format 31 read formats 24 to 31; format 32 read formats 24 to 32; format 33 read formats 24 to 33; format 34 read formats 24 to 34; format 35 reads formats 24 to 35. See docs/releasing.md for how releases are made. Entries before v3.12.0 were written while qtable was developed privately: before each version shipped, the maintainer tried it by hand in "tour" rounds, and older entries mention them.
 
+## v4.16.1 (2027-01-02) — format 35
+
+Each row of a script makes its own random choices, and the help holds still as you point along a row.
+
+### What's new
+
+- Two rows with the same `pick`, `rand`, `shuffle` or `chance(…)` now choose apart. To have them choose together, give the choice a name in both: `{pick(1..9; k)}`.
+- The Info View changes only when the pointer reaches something new, and tells a function from its name to its closing bracket.
+
+### Fixed
+
+- Braces among a row's marks no longer take an expression's colour in a script that is set in throughout.
+
+### Before you upgrade
+
+- Scripts with random choices play other values than they did in v4.16.0. Rows that matched because they were spelled alike need a name to match again. Message lanes and Triggers play as they did.
+
+### Details
+
+- **Each row of a script makes its own random choices.** In v4.16.0, `x /a {pick(1..9)}` and `x /b {pick(1..9)}` always sent the same number on the same beat, because they are spelled alike. Now they choose apart, and so do two rows typed exactly alike. The messages a row sends together still share a choice. **Scripts with `pick`, `rand`, `shuffle` or `chance(…)` in them play other values than they did**, and then the same ones each time, as before. To link two rows again, give the choice a name in both: `{pick(1..9; k)}`. Messages in lanes and in Triggers play as they did.
+- **The Info View holds still as the pointer crosses a row.** It changed at every space, from the word to the row and back. Now a space tells the word before it, so the help changes only at a new word. A function is told from its name to its closing bracket, its commas and numbers with it, where they told the braces. Point past the end of a line for the line itself.
+- In a script whose every row is set in by a space or more, braces among the marks no longer have an expression's colour. They hold none there, and Apply refuses them.
+
 ## v4.16.0 (2027-01-02) — format 35
 
 Scripts: a clip can hold a page of text that plays, a line for each rhythm with the message it sends.

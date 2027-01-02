@@ -61,6 +61,7 @@ pub(crate) struct TallEditor<'a, M> {
     of: u64,
     colour: Option<Colour>,
     inks: Vec<Ink>,
+    edge: usize,
     marks: Vec<Mark>,
     lit: Vec<Lit>,
     completing: Option<Completing<'a, M>>,
@@ -85,6 +86,7 @@ pub(crate) fn tall_text<'a, M>(theme: Theme, content: &'a TallText) -> TallEdito
         of: 0,
         colour: None,
         inks: vec![],
+        edge: 0,
         marks: vec![],
         lit: vec![],
         completing: None,
@@ -110,10 +112,16 @@ impl<'a, M> TallEditor<'a, M> {
         self
     }
     /// Gives parts of a line colours of their own: `colour` is asked about a line when it changes, or a line above it
-    /// does, and answers with kinds, each a place among `inks`. It reads one line and knows of no other.
+    /// does, and answers with kinds, each a place among `inks`. It reads one line and knows of no other but
+    /// by its [`edge`](Self::edge).
     pub(crate) fn colour(mut self, colour: Colour, inks: Vec<Ink>) -> Self {
         self.colour = Some(colour);
         self.inks = inks;
+        self
+    }
+    /// How many bytes of white space every line opens with, for `colour`. Another has it asked about every line again.
+    pub(crate) fn edge(mut self, edge: usize) -> Self {
+        self.edge = edge;
         self
     }
     /// The lines marked from outside, in any order.
@@ -210,7 +218,7 @@ impl<M: Clone> Widget<M, iced::Theme, Renderer> for TallEditor<'_, M> {
         let page = Page::new(Rectangle::with_size(size), &self.theme, 0.0);
         let mut held = self.content.hold();
         held.fit(page.view.size());
-        held.paint(self.colour, &self.inks);
+        held.paint(self.colour, self.edge, &self.inks);
         layout::Node::new(size)
     }
     fn operate(
@@ -368,7 +376,7 @@ impl<M: Clone> TallEditor<'_, M> {
                 if now.saturating_duration_since(drag.scrolled) >= DRAG_ROW {
                     held.scroll(rows);
                     drag.select(&mut held, &page);
-                    held.paint(self.colour, &self.inks);
+                    held.paint(self.colour, self.edge, &self.inks);
                     drag.scrolled = *now;
                 }
                 shell.request_redraw_at(drag.scrolled + DRAG_ROW);
@@ -532,7 +540,7 @@ impl<M: Clone> TallEditor<'_, M> {
             _ => return,
         }
         // Now, not at the next layout: none may come before the page is drawn.
-        held.paint(self.colour, &self.inks);
+        held.paint(self.colour, self.edge, &self.inks);
         if held.revision == revision {
             if held.caret() != caret {
                 held.steps.close();

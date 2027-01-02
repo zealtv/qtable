@@ -253,3 +253,17 @@ fn a_script_set_in_throughout_has_the_list_after_chance_too() {
     assert!(!asked.of("  x chance {|} /a").contains(&"not(".to_owned()));
     assert!(!asked.of("  x chance {|} /a").is_empty());
 }
+
+/// How far in the rows start reaches the inks, and keeps up with what is typed.
+#[test]
+fn the_page_knows_how_far_in_its_rows_start() {
+    let mut tab = Tab::open("  x {1} /a\n    /b {hit.n}");
+    let edge = |tab: &Tab| {
+        let page = tab.pages().page(tab.clip).unwrap();
+        page.changed.of(page).edge
+    };
+    assert_eq!(edge(&tab), 2);
+    tab.act(Action::SelectAll);
+    tab.act(Action::Pasted(Some("x /a".into())));
+    assert_eq!(edge(&tab), 0);
+}

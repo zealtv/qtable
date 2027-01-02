@@ -142,7 +142,10 @@ impl Seq {
         } else {
             RowValue::Whole(low as i32, high as i32)
         };
-        RowReads { value }
+        RowReads {
+            value,
+            ..RowReads::UNKNOWN
+        }
     }
 
     /// Every mark in it, in order, a counted one once.

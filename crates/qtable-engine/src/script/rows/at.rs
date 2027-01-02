@@ -35,14 +35,26 @@ pub enum About {
     Row { name: String, line: u16 },
 }
 
-/// What the letter at `column` of `line` belongs to, both counted from 0, `column` in bytes. The gaps of a row tell
-/// the row. A column inside a letter is that letter's, and one past the line its end.
+/// What the letter at `column` of `line` belongs to, both counted from 0, `column` in bytes: for a pointer. It is the
+/// smallest thing around the letter that has an entry (decided 2027-01-02), and a call reaches to its closing bracket: so
+/// `ms(1)`'s brackets and its number are `ms`'s, and only what no call holds is the braces'. A gap belongs to the
+/// word before it, and one that opens a line to the line. A column inside a letter is that letter's. One past the end tells the line, whatever its last word is, or that
+/// word where a line of its kind has no entry.
 pub fn at(text: &str, line: usize, column: usize) -> Option<Found> {
     let place = Place::of(text, line)?;
-    Some(place.at(place.raw.floor_char_boundary(column))?.0)
+    let column = place.raw.floor_char_boundary(column);
+    let end = column == place.raw.len();
+    if let Some(line) = end.then(|| place.line()).flatten() {
+        return Some(line);
+    }
+    let gap = end || place.raw[column..].starts_with(char::is_whitespace);
+    let word = gap.then(|| place.raw[..column].trim_end().char_indices().last());
+    let column = word.flatten().map_or(column, |(letter, _)| letter);
+    Some(place.at(column)?.0)
 }
 
-/// The same for a cursor, which stands between two letters: the word it is in, else the one it has just passed.
+/// The same for a cursor, which stands between two letters: the word it is in, else the word or the call it has just
+/// passed, else what holds it.
 pub fn at_cursor(text: &str, line: usize, column: usize) -> Option<Found> {
     Place::of(text, line)?.at_cursor(column)
 }
@@ -173,10 +185,11 @@ pub fn below(text: &str, line: usize) -> (usize, &str) {
     (last, edge)
 }
 
-/// Whether what was found is the word asked about, or the line it has a gap in.
+/// Whether what was found is the word asked about, the call that holds it, or the line it has a gap in.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Is {
     Word,
+    Call,
     Gap,
 }
 
@@ -239,6 +252,30 @@ impl<'a> Place<'a> {
         }
     }
 
+    /// The line itself, where its kind has an entry that isn't a word's.
+    fn line(&self) -> Option<Found> {
+        let line = &self.lines[self.own?];
+        let (from, entry) = match LineKind::of(line) {
+            LineKind::SetIn => (None, LineForm::SetIn.entry()),
+            LineKind::Named { marks, .. } => (Some(line.edge + marks), LineForm::Row.entry()),
+            LineKind::Kept { .. } | LineKind::Row | LineKind::Message => {
+                (Some(line.edge), LineForm::Row.entry())
+            }
+            LineKind::Control | LineKind::Words | LineKind::Assigned(_) => return None,
+        };
+        let message = match from {
+            Some(from) => text::words(line.text, from).1,
+            None => Some(line.text.len() - line.text.trim_start().len()),
+        };
+        let sets = message.is_some_and(|start| setter_sides(&line.text[start..]).is_some());
+        let entry = if sets {
+            LineForm::Setter.entry()
+        } else {
+            entry
+        };
+        answer(entry, line.whole(), Is::Gap).map(|(found, _)| found)
+    }
+
     fn at_cursor(&self, column: usize) -> Option<Found> {
         let column = self.raw.floor_char_boundary(column);
         let here = self.at(column);
@@ -249,7 +286,7 @@ impl<'a> Place<'a> {
         let passed = before.and_then(|c| self.at(column - c.len_utf8()));
         // Braces just passed, or open still, say more than the row they stand in.
         let braces = MessageForm::Braces.entry();
-        let passed = passed.filter(|(found, is)| *is == Is::Word || *found.entry == braces);
+        let passed = passed.filter(|(found, is)| *is != Is::Gap || *found.entry == braces);
         passed.or(here).map(|(found, _)| found)
     }
 
@@ -590,9 +627,11 @@ impl<'a> Place<'a> {
         }
     }
 
-    /// The word at `column`, in the expression `within` opens.
+    /// The word at `column`, in the expression `within` opens, or else the innermost call around it.
     fn typed(&self, line: &Line, within: Range<usize>, column: usize) -> Answer {
-        let (at, typed) = typed_at(line.text, within, column)?;
+        let Some((at, typed)) = typed_at(line.text, within.clone(), column) else {
+            return Self::call(line, within, column);
+        };
         let form = match typed {
             Typed::Name(name) => return with(Entry::of(name), at, None, Is::Word),
             Typed::Read(name, reference) => {
@@ -604,6 +643,32 @@ impl<'a> Place<'a> {
             Typed::Set => MessageForm::Set,
         };
         answer(form.entry(), at, Is::Word)
+    }
+
+    /// The innermost function whose brackets hold the letter at `column`, or are it. Brackets that only group are passed
+    /// over.
+    fn call(line: &Line, within: Range<usize>, column: usize) -> Answer {
+        let text = line.text.get(within.clone())?;
+        let mut open = Vec::new();
+        for (at, letter) in unquoted(text) {
+            let at = within.start + at;
+            match letter {
+                _ if at > column => break,
+                '(' => open.push(at),
+                ')' if at < column => drop(open.pop()),
+                _ => {}
+            }
+        }
+        open.into_iter().rev().find_map(|bracket| {
+            let before = line.text[within.start..bracket].trim_end();
+            let (last, _) = before.char_indices().last()?;
+            match typed_at(line.text, within.clone(), within.start + last)? {
+                (at, Typed::Name(name)) if name.is_function() => {
+                    with(Entry::of(name), at, None, Is::Call)
+                }
+                _ => None,
+            }
+        })
     }
 }
 

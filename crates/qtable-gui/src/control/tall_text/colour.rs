@@ -9,8 +9,9 @@ use iced::advanced::text::highlighter::{Format, Highlighter};
 use iced::{Color, Font, font};
 use std::ops::Range;
 
-/// The parts of one line that have a colour of their own, each with a kind: its place among the inks.
-pub(crate) type Colour = fn(&str) -> Vec<(Range<usize>, u8)>;
+/// The parts of one line that have a colour of their own, each with a kind: its place among the inks. It is told how
+/// many bytes of white space every line of the text opens with.
+pub(crate) type Colour = fn(&str, usize) -> Vec<(Range<usize>, u8)>;
 
 /// How the letters of one kind look.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -24,6 +25,7 @@ pub(crate) struct Ink {
 pub(super) struct Painter {
     colour: Option<Colour>,
     inks: Vec<Ink>,
+    edge: usize,
     /// The first line not coloured yet.
     at: usize,
 }
@@ -50,7 +52,7 @@ impl Highlighter for Painter {
     }
     fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
         self.at += 1;
-        let parts = self.colour.map(|colour| colour(line));
+        let parts = self.colour.map(|colour| colour(line, self.edge));
         parts.unwrap_or_default().into_iter()
     }
     fn current_line(&self) -> usize {
@@ -59,12 +61,17 @@ impl Highlighter for Painter {
 }
 
 impl Held {
-    /// Colours the lines in sight that aren't yet. Other inks, as of another theme, colour them all again.
-    pub(super) fn paint(&mut self, colour: Option<Colour>, inks: &[Ink]) {
+    /// Colours the lines in sight that aren't yet. Other inks, as of another theme, and another `edge` colour them all
+    /// again.
+    pub(super) fn paint(&mut self, colour: Option<Colour>, edge: usize, inks: &[Ink]) {
         let painter = &mut self.painter;
         painter.colour = colour;
         if painter.inks != inks {
             painter.inks = inks.to_vec();
+            painter.at = 0;
+        }
+        if painter.edge != edge {
+            painter.edge = edge;
             painter.at = 0;
         }
         if colour.is_none() || painter.at >= self.in_sight().end {

@@ -56,7 +56,7 @@ its output as any message does. A line that starts with `--` is a comment.
 You needn't remember any of this. Two places in the window tell it.
 
 - **The Info View** says what the word under the pointer is, or the one at the cursor, whichever moved last: what it does, and a line that
-  uses it. Of a control it says the value it has on the track. Press **?** outside the text to show or hide it.
+  uses it. Of a control it says the value it has on the track. With the pointer past the end of a line, it says what kind of line that is. Press **?** outside the text to show or hide it.
 - **Reference**, in the Browser after Scripts, lists everything that can be typed. Under **Rows** are the kinds of line, the marks and the
   words; under **Expressions**, what goes inside braces. Press ⌘? in the script (Ctrl-? on Linux) to go to the word at the cursor, or
   right-click a word and choose **Show in Reference**.
@@ -228,6 +228,42 @@ comes whole or not at all.
 After `chance`, braces hold any expression that gives a number: a control, `chance {surface.busy}`, or a draw, `chance {rand(20, 90)}`, which is
 made afresh for each hit. Names are offered as you type, as in a message. Among the marks an expression means nothing, and Apply
 refuses it.
+
+## Random values
+
+`pick`, `rand`, `shuffle` and `chance(…)` draw a value at random: see [Expressions](expressions.md#functions). **Each row draws its own.** Here the
+two notes go their own ways, though their messages are spelled alike:
+
+```
+x . x .   /bass {pick(36, 41, 43)}
+x x x x   /bell {pick(36, 41, 43)}
+```
+
+Each time a row plays its messages, the same spelling in them is one draw. Both messages here go to the same lamp:
+
+```
+x   in 1
+  /lamp/{pick(1..8)}/on 1
+  /lamp/{pick(1..8)}/colour {pick(red, blue)}
+```
+
+**To make rows draw together, give the draw a name:** a `;` and a word, before the closing bracket.
+
+```
+x . x .   /bass {pick(36, 41, 43; root)}
+x x x x   /bell {pick(36, 41, 43; root)}
+```
+
+On each beat where both rows play, they send the same note. A name also links a row with the clip's message lanes. It links nothing from one beat to
+another.
+
+- **With `shuffle`, a name shares the order and not the place in it.** Each row goes through the order by its own count of hits, so two rows with
+  different rhythms can send different values on one beat.
+- **Each note of a chord draws its own,** and `chance` is asked once for the whole chord. So a draw in a chord's `chance {…}` needn't agree with the
+  same draw in its messages. On a hit of one note it does.
+
+Launched the same way after you open the set again, a script draws the same values. Editing a row gives it new ones, and leaves the other rows' as they
+were. Two rows typed exactly alike draw apart too, but changing one of them can give the other new values.
 
 ## Controls
 

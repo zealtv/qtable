@@ -85,6 +85,15 @@ impl Check<'_, '_> {
             .read
             .as_ref()
             .map_or(RowReads::UNKNOWN, |read| read.seq.reads());
+        let text = self.spelled(own, &draft.messages);
+        let alike = self.alike.entry(text.clone()).or_default();
+        let key = row_key(&text, *alike);
+        *alike += 1;
+        // The row's key goes into every draw in it as it is read: its chance's and its messages'.
+        let reads = RowReads {
+            draws: key,
+            ..reads
+        };
         let chance = match draft.read.as_ref().and_then(|read| read.chance.as_ref()) {
             None => Some(Chance::Always),
             Some(Share::Percent(percent)) => Some(Chance::Percent(*percent)),
@@ -92,7 +101,7 @@ impl Check<'_, '_> {
                 expression,
                 at,
                 controls,
-            }) => self.chance(own, expression, at, controls),
+            }) => self.chance(own, expression, at, controls, reads),
         };
         let mut said: Vec<RowLine> = Vec::with_capacity(draft.messages.len());
         for (index, start) in &draft.messages {
@@ -109,10 +118,6 @@ impl Check<'_, '_> {
                 return None;
             }
         };
-        let text = self.spelled(own, &draft.messages);
-        let alike = self.alike.entry(text.clone()).or_default();
-        let key = row_key(&text, *alike);
-        *alike += 1;
         let over = read.over.as_ref().and_then(|over| self.timeline(over));
         let lines = said.into_iter().map(|said| said.line).collect();
         let place = |(index, start): &(usize, usize)| {
@@ -150,32 +155,35 @@ impl Check<'_, '_> {
         text
     }
 
-    /// A `chance {…}`, its controls noted and its type settled.
+    /// A `chance {…}`, its controls noted, its type settled and its draws made the row's: it was read
+    /// before the rest of the row, which its key needs.
     fn chance(
         &mut self,
         line: &Line,
         expression: &Expression,
         at: &Range<usize>,
         controls: &[PlacedRead],
+        reads: RowReads,
     ) -> Option<Chance> {
         let checked = self.controls_fit(line, 0, controls).and_then(|()| {
             let ty = self.types_fit(line, at.clone(), expression)?;
-            if ty {
-                return Ok(());
+            if !ty {
+                let said = "chance wants a number from 0 to 100, and this gives none";
+                return Err(line.refuse(at.clone(), said));
             }
-            let said = "chance wants a number from 0 to 100, and this gives none";
-            Err(line.refuse(at.clone(), said))
+            let again = expression.again_in_row(reads);
+            again.map_err(|error| line.refuse(at.clone(), error.0))
         });
-        if let Err(mistake) = checked {
-            self.mistakes.keep(mistake);
-            return None;
-        }
+        let expression = match checked {
+            Ok(expression) => expression,
+            Err(mistake) => {
+                self.mistakes.keep(mistake);
+                return None;
+            }
+        };
         let reads = expression.references().iter();
         let reads = reads.map(|read| self.note(read, false)).collect();
-        Some(Chance::Worked {
-            expression: expression.clone(),
-            reads,
-        })
+        Some(Chance::Worked { expression, reads })
     }
 
     /// The message or setter that starts at `start` in `line`.

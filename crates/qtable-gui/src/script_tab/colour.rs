@@ -29,14 +29,14 @@ pub(super) fn inks(theme: &Theme, lua: bool) -> Vec<Ink> {
     ]
 }
 
-/// The parts of `line` with an ink of their own, in order.
-pub(super) fn colour(line: &str) -> Vec<(Range<usize>, u8)> {
+/// The parts of `line` with an ink of their own, in order, where every row of its text starts `edge` bytes in.
+pub(super) fn colour(line: &str, edge: usize) -> Vec<(Range<usize>, u8)> {
     let (braces, end) = scan(line);
     let mut parts: Vec<_> = marks(&line[..end])
         .into_iter()
         .map(|at| (at, MARK))
         .collect();
-    let row = row_braces(line, 0);
+    let row = row_braces(line, edge);
     let read = |at: &Range<usize>| {
         let own = row.iter().find(|own| own.at.start == at.start);
         own.is_none_or(|own| own.read)
@@ -159,11 +159,16 @@ mod tests {
 
     /// `line` with each part that has an ink named by it: `m`, `v` or `c`.
     fn painted(line: &str) -> String {
+        painted_in(line, 0)
+    }
+
+    /// The same in a text whose every row starts `edge` bytes in.
+    fn painted_in(line: &str, edge: usize) -> String {
         let mut shown: Vec<char> = line
             .chars()
             .map(|c| if c.is_whitespace() { ' ' } else { '.' })
             .collect();
-        for (at, kind) in colour(line) {
+        for (at, kind) in colour(line, edge) {
             for letter in shown[at].iter_mut().filter(|letter| **letter == '.') {
                 *letter = ['m', 'v', 'c'][usize::from(kind)];
             }
@@ -200,6 +205,26 @@ mod tests {
         }
     }
 
+    /// Set in throughout, as one pasted from a guide may be, a text has the inks it has at the left.
+    #[test]
+    fn a_text_set_in_throughout_has_the_same_inks() {
+        for line in [
+            "x {bar % 2} x /a {c}",
+            "x in 4 {bar} /a",
+            "x chance {bar} /a {c}",
+            "x {ba",
+            "hats = x {1} x",
+            "  /tom {vel * 2} 1",
+            "x... -- a {c}",
+        ] {
+            for edge in ["  ", "\t"] {
+                let wanted = format!("{}{}", " ".repeat(edge.len()), painted(line));
+                let set_in = format!("{edge}{line}");
+                assert_eq!(painted_in(&set_in, edge.len()), wanted, "{line:?}");
+            }
+        }
+    }
+
     #[test]
     fn the_message_of_a_line_is_found() {
         for (line, message) in [
@@ -230,11 +255,13 @@ mod tests {
             "\\\"",
             "(",
         ] {
-            let mut end = 0;
-            for (at, _) in colour(line) {
-                assert!(at.start >= end && at.end <= line.len(), "{line:?}: {at:?}");
-                assert!(line.get(at.clone()).is_some(), "{line:?}: {at:?}");
-                end = at.end;
+            for (line, edge) in [(line.to_owned(), 0), (format!("  {line}"), 2)] {
+                let mut end = 0;
+                for (at, _) in colour(&line, edge) {
+                    assert!(at.start >= end && at.end <= line.len(), "{line:?}: {at:?}");
+                    assert!(line.get(at.clone()).is_some(), "{line:?}: {at:?}");
+                    end = at.end;
+                }
             }
         }
     }

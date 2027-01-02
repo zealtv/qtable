@@ -258,3 +258,29 @@ fn a_ramp_passes_over_the_frames_a_stall_made_too_late() {
     play.play_to(2010);
     assert!(ramp(&play, OUT).contains(&(2000, 1.0)));
 }
+
+/// A ramp draws once, as it starts, and another ramp beside it draws its own.
+#[test]
+fn a_ramps_draws_stay_put_to_its_end() {
+    let text = "0>1 0>1  in 2   /r {hit.value} {pick(0..999)}";
+    let mut play = Play::launched(project(), &format!("{text}\n{text}"));
+    play.play_to(990);
+    let mut drawn: Vec<(u64, Vec<&str>)> = Vec::new();
+    for (at, text) in play.sent(OUT) {
+        let (_, draw) = text.rsplit_once(' ').unwrap();
+        // The last number of the first two falls on the beat the next two begin.
+        let ramp = u64::from(at > MS || (at == MS && text.starts_with("/r 0 ")));
+        match drawn.iter_mut().find(|(of, _)| *of == ramp) {
+            Some((_, draws)) => draws.push(draw),
+            None => drawn.push((ramp, vec![draw])),
+        }
+    }
+    assert_eq!(drawn.len(), 2);
+    for (_, draws) in &mut drawn {
+        assert!(draws.len() > 28, "{draws:?}");
+        draws.sort_unstable();
+        draws.dedup();
+        assert_eq!(draws.len(), 2, "one for each row: {draws:?}");
+    }
+    assert_ne!(drawn[0].1, drawn[1].1);
+}

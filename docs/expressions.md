@@ -854,6 +854,9 @@ from -0.1 to 0.1, chosen at each hit".
   `{100 + rand(0, 1.0) * 100}` on another move together. Another spelling draws on its own, even over the
   same values: `pick(0..48)`, `pick(48..0)` and `pick(0, 1..48)` are three separate draws. By the same
   rule `{pick(1..3) * pick(1..3)}` squares one draw; `{pick(1..3) * pick(3..1)}` multiplies two.
+- **In a clip's script a spelling reaches no further than its row.** Two rows never share a draw without a name, nor does
+  a row with a lane, however they are spelled. Each time a row plays its messages and setters, the same spelling in them is one draw, and
+  its `chance {…}` shares it, but for a chord, whose notes each draw their own. See [Random values](scripts.md#random-values).
 - **A draw name links or separates draws.** A call that draws may end with `; name`, a word of letters,
   digits and `_`: `{pick(0..48; box)}`. The name then keys the draw in place of the spelling, so:
   - calls with one name share one draw, each over its own values: `/{pick(0..3; a)}/colour
@@ -861,8 +864,9 @@ from -0.1 to 0.1, chosen at each hit".
     beside `{rand(100, 200.0; a)}` rise and fall together;
   - calls spelled alike with different names draw apart: `pick(0..48; x)` and `pick(0..48; y)`.
 
-  A name reaches as far as a spelling does: the same clip, launch and beat; it links nothing across clips
-  or beats. A `true` function draws from the session's seed as well, so `truepick(0..3; a)` shares nothing
+  A name reaches every lane of the clip and every row of its script, on the same launch and beat; it links nothing
+  across clips or beats. With `shuffle` it shares the order, which each lane or row goes through by its own count of hits,
+  so two with different rhythms can send different values on one beat. A `true` function draws from the session's seed as well, so `truepick(0..3; a)` shares nothing
   with `pick(0..3; a)`. `step` and the functions of numbers draw nothing, so they take no name: "step draws
   nothing, so it takes no draw name". A `;` is no longer part of a bare name; quote one that holds it:
   `pick("a;b", c)`.
